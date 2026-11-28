@@ -1,6 +1,6 @@
 # Bound native rehearsal plugin snapshots
 
-Status: Proposed core patch
+Status: Production approved, implementing
 Issue: https://github.com/coletaylor788/puddles/issues/380
 Last updated: 2026-11-28
 
@@ -8,68 +8,71 @@ Last updated: 2026-11-28
 
 ### Design
 
-OpenClaw rehearses an update by copying current state and the plugin dependencies needed by the candidate. In an npm installation, a custom plugin inside the OpenClaw package can make that inventory expand to the shared `node_modules` directory. The resulting copy includes unrelated installed packages and retained installation trees. Repeated rehearsals can produce substantial unnecessary filesystem activity.
+Our update rehearsal can copy unrelated global npm packages and retained installation trees. Custom plugins live inside the OpenClaw installation, and the native dependency inventory expands their first `node_modules` ancestor. A synthetic test reproduces those unwanted copies. A separate plugin directory avoids them with unchanged OpenClaw code. Excessive copying is a confirmed workload amplifier; it does not establish the exact cause of the operating system's retained file-event memory.
+
+Fix the inputs in our CI adapter. Prepare one disposable source generation before calling the unchanged native rehearsal. Production files, installation records and runtime layout remain in place.
 
 ```mermaid
 flowchart LR
-  A[Current plugin configuration and install records] --> B[Native dependency inventory]
-  B --> C[Required plugin packages and dependencies]
-  B --> D[Host code linked to candidate]
-  C --> E[Private rehearsal copy]
-  D --> E
-  E --> F[Existing Doctor and acceptance checks]
+  A[Production config and native database inventory] --> C[Private source generation]
+  B[Verified candidate plugin payload] --> C
+  C --> D[Unchanged native rehearsal]
+  D --> E[Candidate plugin binding and Doctor]
+  E --> F[Existing state and plugin acceptance]
+  F --> G[Join processes and remove private generations]
 ```
 
-#### Scope of the proposed patch
+#### Prepare bounded inputs
 
-Add one patch, `plugin-rehearsal-package-scope.patch`, to the native plugin dependency inventory. Derive the source host from the existing source-bundle identity and canonicalize it. Recognize a shared npm module directory only when its `openclaw` entry resolves to that exact host. Preserve the existing link from that host package to the candidate. Within that shared directory, include a package only when a configured locator, declared dependency, or verified dependency link reaches it. Keep a structural mapping for the shared directory, but enumerate only selected package payloads. Do not recursively scan all siblings merely because a selected plugin has this directory as an ancestor. The structural mapping preserves native locator aliases and the host-to-candidate link. Unrecognized layouts retain their existing behavior; installed acceptance must verify that the affected npm layout uses bounded selection.
+Copy the existing closed candidate plugin payload into run-owned scratch. Resolve configured plugin paths and canonical installation records from the source host to the matching candidate payload paths. This preserves the existing behavior that tests candidate versions of our plugins. Missing candidate paths fail explicitly.
 
-Keep package-relative paths, scoped package names, nested dependency precedence, and existing pnpm behavior. Use the current file identity checks, dependency-link validation, private copy implementation, process ownership and cleanup. This changes snapshot selection, not agent access controls, cron containment, installed plugin configuration, or production data. Unrelated recovery directories remain untouched on disk.
+Use native plugin planning with those projected inputs. Retain a total mapping from original locators to their private destinations so the native copy operation can relocate the original canonical records. Refuse a plan that still includes the shared global module directory. Keep native selection for unrelated managed plugins and bundled plugins.
 
-The patch must cover initial locator expansion, declared dependency discovery and dependency links. Correcting only the first expansion would allow a later discovery pass to add the broad root again. Existing supported dependencies must continue to load from the private rehearsal after the source is unavailable. Unsupported or unresolved dependencies must fail explicitly.
+Use native database discovery and snapshot functions to create the first private state generation. Native code continues to own registered database relocation, credential rebinding, execution approvals, cron identity handling and schema preservation. Rebase only plugin locators and explicit agent database directories in the staged configuration. Rediscover databases and require all selected state to be inside the private generation. Require executable plugin locators to resolve to private state or the immutable candidate. Unsupported external engine layouts fail explicitly.
 
-#### Why an input-only repair is insufficient
+#### Run normal rehearsal
 
-The current full rehearsal API has no dependency-boundary option. It combines configured plugin paths with canonical plugin install records read from copied SQLite state. Rewriting configuration alone leaves the canonical records pointing into the original global installation. The existing private plugin projection occurs after native snapshot creation, too late to prevent the broad copy.
+Pass the private source to the unchanged native rehearsal factory. It continues to own isolation, the second snapshot and candidate validation. Track the copied plugin root through both generations, then use our existing candidate plugin binding and native metadata writer before Doctor. Verify that the final configuration and canonical records select candidate bytes. Preserve unrelated plugin records and all existing cron, inference, delivery-history and installed-plugin checks.
 
-The supported bundled-plugin redirect applies to actual bundled roots and matching plugin entries. Relabeling custom plugins as bundled would violate that contract. Moving installed plugins is a broader packaging and metadata migration. Creating an additional projected source snapshot would add another state-copy and cleanup lifecycle. The proposed patch fixes the identified native selection rule while retaining the current rehearsal lifecycle.
+Keep the staging plan and code-link receipts until the full rehearsal finishes. Budget overlapping state generations and plugin copies before capture. Every child must join before cleanup. An uncertain child or failed cleanup retains run-owned scratch for normal CI recovery.
 
-The pinned release is 2026.11.5. Official stable 2026.11.10 still contains the first-`node_modules` expansion and the caller still omits a boundary, so upgrading alone does not establish a fix.
+#### Alternatives and boundaries
 
-#### Verification and recovery
+The requester rejected the new core-patch proposal. No new OpenClaw source patch, runtime monkey-patch, live plugin relocation or privileged daemon change is part of this repair. Changing only configuration would miss canonical installation records. A symlink alias pointing back into the global installation would retain the same physical copy scope. Moving live plugins would change installation and rollback contracts; the CI-only input preparation avoids that migration.
 
-Use a small installed fixture with a custom plugin, required local and hoisted dependencies, unrelated sibling packages, and retained installation sentinels. Verify the required dependencies load and unrelated siblings are absent from both inventory and actual copy. Extend the existing full native rehearsal regression to verify canonical install records, cron data and source files remain preserved.
-
-Run focused native checks, retained independent review, full application qualification and normal DEV/TEST/PROD gates on the changed candidate. Reuse the existing rollback mechanism. Measure snapshot entries and bytes, then daemon CPU, memory and file-notification latency. Reduced copying is the fix's acceptance criterion; recovery of already retained daemon memory is a separate observation.
+The pinned release is 2026.11.5. Stable 2026.11.10 was also inspected and retains the same ancestor expansion, so an upgrade alone is not a demonstrated fix.
 
 ### Status
 
-**Approval:** Proposed for the new core patch. **Approval reference:** The requester approved fixing the excessive snapshot scope on November 28 with “Let’s fix it.” That authorizes preparing this repair; the repository requires specific approval of the new OpenClaw patch before implementation. Existing cron sandbox approval remains valid and unchanged.
+**Approval:** Production approved for the combined cron and unpatched CI repair. **Approval reference:** The requester rejected a new OpenClaw patch, asked to bundle this repair with the pending cron changes, then said “Kk pls keep this going then ship the bundle”. Keep the existing cron patch scope unchanged. No new core patch is authorized.
 
-The current installed planner and actual copy stage reproduce the unwanted sibling copies in a synthetic fixture. Production and the pending candidate contain identical planner code. No core patch or runtime change has been made. Specific patch approval, implementation, review and release remain outstanding.
+Implementation is local. The separate-directory proof passes with unchanged native code. The focused set passes all 36 cases, including complete staging and failed-child cleanup. No new CI run has been submitted and no preventive runtime fix has reached production. The separately authorized Mini reboot restored service health and normal file-notification latency.
 
 ## Agent section
 
 ### State
 
-Use the existing cron feature worktree and retained reviewer. The application currently targets OpenClaw 2026.11.5. Do not alter installed code directly. Keep target-specific diagnostics and host identifiers in local or private evidence.
+Use the existing paired cron feature worktrees and retained reviewer. The candidate targets OpenClaw 2026.11.5. Changes belong in the private rehearsal adapter, its tests and frozen control closure. Do not edit prepared or installed OpenClaw source for this repair.
 
 ### Scope and acceptance criteria
 
-- One maintained patch to native rehearsal plugin dependency selection.
-- Shared npm siblings are included only when reached by supported plugin dependency discovery.
-- Host code still resolves to the candidate; selected dependencies remain private and loadable.
-- Local, hoisted, scoped, nested and symlink dependency cases retain correct resolution.
-- Existing pnpm and runtime-retention coverage remains green.
-- Unrelated package and retained-install sentinels are neither inventoried nor copied.
-- Canonical install records, cron data, source files, copy identity checks and cleanup remain covered.
-- No production plugin relocation, daemon privilege change or machine reboot.
+- No new core patch or live installation migration.
+- No unrelated global package or retained-install entry in inventory or copy.
+- Configured and canonical-only plugin locators both project correctly.
+- Owned plugins load candidate bytes; unrelated and bundled records retain their supported semantics.
+- Native discovery includes registered databases outside default agent directories.
+- The full native rehearsal succeeds after original synthetic paths become unavailable.
+- Cron data, provenance and source configuration remain preserved; no real delivery occurs.
+- Capacity covers overlapping state and code copies; every child joins before cleanup.
+- Retained review and full application DEV/TEST/PROD gates pass on one combined candidate.
 
 ### Architecture and decisions
 
-Relevant source is `src/infra/update-candidate-plugins.ts` and `src/infra/update-candidate-plugin-tree.ts`. The native copy implementation in `update-candidate-plugin-file.ts` remains authoritative. Add a candidate-plugin-only source-host/shared-owner boundary from existing source bundle identity. Do not reuse `retainedHostRoot`, which changes host linkage semantics. Preserve the structural shared-owner mapping used by locator aliases and register its host edge. Bound initial promotion, manifest dependency discovery and symlink-owner expansion; leave pnpm and retained-runtime behavior unchanged. Any plumbing change must be limited to supplying or deriving this verified boundary for the existing inventory.
+The adapter allocates owned scratch before launching a bounded native worker. It uses native `readUpdateStateDatabaseInventory`, `prepareUpdateCandidatePlugins`, `snapshotUpdateCandidateState` and native path projection. Only plan data and private configuration are composed. No native function is replaced or rewritten.
 
-Pinned planner module SHA256: `8220fbe283fc117c29a78017c07de3646edf7ca1ae45e27d82319aeb513ba383`.
+The candidate plugin subtree is copied and verified using the maintained closed-tree hash and copy helpers. The original locator map extends the native plan's `pluginPaths` so canonical records are rewritten by the native snapshot operation. The existing post-snapshot candidate binding receives the tracked copied root and uses the source-version native metadata API before Doctor.
+
+The first state generation, plugin plan and receipts stay alive through the second rehearsal. Cleanup follows native rehearsal cleanup and joined command ownership. CI recovery retains authority over unresolved scratch.
 
 Later stable evidence:
 - [Release 2026.11.10](https://github.com/openclaw/openclaw/releases/tag/v2026.11.10)
@@ -78,27 +81,30 @@ Later stable evidence:
 
 ### Implementation
 
-Pending specific patch approval. No source prototype or test-only core patch is authorized yet. Package the approved correction through the maintained patch workflow and register executable regressions in the cumulative patch suite.
+Local private adapter implementation and regression changes are in progress. The new installed case joins the existing current-runtime plugin-path suite so application qualification runs it. Update the frozen control closure and documentation before creating the combined candidate.
 
 ### Validation
 
-The unmodified installed full planner selected the shared module directory for one synthetic custom plugin. Actual copying included both an unrelated package sentinel and an old installation sentinel. Native recognized backup artifacts were excluded. The fixture was removed. This establishes excessive snapshot scope, not the exact OS memory-retention mechanism.
+The original unmodified planner copied unrelated global and retained-install sentinels. A separate plugin package copied neither, and its required dependency loaded. Fixtures were removed.
+
+The new installed regression includes a canonical-only plugin record, an externally registered agent database, unavailable original state and plugin paths, deliberately unusable original plugin code, candidate import and source preservation. The complete fixture passes, as do the existing focused cases and new cleanup and large-configuration regressions.
 
 ### Rollout and rollback
 
-Keep closed historical runs closed. Refresh the paired source before a new submission, build changed inputs and follow normal CI. Do not weaken timeouts, skip copied-production acceptance, or modify protected backup state. A daemon-only restart is separately authorized but requires usable root authentication on the host; no reboot is authorized.
+Keep historical closed runs closed. Refresh paired source, rebuild changed inputs and complete retained review before DEV submission. Submit the same qualified bundle through TEST and PROD. Preserve normal backup, recovery, exact merge and cleanup gates. Do not weaken timeouts or copied-production acceptance. No further Mini reboot is planned.
 
 ### Review log
 
-The retained reviewer confirmed the full factory lacks a narrow config-only escape. The proposed correction uses verified source-host identity, a candidate-plugin-only shared-owner boundary, selected sibling payloads, and a structural owner mapping. It must retain host-to-candidate aliases and prove actual candidate plugin and dependency loading. Reusing retained-host semantics or dropping the structural mapping would be incorrect. These findings are incorporated. Existing pnpm/store behavior remains unchanged. Implementation and full-diff review remain pending.
+The retained reviewer accepted the native two-snapshot composition in principle. Required conditions are complete native database discovery, total locator mapping, no live state references in staged discovery, candidate-byte selection, capacity for overlapping generations and joined cleanup. Retained full-feature review is clear after the bounded-receipt correction, native database-family validation and capacity checks. All 36 focused cases pass; installed Doctor acceptance remains a fresh CI gate.
 
 ### Checklist
 
-- [x] Reproduce excessive inventory and actual copy on unmodified installed code.
-- [x] Compare pending candidate and installed planner identity.
-- [x] Check supported input alternatives and later stable source.
-- [ ] Obtain specific core-patch approval.
-- [ ] Implement and register durable regression coverage.
-- [ ] Complete focused checks and retained full-diff review.
-- [ ] Complete fresh CI qualification and deployment.
-- [ ] Measure filesystem activity and daemon recovery independently.
+- [x] Reproduce unwanted inventory and copying with unchanged native code.
+- [x] Record rejection of the core-patch proposal.
+- [x] Prove a separate plugin layout avoids unrelated copies.
+- [x] Record authorization to repair and ship one combined bundle.
+- [x] Pass complete private-source staging regressions.
+- [x] Finish retained full-diff review.
+- [ ] Refresh frozen inputs and pass full DEV qualification.
+- [ ] Pass TEST/PROD, exact merge and cleanup.
+- [ ] Measure installed snapshot scope and host resource behavior.
