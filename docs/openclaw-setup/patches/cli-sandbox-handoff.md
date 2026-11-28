@@ -131,5 +131,5 @@ refusals. This adds no scheduling, model, delivery or sandbox configuration.
 The exact latest stable v2026.11.10 and current main still contain the blanket
 cron rejection (checked November 26); upgrading alone does not supply this
 behavior. Qualification and release progress live in the
-[cron plan](../../plans/cron-cli-sandbox.md). Baseline installed runs reproduced
-the refusal. Positive installed cron containment, missing-image refusal and existing chat regression pass. Real subscription DEV/TEST and full CI qualification remain pending.
+[cron plan](../../plans/completed/cron-cli-sandbox.md). Baseline installed runs reproduced
+the refusal. Positive installed cron containment, missing-image refusal and existing chat regression pass. Real subscription DEV/TEST, full CI qualification and read-only PROD acceptance passed. The reviewed source is merged and the requester confirmed the deployed result works.

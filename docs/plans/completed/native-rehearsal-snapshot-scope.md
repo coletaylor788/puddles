@@ -1,6 +1,6 @@
 # Bound native rehearsal plugin snapshots
 
-Status: Production approved, implementing
+Status: Deployed and owner accepted; build retirement held
 Issue: https://github.com/coletaylor788/puddles/issues/380
 Last updated: 2026-11-28
 
@@ -46,13 +46,13 @@ The pinned release is 2026.11.5. Stable 2026.11.10 was also inspected and retain
 
 **Approval:** Production approved for the combined cron and unpatched CI repair. **Approval reference:** The requester rejected a new OpenClaw patch, asked to bundle this repair with the pending cron changes, then said “Kk pls keep this going then ship the bundle”. Keep the existing cron patch scope unchanged. No new core patch is authorized.
 
-Implementation is local. The separate-directory proof passes with unchanged native code. The focused set passes all 36 cases, including complete staging and failed-child cleanup. No new CI run has been submitted and no preventive runtime fix has reached production. The separately authorized Mini reboot restored service health and normal file-notification latency.
+The CI adapter repair is deployed with the cron change. All 36 focused cases, full application qualification, DEV, TEST and PROD acceptance passed. Both paired source changes are merged, and the requester confirmed the result works. No new OpenClaw core patch was added. The production transaction, transfer cleanup and source queue are closed. CI candidate metadata still references the warm build, so guarded retirement remains held. Post-release measurements showed low file-event daemon resource use, no swap and normal notification latency. Longer-term recurrence is not yet measured.
 
 ## Agent section
 
 ### State
 
-Use the existing paired cron feature worktrees and retained reviewer. The candidate targets OpenClaw 2026.11.5. Changes belong in the private rehearsal adapter, its tests and frozen control closure. Do not edit prepared or installed OpenClaw source for this repair.
+Delivered on November 28, 2026, with the [cron handoff change](cron-cli-sandbox.md). The candidate targets OpenClaw 2026.11.5. The private rehearsal adapter, its tests and frozen control closure contain the repair. Prepared and installed OpenClaw source were not changed for it. Exact paired source, candidate and receipt identifiers remain in private release records.
 
 ### Scope and acceptance criteria
 
@@ -81,21 +81,25 @@ Later stable evidence:
 
 ### Implementation
 
-Local private adapter implementation and regression changes are in progress. The new installed case joins the existing current-runtime plugin-path suite so application qualification runs it. Update the frozen control closure and documentation before creating the combined candidate.
+The merged private adapter stages bounded plugin and state inputs before invoking the unchanged native rehearsal. The installed regression is part of the current-runtime plugin-path suite. The frozen control closure includes both the staging implementation and its test helper.
 
 ### Validation
 
 The original unmodified planner copied unrelated global and retained-install sentinels. A separate plugin package copied neither, and its required dependency loaded. Fixtures were removed.
 
-The new installed regression includes a canonical-only plugin record, an externally registered agent database, unavailable original state and plugin paths, deliberately unusable original plugin code, candidate import and source preservation. The complete fixture passes, as do the existing focused cases and new cleanup and large-configuration regressions.
+The new installed regression includes a canonical-only plugin record, an externally registered agent database, unavailable original state and plugin paths, deliberately unusable original plugin code, candidate import and source preservation. The complete fixture passes, as do the existing focused cases and new cleanup and large-configuration regressions. All 36 focused cases passed in about 35 seconds. Full application qualification passed in 53 minutes 15 seconds. Fresh installed DEV and TEST exercised Doctor, copied production state and real-provider cron containment; read-only PROD acceptance then passed.
+
+After release, the file-event daemon measured 0.2% CPU and about 17 MiB resident memory, with zero system swap and about 11 ms native file-notification latency. These observations support restored health; they do not prove the exact macOS memory-retention mechanism or rule out future recurrence.
 
 ### Rollout and rollback
 
-Keep historical closed runs closed. Refresh paired source, rebuild changed inputs and complete retained review before DEV submission. Submit the same qualified bundle through TEST and PROD. Preserve normal backup, recovery, exact merge and cleanup gates. Do not weaken timeouts or copied-production acceptance. No further Mini reboot is planned.
+The same qualified bundle passed DEV, TEST and PROD, followed by exact paired source merge. The terminal receipt reports passed, complete and no child process. Source queue closure and transfer cleanup are verified. Normal backup, recovery, timeouts and copied-production acceptance remain unchanged. No further deployment or Mini reboot is needed.
+
+Run the maintained build retirement command again after CI candidate references clear. Preserve referenced source, controls and output; do not shorten retention or remove metadata by hand. The documentation closeout uses a separate worktree so retained release inputs remain unchanged.
 
 ### Review log
 
-The retained reviewer accepted the native two-snapshot composition in principle. Required conditions are complete native database discovery, total locator mapping, no live state references in staged discovery, candidate-byte selection, capacity for overlapping generations and joined cleanup. Retained full-feature review is clear after the bounded-receipt correction, native database-family validation and capacity checks. All 36 focused cases pass; installed Doctor acceptance remains a fresh CI gate.
+The retained reviewer accepted the native two-snapshot composition in principle. Required conditions are complete native database discovery, total locator mapping, no live state references in staged discovery, candidate-byte selection, capacity for overlapping generations and joined cleanup. Retained full-feature review is clear after the bounded-receipt correction, native database-family validation and capacity checks. All 36 focused cases passed, followed by fresh installed Doctor acceptance in DEV and TEST. Documentation closeout does not change the reviewed behavior or require another runtime qualification.
 
 ### Checklist
 
@@ -105,6 +109,8 @@ The retained reviewer accepted the native two-snapshot composition in principle.
 - [x] Record authorization to repair and ship one combined bundle.
 - [x] Pass complete private-source staging regressions.
 - [x] Finish retained full-diff review.
-- [ ] Refresh frozen inputs and pass full DEV qualification.
-- [ ] Pass TEST/PROD, exact merge and cleanup.
-- [ ] Measure installed snapshot scope and host resource behavior.
+- [x] Refresh frozen inputs and pass full DEV qualification.
+- [x] Pass TEST/PROD, exact merge and run cleanup.
+- [x] Pass installed snapshot checks and measure post-release host resource behavior.
+- [x] Receive requester acceptance.
+- [ ] Retire the warm build after CI candidate references clear.
