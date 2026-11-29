@@ -113,6 +113,14 @@ stricter limits. Set `E2E_TEST_WORKERS` to change that ceiling. Missing tests
 or failed checks fail the suite. It prints durations and does not build, deploy,
 archive reports, or run release-tool implementation tests.
 
+The mapped Copilot attempt test creates an empty database in the source root.
+The application runner removes that exact test artifact only after the test
+processes finish successfully and a read-only inspection confirms it is empty.
+Preexisting or changed files are preserved and fail the run. Source integrity
+checks remain unchanged.
+
+
+
 After common Python preparation and companion preflight checks, qualification runs
 exactly two lanes concurrently. The source lane runs lint, package/Python tests,
 prompt snapshots, typechecks, native regressions, candidate checks and companion
