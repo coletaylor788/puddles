@@ -61,3 +61,8 @@ node_modules/
 .application-output/
 
 .application-output.owner.json
+
+# Session-local CI state and service bindings
+/.puddles-ci/
+/.puddles-dev/
+/.puddles-dev-owner.json
