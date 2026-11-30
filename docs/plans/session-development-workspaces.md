@@ -35,7 +35,7 @@ Add typed development binding validation and target resolution to the standalone
 
 ### Validation
 
-Complete standalone release tests passed: 182 Node tests and 384 Vitest tests. Focused regressions cover two independent sessions, owner and registration mismatches, path and port rejection, recovery without registration, and unchanged legacy gate identity. Companion adapter validation and installed host acceptance are recorded in its private migration plan.
+Complete standalone release tests passed: 183 Node tests and 384 Vitest tests. Focused regressions cover two independent sessions, owner and registration mismatches, path and port rejection, recovery without registration, unchanged legacy gate identity, and direct CLI preflight after a host binding change. Companion adapter validation and installed host acceptance are recorded in its private migration plan.
 
 ### Rollout and rollback
 

@@ -4,7 +4,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveDevelopment, developmentEnvironment } from '../src/ci-development.mjs';
-import { digest } from '../src/ci-candidate.mjs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { chmodSync } from 'node:fs';
+import { publishCandidate, recordGate, digest } from '../src/ci-candidate.mjs';
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'ci-development-')));
@@ -64,4 +67,28 @@ test('wrong owner, changed registration, invalid ports and overlapping productio
 test('legacy fixed-slot controllers retain their existing gate identity', () => {
   const config = { dev: { runtime: '/fixed/dev' }, devCleanup: { command: '/fixed/cleanup' } };
   assert.equal(resolveDevelopment(config, { inputs: {} }).gateDigest, digest(config.dev));
+});
+
+test('installed CLI preflight accepts only the resolved session DEV gate',async t=>{
+ const {config,make}=fixture(t),binding=make(1).manifest.inputs.development,root=binding.workspace;
+ const command={command:process.execPath,args:['-e',''],cwd:root,timeoutMs:1000};
+ const target=runtime=>({runtime,stop:command,start:command,health:command,tests:command});
+ config.version=1;config.controller.version=1;
+ config.controller.test=target(config.controller.test.runtime);
+ config.controller.prod={...target(config.controller.prod.runtime),quiesce:command,resumeIntake:command};
+ config.controller.backup.paths=[{name:'runtime',path:config.controller.prod.runtime}];
+ for(const key of ['preflight','applicationTests','merge','testCleanup','notify'])config[key]=command;
+ const source=join(root,'source');mkdirSync(source);writeFileSync(join(source,'version'),'fixture');
+ const manifest=await publishCandidate(config.registry,source,{development:binding,repositories:[{repository:'example/app',head:'1'.repeat(40),base:'1'.repeat(40),tree:'2'.repeat(40)}]},{maxBytes:1024*1024,reserveBytes:0});
+ await recordGate(config.registry,manifest.id,'dev',{status:'passed',targetDigest:resolveDevelopment(config,manifest).gateDigest,run:'fixture-dev'});
+ const bin=join(root,'bin');mkdirSync(bin);const gh=join(bin,'gh');
+ writeFileSync(gh,'#!'+process.execPath+'\nconsole.log(JSON.stringify(process.argv[3].endsWith("/git/ref/heads/main")?{object:{sha:"1".repeat(40)}}:{tree:{sha:"2".repeat(40)}}));\n');chmodSync(gh,0o755);
+ const path=join(root,'controller.json');writeFileSync(path,JSON.stringify(config));
+ const cli=fileURLToPath(new URL('../bin/puddles-ci.mjs',import.meta.url));
+ const options={encoding:'utf8',env:{...process.env,PATH:bin},timeout:10000};
+ assert.equal(JSON.parse(execFileSync(process.execPath,[cli,'preflight',path,manifest.id],options))[0].unchanged,true);
+ config.dev.health={...config.dev.health,env:{ENGINE_BINDING:'changed'}};
+ writeFileSync(path,JSON.stringify(config));
+ const rejected=spawnSync(process.execPath,[cli,'preflight',path,manifest.id],options);
+ assert.notEqual(rejected.status,0);assert.match(rejected.stderr,/gate|target/i);
 });
