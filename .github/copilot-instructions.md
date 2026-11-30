@@ -159,7 +159,9 @@ resolve that specific approval issue; a skill edit cannot override tool controls
 ## Worker ownership and checkpoints
 
 Assume other agents are working on the same components. Local development and
-focused tests belong in each task's own worktree on this machine. Check current
+focused tests belong in each task's own workspace on the configured development host.
+When the chat runs elsewhere, use SSH for development commands. Reuse a workspace
+already on that host; otherwise create one session-owned workspace there. Check current
 plans, PRs, and available task status for overlap. Coordinate shared interfaces
 and dependencies with their owners. Preserve their source and active processes.
 Authorized cleanup of abandoned generated data follows the storage guide below;

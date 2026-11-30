@@ -1,3 +1,4 @@
+import { resolveDevelopment } from './ci-development.mjs';
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicJson, lock, admissionLock, FOREGROUND_ADMISSION_MS, readJson, separate } from './files.mjs';
@@ -22,6 +23,7 @@ const terminal = new Set(['passed', 'failed', 'cancelled', 'needs-refresh']);
 function requestIdentity(config, { id, candidate, mode, githubRun, owner }) {
   validateCI(config); identifier(id); identifier(candidate);
   if (!['dev', 'prod'].includes(mode) || !/^[0-9]+:[0-9]+$/.test(githubRun ?? '') || typeof owner !== 'string' || !owner) throw new Error('CI request requires mode, workflow identity, and owner');
+  if (config.development) resolveDevelopment(config, loadCandidate(config.registry, candidate, { metadataOnly: true }).manifest, { registration: true, owner });
   return { version: 1, id, candidate, mode, githubRun, owner, configDigest: digest(config) };
 }
 export async function requestCI(config, value, admission = {}) {
@@ -131,6 +133,8 @@ export async function executeCI(config, id, execute = command) {
     const interrupted = state.status !== 'admitted';
     if (interrupted) await stopInterruptedChild(state.child, () => save({ child: null }));
     if (state.status === 'admitted') event('started', { status: 'running' });
+    const development = resolveDevelopment(config, loadCandidate(config.registry, state.candidate, { metadataOnly: true }).manifest);
+    validateCI({ ...config, dev: development.dev, devCleanup: development.devCleanup });
     const common = { PUDDLES_CI_RUN: id, PUDDLES_CI_CANDIDATE: state.candidate, PUDDLES_CI_REGISTRY: config.registry,
       PUDDLES_CI_RUNS: config.runs };
     let outcome = state.outcome;
@@ -147,7 +151,7 @@ export async function executeCI(config, id, execute = command) {
         await deployDev(config.controller, {
           id, workspace: candidate.directory, artifact: candidate.artifact, frozenDigest: candidate.manifest.artifactDigest,
           preflight: config.preflight, applicationTests: config.applicationTests, merge: config.merge,
-        }, config.dev, (spec, env) => {
+        }, development.dev, (spec, env) => {
           if (existsSync(join(config.runs, id + '.cancel.json'))) throw new Error('cancelled');
           return executeObserved(spec, { ...env, ...common }, child => save({ child }));
         });
@@ -158,7 +162,7 @@ export async function executeCI(config, id, execute = command) {
         if (queue.active && queue.active.id !== id || queue.ready.some(ticket => ticket.id !== id)) throw new Error('Another transaction owns the controller');
         if (!interrupted && !cancel && !queue.active && !queue.ready.length) {
           const candidate = loadCandidate(config.registry, state.candidate);
-          requireGate(config.registry, state.candidate, 'dev', { targetDigest: digest(config.dev) });
+          requireGate(config.registry, state.candidate, 'dev', { targetDigest: development.gateDigest });
           await run(config.preflight, 'submission-preflight');
           enqueue(config.controller.root, { id, workspace: candidate.directory, artifact: candidate.artifact,
             frozenDigest: candidate.manifest.artifactDigest,
@@ -200,10 +204,10 @@ export async function executeCI(config, id, execute = command) {
     // Cleanup is a durable phase, separate from application success. Recovery must
     // retry it without rerunning tests or rolling back a completed deployment.
     save({ status: 'cleaning', outcome });
-    await run(state.mode === 'dev' ? config.dev.stop : config.controller.test.stop, 'cleanup-stop');
-    await run(state.mode === 'dev' ? config.devCleanup : config.testCleanup, 'cleanup');
+    await run(state.mode === 'dev' ? development.dev.stop : config.controller.test.stop, 'cleanup-stop');
+    await run(state.mode === 'dev' ? development.devCleanup : config.testCleanup, 'cleanup');
     if (state.mode === 'dev' && outcome === 'passed') await recordGate(config.registry, state.candidate, 'dev', {
-      status: 'passed', run: id, targetDigest: digest(config.dev), completedAt: Date.now(),
+      status: 'passed', run: id, targetDigest: development.gateDigest, completedAt: Date.now(),
     });
     await unpinCandidate(config.registry, state.candidate, id);
     event(outcome, { status: outcome, phase: 'complete', child: null, completedAt: Date.now() });
