@@ -6,6 +6,7 @@ import { readJson, lock } from '../src/files.mjs';
 import { command } from '../src/commands.mjs';
 import { identifier, loadCandidate, requireGate, digest } from '../src/ci-candidate.mjs';
 import { requestCI, executeCI, cancelCI, cancelRequestCI, deliverEvents, collectCI, runRecords, reconcileCI, validateCI } from '../src/ci-run.mjs';
+import { resolveDevelopment } from '../src/ci-development.mjs';
 import { inspectSources, mergeSources } from '../src/ci-source.mjs';
 
 const [action, configPath, ...args] = process.argv.slice(2);
@@ -37,7 +38,7 @@ else if (action === 'wait') {
 } else if (['preflight', 'merge'].includes(action)) {
   const id = args[0] ?? process.env.PUDDLES_CI_CANDIDATE;
   const { manifest } = loadCandidate(config.registry, id);
-  if (action === 'preflight') requireGate(config.registry, id, 'dev', { targetDigest: digest(config.dev) });
+  if (action === 'preflight') requireGate(config.registry, id, 'dev', { targetDigest: resolveDevelopment(config, manifest).gateDigest });
   try { result(await (action === 'merge' ? mergeSources(manifest) : inspectSources(manifest))); }
   catch (error) { console.error(error.message); process.exitCode = error.message.startsWith('needs-refresh') ? 78 : 1; }
 } else if (action === 'collect') result(collectCI(config));

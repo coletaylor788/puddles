@@ -15,7 +15,7 @@ agent to hand failures to, and no manager heartbeat is needed.
    create another full copy. Different worktrees can build concurrently. Leave
    the submitted output unchanged until CI closes. Private paths stay on the hosts.
 2. Call DEV CI with that build ID. The shared candidate workflow first qualifies
-   the full application on the development host, outside the Mini slot. It then
+   the full application on the development host, outside shared TEST and PROD slots. It then
    deploys DEV, runs installed acceptance and cleans the environment. DEV passes
    only when both full qualification and deployed acceptance have closed cleanly.
    Use the maintained focused runner between edits; focused success is diagnostic,
@@ -60,18 +60,18 @@ artifacts are not install destinations. See the [suite prerequisites](../e2e/REA
 
 ## Integration requirements
 
-GitHub orchestrates jobs; repository checks run on the development Mac through
+GitHub orchestrates jobs; repository checks run on the configured development host through
 `[self-hosted, macOS, ARM64, puddles-build]`. These OS and architecture labels
 describe the owned runner, not GitHub-hosted compute. Each repository needs its
 own runner registration. Use separate runner work and tool-cache directories on
-the same Mac. Keep target deployment on its existing target runner.
+the same host. Keep target deployment on its existing target runner.
 
 Application builds and acceptance use the application loop above. The former
 `Integration` workflow duplicated that work and is retired. Do not require its
 `repository` or `sandbox-media` checks in new candidate inputs. CI-tooling changes
 still run their independent release suite. CodeQL retains its security analysis
-on the development Mac, including weekly scans. No workflow falls back to a
-GitHub-hosted runner when a Mac is offline; jobs remain queued.
+on the configured development host, including weekly scans. No workflow falls back to a
+GitHub-hosted runner when that host is offline; jobs remain queued.
 
 Public fork contributions must receive maintainer approval before any workflow
 can execute on an owned runner. Configure GitHub's fork approval policy to
@@ -221,3 +221,25 @@ Existing pre-cutover receipts without explicit full-suite and cleanup evidence m
 be replaced by qualification. Install the matched public/private tooling and shared
 workflow together between closed tickets; do not change an active transaction's
 configuration or frozen controls.
+
+## Session workspaces on one host
+
+Builds, focused tests and full qualification run on the configured development
+host. Local chats use their existing workspace there. Remote chats run commands
+over SSH in a session-owned workspace. Do not build a second copy on the client.
+
+A host can enable development bindings with canonical workspace roots, a
+registration directory and a DEV template root. Each candidate then carries
+inputs.development: version 1, session ID, workspace, and gateway, held,
+fixture and embedding ports. New requests require the matching registered
+owner. Recovery uses the retained binding. The resolved DEV target and cleanup
+command are part of its gate identity.
+
+Keep shared TEST and PROD bindings separate from session DEV. Build and DEV
+Docker callers must use an explicit engine endpoint. When those share a machine
+with production, give CI separate engine storage and cleanup ownership. Never
+depend on the user's current Docker context.
+
+A host migration may start fresh queues and rebuild preserved source. Carry
+forward the actual installed-production baseline and recovery backup, not old
+qualification passes. See the [session workspace design](../../docs/plans/session-development-workspaces.md).
