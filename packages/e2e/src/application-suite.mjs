@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runCommand, isHandlingSignal } from './process-runner.mjs';
 import { prepareApplicationPython } from './application-python.mjs';
+import { withMappedTestArtifacts } from './mapped-test-artifacts.mjs';
 
 export const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 export function safeNode(version = process.versions.node) {
@@ -79,7 +80,7 @@ export async function runMappedTests(source, manifests, run, workers = 4) {
   // inside its own process lifetime. Await teardown before starting the next
   // project so native serial and exclusive fixtures cannot overlap.
   for (const [project, files] of selected) if (project !== 'e2e') {
-    await run(process.execPath, ['scripts/run-vitest.mjs', 'run', '--config', `test/vitest/vitest.${project}.config.ts`, ...files], { cwd: source });
+    await withMappedTestArtifacts(source, [...files], () => run(process.execPath, ['scripts/run-vitest.mjs', 'run', '--config', `test/vitest/vitest.${project}.config.ts`, ...files], { cwd: source }));
   }
   // The upstream e2e entrypoint deliberately runs distinct transport modes.
   if (selected.has('e2e')) await run(process.execPath, ['scripts/run-vitest.mjs', 'run', '--config', 'test/vitest/vitest.e2e.config.ts', ...selected.get('e2e')], { cwd: source });
