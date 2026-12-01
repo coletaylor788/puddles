@@ -16,7 +16,7 @@ Honor the configured sandbox tool policy for the agent's own learned skills. Kee
 
 ### State
 
-Feature branches start from current main. Reproduce the channel failure and verify the replacement through the CLI tool bridge.
+The patch runs on the pinned 2026.11.5 source. The native CLI bridge regression passed for an ordinary DM, including when a previous turn used personal authoring on the same session.
 
 ### Scope and acceptance criteria
 
@@ -40,10 +40,10 @@ Use the installed build, DEV and PROD submission commands. CI rehearses TEST and
 
 ### Review log
 
-Independent review pending.
+Independent review found a cached personal tool shape that blocked the next ordinary DM. The revised patch resolves that case and retains the expired capability check for internal turns. The reviewer cleared the complete revision. All 12 native bridge tests passed.
 
 ### Checklist
 
-- [ ] Port and validate the patch.
+- [x] Port and validate the patch.
 - [ ] Close independent review and DEV qualification.
 - [ ] Confirm production acceptance, merge and eligible cleanup.
