@@ -5,14 +5,11 @@ supports history and undo, and exports pending legacy proposal drafts during
 Doctor repair without activating them. Puddles uses those native behaviors and
 does not restore the retired proposal workflow.
 
-OpenClaw 2026.11.5 no longer blocks the configured Workshop factory for sandboxed
-runs. The previous factory change is removed from this patch. Native tool policy
-now provides the existing access directly.
-
-The remaining patch removes an obsolete diagnostic that still says a sandboxed
-agent cannot receive the tool. It changes no construction, authorization or
-mutation behavior. Agent and run scope, allow and deny policy, review guards,
-version history, undo and current-authority checks remain native.
+OpenClaw 2026.11.5 checks sandbox authoring authority before constructing
+Workshop. This patch admits an agent's own Workshop when its resolved sandbox
+allowlist includes `skill_workshop` and the sandbox policy permits the tool.
+Ordinary agent, provider and run policy still filter the catalog. Personal
+library operations keep their host-issued authority and revocation checks.
 
 ## Native ownership
 
@@ -20,8 +17,8 @@ The cumulative suite runs native regressions for immediate saves, version and
 restore history, review undo, human personal-library authority and revocation,
 agent-scoped Gateway methods, and Doctor export of pending or quarantined
 legacy drafts. Applied legacy skills stay live and are not activated again.
-The patch-owned regression checks that the diagnostic accepts the supported
-sandboxed grant. Native tool tests cover access and immediate versioned changes.
+The CLI bridge regression creates and reads a learned skill from a synthetic
+sandboxed channel turn and checks that an ungranted agent cannot call Workshop.
 
 ## Validation and delivery
 
