@@ -96,11 +96,12 @@ it('the full application gate tests prepared output without invoking a build or 
   const manifest = JSON.parse(readFileSync(join(repository, 'packages/e2e/openclaw-patch-suite.json'), 'utf8'));
   const root = source(['dist/ready', 'openclaw.mjs', ...new Set<string>([...manifest.tests, ...manifest.patches.flatMap((patch: { tests: string[] }) => patch.tests)])]);
   const calls: Array<{command: string; args: string[]; options: {env: Record<string, string>}}> = [];
-  const result = await applicationSuite({source: root, artifact: root, workers: 4, env:{XDG_CACHE_HOME:'/maintained/cache'}}, async (command: string, args: string[], options: {env: Record<string, string>}) => {
+  const result = await applicationSuite({source: root, artifact: root, workers: 4, env:{XDG_CACHE_HOME:'/maintained/cache', OPENCLAW_LIVE_TEST:'1', GITHUB_COPILOT_LIVE_TEST:'1', LIVE:'1'}}, async (command: string, args: string[], options: {env: Record<string, string>}) => {
     calls.push({command, args, options});
     return args.filter(arg => /\.test\.tsx?$/.test(arg)).join('\n');
   }, preparedPython);
   expect(result.status).toBe('passed');
+  expect(calls.every(({options}) => !options.env.OPENCLAW_LIVE_TEST && !options.env.GITHUB_COPILOT_LIVE_TEST && !options.env.LIVE)).toBe(true);
   expect(calls.some(({args}) => args.includes('build') || args.some(arg => arg.includes('packages/release')))).toBe(false);
   expect(calls.some(({args}) => args.join(' ') === 'pnpm test')).toBe(true);
   expect(calls.some(({args}) => args.includes('pytest'))).toBe(true);

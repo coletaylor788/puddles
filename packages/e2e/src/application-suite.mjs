@@ -120,7 +120,10 @@ export async function applicationSuite({ source, artifact, extensionPath, focus,
     if (!['preflight', 'source', 'installed'].includes(check.lane ?? 'installed')) throw new Error('Unknown application companion lane');
     if (check.timeoutMs !== undefined && (!Number.isSafeInteger(check.timeoutMs) || check.timeoutMs < 1 || check.timeoutMs > 6 * 60 * 60_000)) throw new Error('Application companion check timeout must be positive and at most six hours');
   }
-  let testEnv = { ...env, OPENCLAW_SRC: source, OPENCLAW_CANDIDATE_DIR: artifact,
+  // The host may also run upstream's opt-in live tests outside this suite.
+  const fixtureEnv = Object.fromEntries(Object.entries(env).filter(([name]) =>
+    name !== 'LIVE' && name !== 'COPILOT_LIVE' && !name.endsWith('_LIVE_TEST') && !name.startsWith('OPENCLAW_LIVE_')));
+  let testEnv = { ...fixtureEnv, OPENCLAW_SRC: source, OPENCLAW_CANDIDATE_DIR: artifact,
     OPENCLAW_COMBINED_CANDIDATE: source, OPENCLAW_CANDIDATE: source, OPENCLAW_VITEST_WORKER_CACHE: '1',
     OPENCLAW_VITEST_MAX_WORKERS: String(workers), OPENCLAW_E2E_USE_PREBUILT_DIST: '1' };
   const run = async (command, args, options = {}) => {
