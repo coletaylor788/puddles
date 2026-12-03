@@ -211,7 +211,9 @@ reviewed send flow. Address validation, complete recipient display, frozen
 inputs, and mandatory secrets/sensitive-content checks still apply. Approval
 cannot override a content block. Other tools retain their recipient checks.
 
-Outbound guards apply at every label. Passing a guard does not change content
+The owner's authenticated [Liftosaur connection](../plans/liftosaur-mcp.md) uses the native host MCP client for all approved account reads and writes, including friend operations. The owner classifies its incoming and outgoing content as personal and explicitly approved direct calls without a content-checking adapter or local Contacts mapping. Only the personal assistant receives the tool grants.
+
+Outside that approved Liftosaur scope, outbound guards apply at every label. Passing a guard does not change content
 labels or replace action authorization, turn permissions, or human approval.
 
 ### Resource access

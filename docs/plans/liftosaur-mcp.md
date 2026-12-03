@@ -1,6 +1,6 @@
 # Connect Puddles to Liftosaur
 
-**Status:** Direct connection held in review. Host adapter proposed.
+**Status:** Direct connection approved for production. Qualification in progress.
 
 **Issue:** [#390](https://github.com/coletaylor788/puddles/issues/390)
 
@@ -37,11 +37,9 @@ Give the personal assistant the exact discovered tool names through its existing
 
 **Approval:** Production approved. **Approval reference:** The requester approved shipping the full Liftosaur integration, then replaced private-chat sign-in with one-time OAuth on the Mini. This covers the personal assistant and its permitted Liftosaur reads and writes. The requester subsequently approved all MCP actions without extra restrictions and requested deployment before personal sign-in. Scope includes friend operations and a host-managed grant on the installed runtime. Live account verification follows the owner’s return.
 
-#### Release decision
+#### Account content
 
-The installed host client can run workout tools, but its direct MCP path forwards tool arguments and results without the content checks required by Puddles. Notes from other people can reach the assistant unchecked, and an outgoing edit can include sensitive text. The one-time sign-in and the friend edit permission are already approved.
-
-**Proposed change.** Put a small MCP adapter on the Mini between the gateway and Liftosaur. OpenClaw starts it over local standard input and output. It forwards the full catalog, checks outgoing text before sending it, and checks returned content before passing it to the assistant. The adapter owns the upstream OAuth grant in host-only storage. Its operator login command runs separately from the gateway and uses a loopback browser callback. This changes which program holds the grant and which command the owner uses. It needs design approval before implementation. The release stays on hold.
+The requester explicitly approved the direct connection after reviewing how the native path handles incoming and outgoing text. For this integration, the host treats content read and written through the owner's authenticated Liftosaur account as personal, including permitted friend operations. OpenClaw owns the host grant and calls the service directly. The requester declined a content-checking adapter. This decision applies only to Liftosaur.
 
 ## Agent section
 
@@ -60,19 +58,15 @@ The hosted discovery metadata advertises code exchange with PKCE and refresh. An
 
 The OpenClaw 2026.11.5 source includes the [operator login command](https://github.com/openclaw/openclaw/blob/v2026.11.5/src/cli/mcp-cli-oauth.ts) and [connection resolver tests](https://github.com/openclaw/openclaw/blob/v2026.11.5/src/agents/mcp-connection-resolver.test.ts). The [2026.12.1 stable release](https://github.com/openclaw/openclaw/releases/tag/v2026.12.1) and [upstream MCP configuration](https://docs.openclaw.ai/tools/mcp) were also checked. Use the existing host connection and tool-policy mechanisms. The implementation uses the pinned runtime. Live credentials and environment bindings belong outside public source.
 
-### Proposed adapter
-
-Use the supported MCP SDK and the existing Puddles ingress and egress checks. Apply checks to nested arguments and model-visible result fields, including errors and structured values. An unavailable check fails the call. Reuse the same host credential store for operator consent and refresh. If disconnected, expose an actionable error without launching a browser during a conversation. Bind DEV and TEST to a loopback recording service. Verify grant isolation, injected content handling, secret redaction, blocked outgoing writes and normal personal and friend operations. Replace the direct registration before rollout to avoid a second unchecked path. Independent review identified this blocker before submission to CI.
-
-### Implementation of the original design
+### Implementation
 
 1. Set `auth: "oauth"` for this server using OpenClaw's operator-managed identity. Bind DEV and TEST to a recording MCP fixture, and PROD to the hosted endpoint. Keep OAuth state separate for each environment.
-2. Enumerate the tool names, reconcile the exact main-agent grants across the runtime and sandbox, and verify any fallback runtime observes the same policy. Prefer the existing guarded OpenClaw tool path. Verify the runtime enforces agent-level tool grants and keeps the bearer out of the sandbox. A core patch or security exception requires a revised design.
+2. Enumerate the tool names, reconcile the exact main-agent grants across the runtime and sandbox, and verify any fallback runtime observes the same policy. Verify the runtime enforces agent-level tool grants and keeps the bearer out of the sandbox.
 3. Document Mini sign-in, retry, reauthorization, and revocation. Use Liftosaur's schemas directly.
 
 ### Validation
 
-Use the installed conversation entry point against a fixture for discovery, representative reads and mutations, denial from a restricted agent, expired/revoked credentials, and refresh after restart. Exercise agent isolation, a revoked grant, and credential confinement on the installed path. Check that returned free text receives applicable ingress handling and outbound values pass applicable egress checks. A failed write with unknown outcome must surface without automatic replay. DEV and TEST use synthetic credentials and records. After deployment and live consent, run a bounded authenticated read such as `list_programs` and record only pass/fail.
+Use the installed conversation entry point against a fixture for discovery, representative reads and mutations, denial from a restricted agent, expired/revoked credentials, and refresh after restart. Exercise agent isolation, a revoked grant, and credential confinement on the installed path. A failed write with unknown outcome must surface without automatic replay. DEV and TEST use synthetic credentials and records. After deployment and live consent, run a bounded authenticated read such as `list_programs` and record only pass/fail.
 
 ### Rollout and rollback
 
@@ -80,7 +74,7 @@ After approval, follow the application review and CI path through DEV and TEST. 
 
 ### Review log
 
-Design checked against Liftosaur's published catalog and OpenClaw's host OAuth and tool-policy interfaces. Implementation review and deployed verification are pending.
+Design checked against Liftosaur's published catalog and OpenClaw's host OAuth and tool-policy interfaces. Independent review confirmed the native direct path. The requester resolved the content handling finding by explicitly approving this path for their Liftosaur account. Deployed verification is pending.
 
 ### Checklist
 
