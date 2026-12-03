@@ -16,9 +16,9 @@ browsing, editing and access across devices. Move project material out of
 ```mermaid
 flowchart TB
     subgraph V["One Obsidian vault at the workspace root"]
-        P["projects/garden/project.md<br/>Category: Home<br/>Type: Outcome"]
+        P["projects/garden/"]
         D["projects/garden/plan.md<br/>Planting plan and research"]
-        R["projects/recipes/project.md<br/>Category: Recipes<br/>Type: Library"]
+        R["projects/recipes/"]
         C["projects/recipes/pasta.md<br/>Ingredients and method"]
         M["memory/<date>.md and MEMORY.md<br/>Personal memory"]
         P -->|contains| D
@@ -29,7 +29,7 @@ flowchart TB
         T["Task: Get planting supplies<br/>Status: Ready<br/>Priority: Medium"]
         LP -->|contains| T
     end
-    P <-->|links| LP
+    LP -.->|supporting files| P
     T -.->|supporting document| D
 ```
 
@@ -40,7 +40,7 @@ flowchart TB
 | Personal preferences, people, habits, durable facts and lessons | Native memory: `USER.md`, `MEMORY.md`, dated `memory/` notes | Native recall and dreaming |
 | Project briefs, research, decisions, recipes, asset records and trip plans | `projects/<project>/` | Direct file reads, `rg`, scripts and edits |
 | Task scope, current status, priority, next action, waiting reason and next review | Linear | Current issue queries, updates and heartbeat pickup |
-| Project tables and category views | Obsidian `.base` files over project metadata | Owner navigation; scripts can read the same metadata |
+| Project navigation | Folders, filenames and links | Obsidian file explorer/search and direct file tools |
 | Access across devices | Obsidian opening synchronized copies of the same root vault | Owner reads and edits the same files Puddles uses |
 | Appointments | Calendar | Existing calendar tools |
 | Personal reminder alerts and shared shopping lists | Existing reminder tools | Preserve their existing routes |
@@ -61,34 +61,30 @@ workspace/                      # the only vault root
   MEMORY.md
   memory/                       # native dated memories and generated memory
   projects/
-    Projects.base               # views over project.md files
     garden/
-      project.md                # metadata, overview, decisions and links
+      README.md                 # optional overview
       plan.md
       attachments/
     recipes/
-      project.md
       pasta.md
   skills/
   skill-context/
 ```
 
 Use one folder per distinct activity, effort or coherent reference collection.
-Sailing and Skiing are separate projects in Hobbies; Fence and Garden are
-separate projects in Home. A category groups projects in views. It is not a
-folder that combines unrelated efforts. A document or task step alone does not
-need its own project.
+Sailing, Skiing, Fence and Garden each have their own folder. A document or task
+step alone does not need a separate project. Use descriptive lowercase folder
+names separated by hyphens and add subfolders only when useful.
 
-Every project document lives under its project's folder. Topic subfolders are
-allowed when they improve navigation. Keep one canonical copy of a document and
-link to it from other projects. Keep attachments alongside their project and
-repair references on moves. Use stable project IDs and vault-relative paths;
-do not store machine-specific absolute paths in portable project links.
+Every project document and attachment belongs beneath its project folder.
+Keep one canonical copy and link to it from other documents where useful.
+A README.md can explain a large folder, but is optional. No required category,
+type, frontmatter, project ID, metadata schema or Bases view.
 
-Each `project.md` has YAML properties: `id`, `title`, `category`, `type`,
-`owner`, `archived`, and optional `linear_project_url`. Human-readable titles
-can change without changing the stable ID. Folder names use lowercase words
-separated by hyphens. Scripts read the same metadata as Obsidian.
+Use vault-relative paths for portable references. Repair affected references
+when moving files, including references held by Linear. Project folders hold
+knowledge; their existence or contents do not create tasks or drive task status.
+Linear is the entry point for commitments, execution and progress.
 
 #### Native memory stays native
 
@@ -111,10 +107,9 @@ daily notes or rebuild the retired custom wiki importer.
 
 #### Obsidian and access across devices
 
-Obsidian reads local Markdown and picks up external file edits. Its
-[Bases feature](https://obsidian.md/help/bases) supplies tables, filters and
-grouping over local files and their properties. Puddles needs no Obsidian API,
-CLI adapter or background export process for ordinary project work.
+Obsidian reads local Markdown and picks up external file edits. Use its file
+explorer, search and ordinary links to browse the same files. Puddles needs no
+Obsidian API, CLI adapter or background export process for project work.
 [File storage](https://obsidian.md/help/data-storage)
 
 Promote the existing vault configuration to the workspace root, preserving
@@ -143,76 +138,89 @@ authority. Verify file and attachment round trips, links and concurrent edits
 on the owner's actual devices. Sync is not a backup, and installed plugins
 alone do not prove a working remote connection.
 
-#### Fixed taxonomies and presentation
+#### Folder conventions and task views
 
-The skills own these conventions. Normal filing reuses them rather than
-inventing synonyms, new status names or alternate layouts.
+The project-workspace skill keeps filing consistent: search before creating,
+reuse the folder for the same activity, preserve human edits, and use clear
+filenames and headings. Date records use YYYY-MM-DD. Recipes can use Ingredients
+and Method; research can use Findings and Sources. No fixed document template
+or project taxonomy is required.
 
-| Property | Fixed values and rule |
+Linear retains the workflow fields needed to manage work:
+
+| Field | Convention |
 |---|---|
-| Project type | `Outcome` for a bounded result; `Library` for an ongoing reference collection |
-| Category | Exactly one of `Home`, `Recipes`, `Travel`, `Finance`, `Work`, `Hobbies`, `Shopping`, `Puddles` |
-| Archived | Boolean, default false. Preserve files and links when archived; the type does not change on completion. |
-| Linear issue status | Inbox, Ready, In progress, Waiting, Paused, Done, Cancelled; preserve system-managed Duplicate |
+| Issue status | Inbox, Ready, In progress, Waiting, Paused, Done, Cancelled; preserve system-managed Duplicate |
 | Linear project status | Planned, In progress, Paused, Completed, Cancelled |
-| Priority | Native No priority, Low, Medium, High, Urgent; reviewed work defaults to Medium |
-| Waiting on | Single-select labels Owner, External, Date; required while Waiting, with details in the checkpoint |
+| Priority | Native No priority, Low, Medium, High, Urgent |
+| Issue | Verb-led title; Outcome, Scope, Next action, Waiting, Next review, Last confirmed result, References |
+| References | Relevant vault-relative file or folder paths; optional verified Obsidian deep links |
 
-Use the same Category vocabulary as a single-select Linear issue label group.
-Project issues take their linked file project's category; standalone issues
-are classified directly. Bind statuses and labels to actual service IDs rather
-than matching arbitrary text. A taxonomy change updates the skills, metadata
-and views together.
+Bind workflow values to service IDs. Waiting reasons and next-review times stay
+in the issue checkpoint, without introducing custom category or type labels.
 
-| Object | Standard format |
+| Linear view | Filter |
 |---|---|
-| Project note | Fixed YAML properties; Overview, Decisions, Documents, Links sections |
-| Document | Short descriptive title, brief summary, useful content headings, Sources. Recipes use Ingredients and Method; research uses Findings and Sources. |
-| Linear project | Same title as the project note, short outcome and a link to that note |
-| Linear issue | Verb-led title; Outcome, Scope, Next action, Waiting, Next review, Last confirmed result, Links sections; comments for consequential history |
-
-Use dates as `YYYY-MM-DD` in dated records and timezone-bearing timestamps for
-task pickup. Search before creating, reuse a matching project and preserve human
-content. Edit affected sections only. Use ordinary headings and stable layouts
-without new decorative conventions. Category changes reconcile linked issue
-labels. Archive and rename without breaking references.
-
-#### Cross-project views
-
-Bases queries select only `projects/**/project.md`. Documents, daily memory and
-runtime files must not appear as extra project rows. The `.base` files are
-saved views, not separate data stores.
-
-| System and view | Filter and layout |
-|---|---|
-| Obsidian: Projects | Archived false; Name, Category, Type, Owner, Linear columns; group by Category, sort by Name |
-| Obsidian: Outcomes / Libraries | Archived false and the corresponding Type |
-| Obsidian: By category / Archive | Fixed Category views, or Archived true; same columns |
-| Linear: What's pending? | Selected team; Inbox, Ready, In progress, Waiting, Paused; every project plus standalone issues; group by status or project |
-| Linear: Ready to act | Ready or In progress, ordered by priority |
-| Linear: Waiting / Waiting on me | Waiting; the latter also has Waiting on = Owner |
-| Linear: Due soon / Overdue | Pending issues due within the next seven calendar days / before today, using the configured timezone |
-| Linear: By category | Pending issues filtered by Category, retaining standalone tasks |
+| What's pending? | Selected team; Inbox, Ready, In progress, Waiting, Paused; all projects and standalone issues |
+| Ready to act | Ready or In progress, ordered by priority |
+| Waiting | Waiting status |
+| Due soon / Overdue | Pending issues due within seven calendar days / before today, using the configured timezone |
 
 Use the same filters in agent summaries and handle pagination. Fetch issue
-descriptions for next actions and next-review times, which are not native date
-columns. Paused work stays visible without becoming executable. A pending
-summary does not require reading every project folder.
+checkpoints for next actions, waiting reasons and next-review times. A
+"waiting on me" summary reads those checkpoints; it is not a native filter over
+prose. Paused work stays visible without becoming executable. Current progress
+and pending queries come from Linear without scanning project folders.
 [Linear custom views](https://linear.app/docs/custom-views)
+
+#### How Linear and Obsidian connect
+
+The default is a one-way, soft integration: Linear tasks and Linear projects
+reference supporting files under projects/. Linear drives work and progress.
+The files hold plans, research, decisions and records. They need no backlinks
+to Linear, task lists, issue IDs or mirrored status. Creating or editing a note
+does not create or update a task.
+
+Store a readable vault-relative reference such as
+projects/garden/plan.md in the Linear issue. Puddles resolves it against the
+configured workspace root. Add an Obsidian deep link as a convenience only after
+verifying it in the owner's Linear clients. Obsidian supports
+obsidian://open with encoded vault and file parameters; the receiving device
+needs the named vault and file. Linear desktop, web and mobile acceptance of
+that custom URI is not yet verified. The path remains usable for search even
+if a client cannot open the link. Linear does not thereby gain access to the
+local note contents. Renames require updating affected Linear references.
+[Obsidian URI](https://obsidian.md/help/uri)
+
+Stronger community integrations exist, but are not part of the baseline:
+
+| Option | Advertised behavior | Fit |
+|---|---|---|
+| [Linear plugin](https://github.com/caseybecking/obsidian-linear-plugin) | Embeds and filters Linear issues in notes; desktop-only | Adds task views inside Obsidian, which this workflow does not need |
+| [Linear Integration](https://github.com/casals/obsidian-linear-integration-plugin) | Creates and updates issues from notes, with bidirectional sync | Makes Obsidian another task-editing interface and adds sync behavior |
+
+No first-party Obsidian connector was found in the checked
+[Linear integration directory](https://linear.app/integrations).
+These are documented plugin capabilities, not tested compatibility or reliability.
+Do not install a plugin, add task mirroring or build a link relay for this
+proposal. Qualify a stronger integration separately only if a concrete need
+emerges beyond Linear referencing local files.
 
 #### Linear task tracking
 
 Keep one selected workspace/team for the owner's ongoing Puddles work. Bootstrap
-the workflow, label groups, issue template and views once. Use Inbox/Paused in
+the workflow, issue template and views once. Use Inbox/Paused in
 backlog, Ready in unstarted, In progress/Waiting in started, Done in completed,
 and Cancelled in canceled. Verify supported native mappings. Inbox here is a
-custom intake status, separate from Linear's notification inbox.
+custom intake status, separate from Linear's notification inbox. Create a Linear
+project when tasks need grouping; a local folder alone does not require one.
+Standalone tasks can reference files across folders when relevant.
 
 Keep the canonical task checkpoint in the issue: outcome, authorized scope,
 next action, next review, waiting reason and last confirmed result. The actual
-deadline is separate from the next pickup time. Link the relevant project note
-and documents. Use vault-relative references plus verified Obsidian deep links
-where the clients support them; do not rely on a Mini-only absolute path.
+deadline is separate from the next pickup time. Reference relevant project files
+from Linear, with no required reverse link. Use vault-relative paths plus verified
+Obsidian deep links where supported; do not rely on a Mini-only absolute path.
 [Obsidian URI](https://obsidian.md/help/uri)
 
 Retain existing per-task claims and a minimal durable action journal outside
@@ -239,27 +247,28 @@ content and task comments do not grant new authority for unrelated actions.
 
 | Skill | When used | Owns |
 |---|---|---|
-| `project-workspace` | Find, read, create or update plans, research, recipes and references | Project selection, folder placement, shared Category/type vocabulary, YAML/templates, direct file search/edit, links and Bases views |
-| `linear-tasks` | Capture, prioritize, resume, update or report commitments; heartbeat and pending queries | Workflow/labels, issue templates, current queries, claims, retries, replies and Linear views |
+| `project-workspace` | Find, read, create or update plans, research, recipes and references | Folder selection, descriptive names, direct file search/edit, attachments and reference maintenance |
+| `linear-tasks` | Capture, prioritize, resume, update or report commitments; heartbeat and pending queries | Workflow, issue checkpoints, file references, current queries, claims, retries, replies and Linear views |
 
-The project skill owns the shared Category list; Linear references it. Keep
-personal service IDs in private bindings and credentials in their existing
-stores. Proposed main `AGENTS.md` entries:
+Keep personal service IDs in private bindings and credentials in their existing
+stores. Neither skill requires project metadata or reverse task links.
+Proposed main `AGENTS.md` entries:
 
 ```markdown
 - For project knowledge, use skills/project-workspace/SKILL.md. Work directly
   in projects/ with file tools, rg and scripts. Follow its project placement,
-  metadata, templates and views. Personal context remains native memory.
+  naming and reference conventions. Personal context remains native memory.
 - For actionable work and current status, use skills/linear-tasks/SKILL.md,
   including heartbeat pickup and "what's pending?". Follow its workflow and
-  task-safety rules. Link project files and invoke project-workspace for edits.
+  task-safety rules. Reference project files from Linear and use project-workspace
+  for edits. Do not maintain a task mirror or require backlinks in project files.
   Personal alerts, shopping lists and calendar events retain their existing routes.
 ```
 
 Replace contradictory routing and the competing task-handling workflow.
 Heartbeat and consolidation use the same skills. Validate touched files and
 issues before and after writes. Use existing maintenance for bounded checks
-of metadata drift, misplaced documents, broken links and view definitions.
+of misplaced documents, broken references and Linear view definitions.
 Preserve human edits and report ambiguous conflicts. No new maintenance daemon
 or project service is needed.
 
@@ -267,10 +276,10 @@ or project service is needed.
 
 1. Refresh the main inventory and classify source documents individually.
    Keep personal memory and skill-owned state in their proper locations.
-2. Prepare project folders, metadata and templates in a dry run. Record original
+2. Prepare project folders and document destinations in a dry run. Record original
    paths, destination paths, content digests and links in a private manifest.
 3. Pilot ordinary documents and attachments. Verify grep/script access and
-   Obsidian views, then establish the root vault and validate owner-device sync.
+   Obsidian navigation, then establish the root vault and validate owner-device sync.
 4. Reconcile live Tasks reminders and full task histories before importing
    Linear issues. Preserve closed status and confirmed actions.
 5. Move verified project records out of memory and repair links. Update main
@@ -293,8 +302,8 @@ for owner access and Linear for tasks. This authorizes revising the proposal.
 Implementation, account connection, file moves and runtime changes remain
 unapproved.
 
-The design retains fixed taxonomies, project organization, skills and cross-
-project views. Sync transport/device acceptance and the installed Linear
+The design uses folders without category/type metadata, one-way Linear references,
+two skills and cross-project Linear views. Sync transport/device acceptance and the installed Linear
 integration require qualification. No live files or tasks have been migrated.
 
 ## Agent section
@@ -313,8 +322,10 @@ settings changed.
 - Native memory, dreaming and existing access scopes remain intact; root-vault
   setup does not add projects or other-agent data to memory indexing.
 - Linear owns task status and follow-up; existing reminders/calendar routes remain.
-- Fixed vocabularies, file templates, project-workspace and linear-tasks skills,
-  main AGENTS entries and saved views agree.
+- Folder conventions, project-workspace and linear-tasks skills, main AGENTS
+  entries and Linear views agree; no required project schema or Bases views.
+- Linear references supporting files; project files need no task backlinks or
+  status mirror. Task creation and progress remain in Linear.
 - Owner-device sync preserves edits and excludes runtime state and other agents;
   one transport, tested attachments, links and conflict behavior.
 - Migration preserves history, confirmed actions, content and recovery evidence.
@@ -336,11 +347,12 @@ behavior against the implementation candidate before release.
 
 ### Implementation
 
-After approval, author both skills and templates in maintained source locations.
-Prepare the project migration, root vault configuration and Bases views with
-recording fixtures. Qualify Linear auth, pagination, issue updates, state/label
-IDs and linked file navigation. Coordinate the local runtime-state location with
-its owning workstream; do not invent another unsynced store.
+After approval, author both skills and issue templates in maintained sources.
+Prepare the project migration and root vault configuration with recording
+fixtures. Qualify Linear auth, pagination, issue updates, workflow IDs and file
+references. Verify optional deep links in actual clients without requiring
+backlinks. Coordinate the local runtime-state location with its owning
+workstream; do not invent another unsynced store.
 
 Resolve the existing iCloud/Obsidian sync topology before changing any workspace
 path. Configure exclusions before first root sync. Keep production mounts,
@@ -349,11 +361,11 @@ is required. Do not directly edit generated live skill mirrors.
 
 ### Validation
 
-Documentation checks cover links, formatting, metadata mappings and consistency
+Documentation checks cover links, formatting, file mappings and consistency
 between Human/Agent sections. No runtime CI or application build for this draft.
 
-Future behavior checks cover file search and edits, metadata rules, duplicate
-project creation, broken references, attachment moves, Bases filters, memory
+Future behavior checks cover file search and edits, folder placement, duplicate
+project creation, broken references, attachment moves, one-way Linear references, memory
 scope, owner/agent conflicts, sync exclusions, root-vault migration and rollback.
 Linear checks cover pagination, pending/paused/terminal filters, stale status,
 claims, exact reply routing, uncertain external outcomes and failed checkpoint
@@ -363,7 +375,7 @@ directly, not tests asserting wording or section order.
 ### Rollout and rollback
 
 Use the feature lifecycle after implementation approval. Begin with a small
-file/view/sync pilot, then reconcile tasks and perform verified batches. Preserve
+file/reference/sync pilot, then reconcile tasks and perform verified batches. Preserve
 source and device changes for recovery. Restore only after reconciling later
 writes and confirmed actions. Eligible cleanup uses existing ownership and
 recovery rules.
@@ -371,15 +383,19 @@ recovery rules.
 ### Review log
 
 - 2026-12-02: Owner selected a root vault, local project folders and Linear.
-- 2026-12-02: Retained ownership, taxonomies, project mappings and skill contracts;
+- 2026-12-02: Retained ownership, project mappings and skill contracts;
   replaced hosted document integration with direct file operations and Obsidian.
 - 2026-12-02: Checked official Obsidian file/Bases/sync and Linear view docs;
   actual owner-device sync remains unverified.
 
+- 2026-12-02: Removed project taxonomy/schema and Bases requirements. Linear
+  references local files without required backlinks. Reviewed community plugin
+  options; no plugin or native click-through was qualified.
+
 ### Checklist
 
 - [x] Define local ownership, one-vault layout and Linear task authority.
-- [x] Preserve fixed taxonomies, templates, views and two skill contracts.
+- [x] Define folder conventions, Linear views and two skill contracts.
 - [x] Identify memory, root-vault, sync and task migration requirements.
 - [ ] Obtain implementation approval for the reviewed design.
 - [ ] Qualify files, views, sync, Linear and failure recovery.
