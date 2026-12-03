@@ -62,8 +62,10 @@ and application preparation and acceptance commands. Change bindings for paths,
 ports, identities, credential references, and recording endpoints, not application
 behavior. Validate the complete rendered configuration and run startup, health,
 and the changed feature's installed checks in DEV before joining the queue.
-For model behavior, this includes actual provider output; an offline recording
-alone does not establish quality. Focused probes help iteration but are not a DEV
+CI verifies each of the two approved CLI connections with one minimal live request
+per candidate. Validate all other model-facing behavior by inspecting the outbound
+request or scripting the response locally. Adding another live LLM test requires
+explicit requester approval. Focused probes help iteration but are not a DEV
 deployment. Reconcile DEV experiments with the reviewed base before declaring ready.
 
 ## Full application suite

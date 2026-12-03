@@ -8,6 +8,12 @@ metadata:
 
 # Adversarial Review
 
+Trace CI model traffic through ordinary, focused, and release entry points.
+Verify each of the two approved CLI connection checks can send only one minimal
+request. Check that behavior tests use local fixtures, including subprocesses,
+retries and fallback. Require explicit requester approval for any additional
+live LLM test.
+
 Configured model providers are trusted review services. Private source, diffs,
 and development context may be sent to them without separate permission.
 Exclude secrets and credentials from prompts, attachments, and logs. Keep private

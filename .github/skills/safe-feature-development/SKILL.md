@@ -618,8 +618,13 @@ and required live-production operations differ. DEV and TEST use the same
 copied-production rehearsal, refreshed for TEST. Focused local checks use the
 maintained runner, fixture environment and cleanup; they never replace full
 qualification. PROD keeps live read-only acceptance, backup and rollback safeguards.
-Run the changed feature's installed use cases before declaring ready, including
-real provider output when model behavior changes. Focused probes remain useful
+Run the changed feature's installed use cases before declaring ready. CI runs
+exactly two live inference checks per candidate, one minimal connection check
+for each approved provider CLI. Use one short request per CLI, an empty session,
+no tools, and no retry or fallback. Keep all other CI inference local. Inspect
+the actual outgoing request and script tool calls or responses in a fixture
+when testing downstream behavior. Obtain the requester's explicit approval
+before adding another real LLM test and record it in the design. Focused probes remain useful
 but do not replace deployed DEV checks. When a later stage fails, close the missing
 DEV coverage or deployment gap before rejoining; do not keep debugging in TEST.
 
