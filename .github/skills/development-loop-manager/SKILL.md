@@ -18,6 +18,10 @@ and tooling that guide future work. Make each loop safer, faster, and simpler.
   output, runs the full application suite, then TEST, backup, PROD, and merge.
 - Scripts own bounded execution, recovery, and cleanup even if an agent vanishes.
 
+Account for external inference across all CI phases. The two approved CLI
+connection checks each consume one minimal request per candidate. Move behavior
+coverage to local fixtures. Ask the requester before adding any live LLM test.
+
 ## Priorities
 
 - Security gaps: weakened controls, exposed secrets, and unsafe untrusted input.
