@@ -28,6 +28,7 @@
     "src/agents/subagents/spawn/subagent-spawn.test.ts": "infra",
     "src/agents/tools/sessions-spawn-tool.test.ts": "agents-tools",
     "src/agents/tools/skill-workshop-tool.test.ts": "infra",
+    "src/gateway/mcp-http.configured-mcp-authority.test.ts": "gateway-database-workers",
     "src/skills/workshop/library.test.ts": "infra",
     "src/gateway/skill-library-authoring.test.ts": "gateway-database-workers",
     "src/gateway/server-methods/skills-workshop.test.ts": "gateway-methods",
@@ -309,6 +310,7 @@
     {
       "name": "skill-workshop-sandbox-fix",
       "tests": [
+        "src/gateway/mcp-http.configured-mcp-authority.test.ts",
         "src/agents/tools/skill-workshop-tool.test.ts",
         "src/skills/workshop/tool-policy-diagnostic.test.ts",
         "src/agents/tool-surface-plan.test.ts"

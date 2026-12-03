@@ -1,5 +1,178 @@
+diff --git a/src/agents/cli-runner/prepare.ts b/src/agents/cli-runner/prepare.ts
+index bfd2b63..65c2ed3 100644
+--- a/src/agents/cli-runner/prepare.ts
++++ b/src/agents/cli-runner/prepare.ts
+@@ -737,6 +737,7 @@ async function prepareCliRunContextWithinReadFence(
+       nodeWorkshopEnabled && params.skillLibraryAuthoring
+         ? { ...params.skillLibraryAuthoring, defaultTarget: "personal" }
+         : params.skillLibraryAuthoring,
++      params,
+     );
+   const mcpContextBase =
+     mcpLoopbackRuntime || shouldMaterializeRuntimePolicy || nodeWorkshopEnabled
+diff --git a/src/agents/cli-runner/stable-skill-authoring.ts b/src/agents/cli-runner/stable-skill-authoring.ts
+index 46a07b1..a9febed 100644
+--- a/src/agents/cli-runner/stable-skill-authoring.ts
++++ b/src/agents/cli-runner/stable-skill-authoring.ts
+@@ -1,3 +1,8 @@
++import { isHostGeneratedInputProvenance } from "../../sessions/input-provenance.js";
++import { sandboxAllowsWorkspaceWorkshop } from "../../skills/workshop/tool-availability.js";
++import { isDeliverableMessageChannel } from "../../utils/message-channel-normalize.js";
++import { resolvePreparedSandboxRuntimeStatus } from "../sandbox/runtime-status.js";
++import type { RunCliAgentParams } from "./types.js";
+ import type { SkillLibraryAuthoringCapability } from "../../skills/library/authoring.js";
+ import { SkillLibraryError } from "../../skills/skill-library-error.js";
+ 
+@@ -21,6 +26,7 @@ const shapes = new Map<
+ export function resolveStableCliSkillAuthoring(
+   sessionKey: string | undefined,
+   authoring: SkillLibraryAuthoringCapability | undefined,
++  run?: RunCliAgentParams,
+ ): SkillLibraryAuthoringCapability | undefined {
+   const key = sessionKey?.trim();
+   if (!key) {
+@@ -41,6 +47,29 @@ export function resolveStableCliSkillAuthoring(
+   if (!shape) {
+     return undefined;
+   }
++  // A fresh channel request uses its own configured Workshop even after a profile turn
++  // used personal authoring on the same session. Internal turns retain the expired shape.
++  if (
++    run?.trigger === "user" &&
++    run.sessionEntry &&
++    !run.trustedInternalHandoff &&
++    !run.spawnedBy &&
++    !run.isolatedCompletion &&
++    !run.controlOperation &&
++    run.currentInboundEventKind !== "room_event" &&
++    !isHostGeneratedInputProvenance(run.inputProvenance) &&
++    isDeliverableMessageChannel(run.messageChannel ?? run.messageProvider ?? "")
++  ) {
++    const sandbox = resolvePreparedSandboxRuntimeStatus({
++      cfg: run.config,
++      sessionKey: key,
++      agentId: run.agentId,
++      preparedSessionEntry: run.sessionEntry,
++    });
++    if (sandbox.sandboxed && sandboxAllowsWorkspaceWorkshop(sandbox.toolPolicy)) {
++      return undefined;
++    }
++  }
+   const expired = () =>
+     new SkillLibraryError(
+       "AUTHORITY_EXPIRED",
+diff --git a/src/agents/embedded-agent-runner/run/attempt-tool-catalog.ts b/src/agents/embedded-agent-runner/run/attempt-tool-catalog.ts
+index ef78846..44f9503 100644
+--- a/src/agents/embedded-agent-runner/run/attempt-tool-catalog.ts
++++ b/src/agents/embedded-agent-runner/run/attempt-tool-catalog.ts
+@@ -292,6 +292,8 @@ export async function prepareEmbeddedAttemptToolCatalog(input: {
+         isToolAllowedByPolicyName("skill_workshop", { allow: source.entries }),
+       )
+         ? resolveSkillWorkshopToolConstructionBlock({
++            config: attempt.config,
++            agentId: input.setup.sessionAgentId,
+             sandboxed: input.setup.sandbox?.enabled,
+             libraryAuthoring: attempt.skillLibraryAuthoring,
+           })
+diff --git a/src/agents/openclaw-tools.ts b/src/agents/openclaw-tools.ts
+index 224dc77..be6f014 100644
+--- a/src/agents/openclaw-tools.ts
++++ b/src/agents/openclaw-tools.ts
+@@ -584,6 +584,8 @@ function* createOpenClawToolsSteps(
+       createTool({ ...options, sessionAgentId }),
+     ),
+     resolveSkillWorkshopToolConstructionBlock({
++      config: resolvedConfig,
++      agentId: sessionAgentId,
+       sandboxed: options?.sandboxed,
+       libraryAuthoring: options?.skillWorkshop?.libraryAuthoring,
+     }) || !resolvedConfig
+diff --git a/src/gateway/mcp-http.configured-mcp-authority.test.ts b/src/gateway/mcp-http.configured-mcp-authority.test.ts
+index 87c4bdc..bec3628 100644
+--- a/src/gateway/mcp-http.configured-mcp-authority.test.ts
++++ b/src/gateway/mcp-http.configured-mcp-authority.test.ts
+@@ -265,6 +265,7 @@ async function prepareTurn(
+   signal: AbortSignal,
+   skillLibraryAuthoring?: SkillLibraryAuthoringCapability,
+   agentId = "main",
++  messageProvider?: string,
+ ) {
+   const sessionId = "configured-" + name;
+   const sessionKey = "agent:" + agentId + ":" + sessionId;
+@@ -312,6 +313,9 @@ async function prepareTurn(
+     prompt: "Use the probe server.",
+     skillsSnapshot: { prompt: "", skills: [] },
+     senderIsOwner: true,
++    ...(messageProvider ? { messageProvider, trigger: "user" as const } : {}),
++    // These sandbox fixtures exercise the gateway Workshop without provisioning shell tools.
++    ...(agentId === "main" ? {} : { toolsAllow: ["skill_workshop"] }),
+     ...(skillLibraryAuthoring ? { skillLibraryAuthoring } : {}),
+     runId,
+     timeoutMs: 60_000,
+@@ -387,6 +391,31 @@ async function workshopDefinition(turn: Awaited<ReturnType<typeof prepareTurn>>)
+   );
+ }
+ 
++it("serves agent Workshop writes only to an admitted sandboxed channel turn", async ({ signal }) => {
++  const name = "channel-workshop";
++  const content = "---\nname: channel-workshop\ndescription: Fixture skill\n---\n\nRead the fixture.\n";
++  const create = { action: "create", name, content };
++  const ordinary = await prepareTurn(name, false, signal, undefined, "sbx", "imessage");
++  expect(await workshopDefinition(ordinary)).toBeUndefined();
++  expect(await ordinary.call("skill_workshop", create)).toMatchObject({ isError: true });
++
++  const previous = await prepareTurn(name, false, signal, {
++    target: "personal",
++    defaultTarget: "personal",
++    multipleProfiles: true,
++    bind: () => {},
++    invoke: async () => { throw new Error("the new channel turn cannot reuse personal authority"); },
++  }, "sbxw");
++  expect(await workshopDefinition(previous)).toBeDefined();
++  const granted = await prepareTurn(name, false, signal, undefined, "sbxw", "imessage");
++  expect(await workshopDefinition(granted)).toBeDefined();
++  expect(await granted.call("skill_workshop", create)).toMatchObject({ isError: false });
++  expect(await granted.call("skill_workshop", { action: "view", name })).toMatchObject({
++    isError: false,
++    text: expect.stringContaining("Read the fixture."),
++  });
++});
++
+ it("serves complete configured-server instructions", async ({ signal }) => {
+   const turn = await prepareTurn("allowed", false, signal);
+   const initialized = await turn.rpc("initialize", {});
+diff --git a/src/skills/workshop/tool-availability.ts b/src/skills/workshop/tool-availability.ts
+index c95e6f2..7073f8f 100644
+--- a/src/skills/workshop/tool-availability.ts
++++ b/src/skills/workshop/tool-availability.ts
+@@ -1,11 +1,24 @@
++import { isToolAllowed, resolveSandboxToolPolicyForAgent } from "../../agents/sandbox/tool-policy.js";
++import type { SandboxToolPolicyResolved } from "../../agents/sandbox/types.js";
++import type { OpenClawConfig } from "../../config/types.openclaw.js";
+ import type { SkillLibraryAuthoringCapability } from "../library/authoring.js";
+ 
+-/** Host-side Workshop access requires an unsandboxed run or a host-issued library capability. */
++export function sandboxAllowsWorkspaceWorkshop(policy: SandboxToolPolicyResolved): boolean {
++  return policy.allow.includes("skill_workshop") && isToolAllowed(policy, "skill_workshop");
++}
++
++/** A sandbox can use its own Workshop when its tool policy explicitly admits Workshop. */
+ export function resolveSkillWorkshopToolConstructionBlock(context: {
++  config?: OpenClawConfig;
++  agentId?: string;
+   sandboxed?: boolean;
+   libraryAuthoring?: SkillLibraryAuthoringCapability;
+ }): { detail: string; fix: string } | undefined {
+   if (context.sandboxed && !context.libraryAuthoring) {
++    const policy = resolveSandboxToolPolicyForAgent(context.config, context.agentId);
++    if (sandboxAllowsWorkspaceWorkshop(policy)) {
++      return undefined;
++    }
+     return {
+       detail:
+         '"skill_workshop" is unavailable in a sandboxed run without library-authoring authority.',
 diff --git a/src/skills/workshop/tool-policy-diagnostic.test.ts b/src/skills/workshop/tool-policy-diagnostic.test.ts
-index e10fc5f4f..759bd1dc2 100644
+index e10fc5f..759bd1d 100644
 --- a/src/skills/workshop/tool-policy-diagnostic.test.ts
 +++ b/src/skills/workshop/tool-policy-diagnostic.test.ts
 @@ -31,26 +31,13 @@ function detect(config: OpenClawConfig, workshopEnabled = true) {
@@ -35,7 +208,7 @@ index e10fc5f4f..759bd1dc2 100644
      expect(
        detect(
 diff --git a/src/skills/workshop/tool-policy-diagnostic.ts b/src/skills/workshop/tool-policy-diagnostic.ts
-index f8a7c7d29..0e6419423 100644
+index f8a7c7d..0e64194 100644
 --- a/src/skills/workshop/tool-policy-diagnostic.ts
 +++ b/src/skills/workshop/tool-policy-diagnostic.ts
 @@ -6,7 +6,6 @@ import {
