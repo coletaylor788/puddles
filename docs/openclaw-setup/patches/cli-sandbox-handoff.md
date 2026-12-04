@@ -16,6 +16,12 @@ Adapted from upstream PR #163238 head
 3033c7d66ef3f2b500abe406e0e4ca4666eb15ff. All 13 accessible review-comment versions
 were assessed on 2026-11-15. The following ledger records each concrete finding.
 
+## Port to 2026.12.2
+
+The CLI stays on the host. A run with eligible coding tools prepares OpenClaw's native sandbox and retains it with its Gateway grant. File tools use the mounted filesystem bridge. Shell and background jobs use the same backend as embedded turns. If the required backend is missing or cannot check the grant at launch, the Gateway withholds those coding tools.
+
+The Docker backend keeps the native process broker enabled. A buffered file command requests its final launch grant after preparing its pipes. The host checks cancellation, the live tool grant and the operation's storage receipt. It holds that receipt through launch or confirmed refusal and command settlement. Regular shell commands use OpenClaw's existing launch lifecycle. Only the local Docker/Podman backend advertises the capability. The production integration uses Docker. Earlier backend-specific ports and their review history are recorded below.
+
 ## All technical findings
 
 Repeated labels, security summaries and checklist entries in the edited comment are grouped with their underlying finding below. Dates identify the earliest accessible detailed feedback.

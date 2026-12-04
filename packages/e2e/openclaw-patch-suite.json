@@ -210,11 +210,8 @@
     "src/gateway/cli-session-history.profile-dir.test.ts": "gateway-core",
     "src/agents/subagents/registry/subagent-list.untrusted.test.ts": "unit-fast",
     "src/agents/cli-runner/prepare-sandbox.test.ts": "agents-support",
-    "src/agents/sandbox/fs-bridge.mutation-fence.test.ts": "agents-support",
-    "src/agents/sandbox/mcp-grant-mutation-fence.test.ts": "unit-fast",
     "src/commands/agent.test.ts": "commands",
     "src/gateway/mcp-http.memory-audience.test.ts": "gateway-core",
-    "src/agents/sandbox/host-bridge-mutation-fence.test.ts": "agents-support",
     "src/agents/cli-runner/execution-env.profile.test.ts": "agents-support",
     "test/scripts/protocol-schema-artifact.test.ts": "tooling",
     "src/gateway/session-restart-resume.test.ts": "gateway-database-workers",
@@ -238,7 +235,8 @@
     "extensions/skill-workshop/src/tool.test.ts": "extension-database-workers",
     "extensions/skill-workshop/src/gateway-methods.test.ts": "extension-database-workers",
     "extensions/copilot/src/attempt-active-run.test.ts": "extension-database-workers",
-    "src/agents/tools/sessions-send-tool.admission.test.ts": "agents-tools"
+    "src/agents/tools/sessions-send-tool.admission.test.ts": "agents-tools",
+    "src/process/spawn-broker/execa.test.ts": "process"
   },
   "patches": [
     {
@@ -307,20 +305,18 @@
         "src/agents/cli-runner/prepare.test.ts",
         "src/gateway/mcp-grant-store.test.ts",
         "src/gateway/tool-resolution.test.ts",
-        "src/agents/sandbox/fs-bridge.mutation-fence.test.ts",
         "src/agents/sandbox/docker-backend.test.ts",
         "src/agents/sandbox/remote-shell-backend.test.ts",
         "src/agents/sandbox/remote-fs-bridge.test.ts",
         "src/agents/apply-patch.test.ts",
         "extensions/mxc/test/fs-bridge.test.ts",
         "extensions/openshell/src/openshell-mirror-fs-bridge.test.ts",
-        "src/agents/sandbox/mcp-grant-mutation-fence.test.ts",
         "extensions/openshell/src/backend.exec-workdir.test.ts",
-        "src/agents/sandbox/host-bridge-mutation-fence.test.ts",
         "src/agents/subagents/spawn/subagent-spawn-child-plan.sandbox-cli.test.ts",
         "src/agents/command/attempt-execution.cli.test.ts",
         "src/cron/isolated-agent/run.sandbox-admission.test.ts",
-        "src/agents/bash-tools.exec-background-followup.test.ts"
+        "src/agents/bash-tools.exec-background-followup.test.ts",
+        "src/process/spawn-broker/execa.test.ts"
       ]
     }
   ],
@@ -433,7 +429,6 @@
     "src/agents/sandbox/browser.create.test.ts",
     "src/agents/sandbox/docker-backend.test.ts",
     "src/agents/sandbox/docker.config-hash-recreate.test.ts",
-    "src/agents/sandbox/host-bridge-mutation-fence.test.ts",
     "src/agents/sessions/tools/tool-definition-wrapper.test.ts",
     "src/agents/subagents/announce/subagent-announce-delivery.test.ts",
     "src/agents/subagents/announce/subagent-announce-direct-delivery.test.ts",
@@ -512,6 +507,7 @@
     "src/plugins/openai-compatible-embedding-provider.test.ts",
     "src/process/gateway-work-admission.continuation.test.ts",
     "src/process/gateway-work-admission.test.ts",
+    "src/process/spawn-broker/execa.test.ts",
     "src/process/supervisor/adapters/child.service-lifecycle.test.ts",
     "src/process/supervisor/service-child-relay-host.test.ts",
     "src/talk/agent-consult-runtime.test.ts",

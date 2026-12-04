@@ -1,841 +1,8 @@
-diff --git a/extensions/mxc/src/fs-bridge.ts b/extensions/mxc/src/fs-bridge.ts
-index 8565cdd8f..9b01b1722 100644
---- a/extensions/mxc/src/fs-bridge.ts
-+++ b/extensions/mxc/src/fs-bridge.ts
-@@ -53,6 +53,8 @@ export class MxcFsBridge implements SandboxFsBridge {
-     this.workspaceMounts = resolveWorkspaceMounts(sandbox);
-   }
- 
-+  readonly enforcesMutationFence = true as const;
-+
-   resolvePath(params: { filePath: string; cwd?: string }): SandboxResolvedPath {
-     const target = this.resolveTarget(params);
-     return {
-@@ -107,6 +109,7 @@ export class MxcFsBridge implements SandboxFsBridge {
-         await fsRoot(target.mount.hostRoot)
-       )[method](target.relativePath, buffer, {
-         mkdir: params.mkdir !== false,
-+        assertBeforeMutation: params.assertBeforeMutation,
-       });
-       return "created";
-     } catch (error) {
-@@ -117,13 +120,15 @@ export class MxcFsBridge implements SandboxFsBridge {
-     }
-   }
- 
--  async mkdirp(params: { filePath: string; cwd?: string }): Promise<void> {
-+  async mkdirp(params: Parameters<SandboxFsBridge["mkdirp"]>[0]): Promise<void> {
-     const target = this.resolveTarget(params);
-     this.ensureWritable(target, "create directories");
-     if (target.relativePath.length === 0) {
-       return;
-     }
--    await (await fsRoot(target.mount.hostRoot)).mkdir(target.relativePath);
-+    await (
-+      await fsRoot(target.mount.hostRoot)
-+    ).mkdir(target.relativePath, { assertBeforeMutation: params.assertBeforeMutation });
-   }
- 
-   async remove(params: Parameters<SandboxFsBridge["remove"]>[0]): Promise<void> {
-@@ -134,10 +139,11 @@ export class MxcFsBridge implements SandboxFsBridge {
-       relativePath: target.relativePath,
-       recursive: params.recursive,
-       force: params.force ?? false,
-+      assertBeforeMutation: params.assertBeforeMutation,
-     });
-   }
- 
--  async rename(params: { from: string; to: string; cwd?: string }): Promise<void> {
-+  async rename(params: Parameters<SandboxFsBridge["rename"]>[0]): Promise<void> {
-     const { from: source, to: target } = this.resolveRenameTargets(params);
-     if (
-       normalizeMxcPathForComparison(source.mount.hostRoot) !==
-@@ -151,9 +157,12 @@ export class MxcFsBridge implements SandboxFsBridge {
-     const root = await fsRoot(source.mount.hostRoot);
-     const targetParent = path.dirname(target.relativePath);
-     if (targetParent !== "." && targetParent !== "") {
--      await root.mkdir(targetParent);
-+      await root.mkdir(targetParent, { assertBeforeMutation: params.assertBeforeMutation });
-     }
--    await root.move(source.relativePath, target.relativePath, { overwrite: true });
-+    await root.move(source.relativePath, target.relativePath, {
-+      overwrite: true,
-+      assertBeforeMutation: params.assertBeforeMutation,
-+    });
-   }
- 
-   async stat(params: { filePath: string; cwd?: string }): Promise<SandboxFsStat | null> {
-diff --git a/extensions/mxc/src/mxc-backend.ts b/extensions/mxc/src/mxc-backend.ts
-index 92d710f73..e9be8893e 100644
---- a/extensions/mxc/src/mxc-backend.ts
-+++ b/extensions/mxc/src/mxc-backend.ts
-@@ -4,7 +4,7 @@ import path from "node:path";
- import type { ContainerConfig } from "@microsoft/mxc-sdk";
- import { isPathInside, resolvePathPrefixSync } from "openclaw/plugin-sdk/file-access-runtime";
- import { isNotFoundPathError as isMissingPathError } from "openclaw/plugin-sdk/path-existence-runtime";
--import { runCommandBuffered } from "openclaw/plugin-sdk/process-runtime";
-+import { runCommandBuffered, runWithSpawnBroker } from "openclaw/plugin-sdk/process-runtime";
- import {
-   resolvePreferredOpenClawTmpDir,
-   type SandboxBackendHandle,
-@@ -456,6 +456,7 @@ export function createMxcSandboxBackendHandle(params: {
-       }
-     },
-     capabilities: {},
-+    enforcesMutationFence: true,
- 
-     async buildExecSpec({ command, workdir, env, usePty }): Promise<SandboxBackendExecSpec> {
-       const effectiveWorkdir = resolveWorkdirInsideWorkspace(
-@@ -568,12 +569,15 @@ export function createMxcSandboxBackendHandle(params: {
-           payloadFile.payloadFile,
-         ];
-         try {
--          const result = await runCommandBuffered(argv, {
--            baseEnv: buildLauncherEnv(),
--            input: execInput,
--            maxOutputBytes: { stdout: 10 * 1024 * 1024, stderr: 10 * 1024 * 1024 },
--            signal: cmdParams.signal,
--            timeoutMs: 30_000,
-+          const result = await runWithSpawnBroker(undefined, async () => {
-+            cmdParams.assertBeforeMutation?.();
-+            return await runCommandBuffered(argv, {
-+              baseEnv: buildLauncherEnv(),
-+              input: execInput,
-+              maxOutputBytes: { stdout: 10 * 1024 * 1024, stderr: 10 * 1024 * 1024 },
-+              signal: cmdParams.signal,
-+              timeoutMs: 30_000,
-+            });
-           });
-           if (cmdParams.signal?.aborted) {
-             throw cmdParams.signal.reason instanceof Error
-diff --git a/extensions/mxc/test/fs-bridge.test.ts b/extensions/mxc/test/fs-bridge.test.ts
-index 8e11686bd..e13e947e2 100644
---- a/extensions/mxc/test/fs-bridge.test.ts
-+++ b/extensions/mxc/test/fs-bridge.test.ts
-@@ -4,7 +4,7 @@ import { expectDefined } from "@openclaw/normalization-core";
- import { createOpenClawCodingTools, type AnyAgentTool } from "openclaw/plugin-sdk/agent-harness";
- import { resolvePreferredOpenClawTmpDir, tempWorkspace } from "openclaw/plugin-sdk/temp-path";
- import { createSandboxTestContext } from "openclaw/plugin-sdk/test-fixtures";
--import { expect, test } from "vitest";
-+import { describe, expect, test } from "vitest";
- import { MxcFsBridge } from "../src/fs-bridge.js";
- 
- async function writeFile(root: string, relative: string, content: string) {
-@@ -151,3 +151,76 @@ test.each([true, false])("native tool paths (workspaceOnly=%s)", async (workspac
-   expect(await readText(agentWorkspaceDir, "agent.txt")).toBe("agent-data");
-   expect(await readText(skillsWorkspaceDir, materializedSkill)).toBe("skill-data");
- });
-+
-+describe("MXC filesystem mutation fence", () => {
-+  async function createBridge() {
-+    const workspace = await tempWorkspace({
-+      rootDir: resolvePreferredOpenClawTmpDir(),
-+      prefix: "openclaw-mxc-fence-",
-+    });
-+    const workspaceDir = await fs.realpath(workspace.dir);
-+    await fs.writeFile(path.join(workspaceDir, "victim.txt"), "original");
-+    const bridge = new MxcFsBridge({
-+      workspaceDir,
-+      agentWorkspaceDir: workspaceDir,
-+      workspaceAccess: "rw",
-+      containerName: "mxc-fence-test",
-+      containerWorkdir: workspaceDir,
-+      docker: {},
-+    });
-+    return { workspace, workspaceDir, bridge };
-+  }
-+  const revoked = () => {
-+    throw new Error("tool invocation authority is no longer active");
-+  };
-+
-+  test("declares the fence and runs it before a live write", async () => {
-+    const { workspace, workspaceDir, bridge } = await createBridge();
-+    await using cleanup = workspace;
-+    expect(cleanup).toBe(workspace);
-+    expect(bridge.enforcesMutationFence).toBe(true);
-+    let calls = 0;
-+    await bridge.writeFile({
-+      filePath: "victim.txt",
-+      data: "updated",
-+      assertBeforeMutation: () => {
-+        calls += 1;
-+      },
-+    });
-+    expect(calls).toBeGreaterThan(0);
-+    await expect(fs.readFile(path.join(workspaceDir, "victim.txt"), "utf8")).resolves.toBe(
-+      "updated",
-+    );
-+  });
-+
-+  test.each(["writeFile", "mkdirp", "remove", "rename"] as const)(
-+    "does not touch the workspace when the fence throws for %s",
-+    async (method) => {
-+      const { workspace, workspaceDir, bridge } = await createBridge();
-+      await using cleanup = workspace;
-+      expect(cleanup).toBe(workspace);
-+      const call =
-+        method === "writeFile"
-+          ? bridge.writeFile({
-+              filePath: "victim.txt",
-+              data: "late",
-+              assertBeforeMutation: revoked,
-+            })
-+          : method === "mkdirp"
-+            ? bridge.mkdirp({ filePath: "newdir", assertBeforeMutation: revoked })
-+            : method === "remove"
-+              ? bridge.remove({ filePath: "victim.txt", assertBeforeMutation: revoked })
-+              : bridge.rename({
-+                  from: "victim.txt",
-+                  to: "moved.txt",
-+                  assertBeforeMutation: revoked,
-+                });
-+      await expect(call).rejects.toThrow("no longer active");
-+      await expect(fs.readFile(path.join(workspaceDir, "victim.txt"), "utf8")).resolves.toBe(
-+        "original",
-+      );
-+      await expect(fs.stat(path.join(workspaceDir, "newdir"))).rejects.toThrow();
-+      await expect(fs.stat(path.join(workspaceDir, "moved.txt"))).rejects.toThrow();
-+    },
-+  );
-+});
-diff --git a/extensions/openshell/src/backend.exec-workdir.test.ts b/extensions/openshell/src/backend.exec-workdir.test.ts
-index dc23f64d3..495f9b6a2 100644
---- a/extensions/openshell/src/backend.exec-workdir.test.ts
-+++ b/extensions/openshell/src/backend.exec-workdir.test.ts
-@@ -4,11 +4,13 @@ import path from "node:path";
- import { setImmediate } from "node:timers/promises";
- import { expectDefined } from "@openclaw/normalization-core";
- import { createDeferred } from "openclaw/plugin-sdk/extension-shared";
-+import { runWithSpawnBroker } from "openclaw/plugin-sdk/process-runtime";
- import type { SandboxBackendHandle } from "openclaw/plugin-sdk/sandbox";
- import * as securityRuntime from "openclaw/plugin-sdk/security-runtime";
- import type { TempWorkspace } from "openclaw/plugin-sdk/temp-path";
- import { createSandboxTestContext } from "openclaw/plugin-sdk/test-fixtures";
- import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-+import { getSpawnBroker } from "../../../src/process/spawn-broker/context.js";
- import { resolveOpenShellPluginConfig } from "./config.js";
- import {
-   cliMocks,
-@@ -658,3 +660,25 @@ it("serializes initial seed publication across handles without serializing later
-     }
-   }
- });
-+
-+it("dispatches fenced remote mutations outside an inherited spawn broker", async () => {
-+  const backend = await createAdoptedRemoteBackend("1\n");
-+  const marker = "echo mutation-fence-marker";
-+  sdkMocks.runSshSandboxCommand.mockImplementation(async ({ remoteCommand }) => {
-+    if (String(remoteCommand).includes(marker)) {
-+      expect(getSpawnBroker()).toBeUndefined();
-+    }
-+    return { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), code: 0 };
-+  });
-+  await runWithSpawnBroker({} as never, () =>
-+    backend.runShellCommand!({
-+      script: marker,
-+      assertBeforeMutation: () => {},
-+    }),
-+  );
-+  expect(
-+    sdkMocks.runSshSandboxCommand.mock.calls.some(([params]) =>
-+      String(params.remoteCommand).includes(marker),
-+    ),
-+  ).toBe(true);
-+});
-diff --git a/extensions/openshell/src/backend.ts b/extensions/openshell/src/backend.ts
-index c5f0b48ee..0d32856a1 100644
---- a/extensions/openshell/src/backend.ts
-+++ b/extensions/openshell/src/backend.ts
-@@ -10,6 +10,7 @@ import { GUEST_FILESYSTEM_PYTHON } from "@openclaw/fs-safe/guest";
- import { createDeferred } from "openclaw/plugin-sdk/extension-shared";
- import { enqueueKeyedTask } from "openclaw/plugin-sdk/keyed-async-queue";
- import { lstatIfExists } from "openclaw/plugin-sdk/path-existence-runtime";
-+import { runWithSpawnBroker } from "openclaw/plugin-sdk/process-runtime";
- import type {
-   CreateSandboxBackendParams,
-   OpenClawConfig,
-@@ -256,6 +257,7 @@ class OpenShellSandboxBackendImpl {
-       finalizeExec: async ({ token }) => {
-         await this.finalizeExec(token as PendingExec | undefined);
-       },
-+      enforcesMutationFence: true,
-       runShellCommand: runRemoteShellScript,
-       createFsBridge: ({ sandbox }) =>
-         this.params.execContext.config.mode === "remote"
-@@ -273,15 +275,18 @@ class OpenShellSandboxBackendImpl {
-   private createMirrorFsBridge(sandbox: OpenShellFsBridgeContext): SandboxFsBridge {
-     const bridge = new OpenShellFsBridge(sandbox, {
-       remoteAgentWorkspaceDir: this.params.remoteAgentWorkspaceDir,
--      mkdirpRemotePath: (remotePath, signal) => this.mkdirpRemotePath(remotePath, signal),
-+      mkdirpRemotePath: (remotePath, signal, assertBeforeMutation) =>
-+        this.mkdirpRemotePath(remotePath, signal, assertBeforeMutation),
-       removeRemotePath: (remotePath, params) => this.removeRemotePath(remotePath, params),
--      renameRemotePath: (from, to, signal) => this.renameRemotePath(from, to, signal),
--      syncLocalPathToRemote: (localPath, remotePath) =>
--        this.syncLocalPathToRemote(localPath, remotePath),
-+      renameRemotePath: (from, to, signal, assertBeforeMutation) =>
-+        this.renameRemotePath(from, to, signal, assertBeforeMutation),
-+      syncLocalPathToRemote: (localPath, remotePath, assertBeforeMutation) =>
-+        this.syncLocalPathToRemote(localPath, remotePath, assertBeforeMutation),
-     });
-     // Hold one lease across validation and both commits, not just the remote step.
-     // Otherwise exec publication can erase a successful file-tool write or expose partial reads.
-     return {
-+      enforcesMutationFence: bridge.enforcesMutationFence,
-       get pathMappings() {
-         return bridge.pathMappings;
-       },
-@@ -495,11 +500,16 @@ class OpenShellSandboxBackendImpl {
-     return await this.runRemoteShellScriptInternal(params);
-   }
- 
--  async mkdirpRemotePath(remotePath: string, signal?: AbortSignal): Promise<void> {
-+  async mkdirpRemotePath(
-+    remotePath: string,
-+    signal?: AbortSignal,
-+    assertBeforeMutation?: () => void,
-+  ): Promise<void> {
-     const target = this.resolveRemoteTarget(remotePath);
-     await this.runPinnedRemotePathMutation({
-       args: ["mkdirp", target.root, target.relativePath],
-       signal,
-+      assertBeforeMutation,
-     });
-   }
- 
-@@ -509,6 +519,7 @@ class OpenShellSandboxBackendImpl {
-       recursive?: boolean;
-       signal?: AbortSignal;
-       ignoreMissing?: boolean;
-+      assertBeforeMutation?: () => void;
-     },
-   ): Promise<void> {
-     const target = this.resolveRemoteTarget(remotePath);
-@@ -525,6 +536,7 @@ class OpenShellSandboxBackendImpl {
-       ],
-       ignoreMissingParent: params?.ignoreMissing,
-       signal: params?.signal,
-+      assertBeforeMutation: params?.assertBeforeMutation,
-     });
-   }
- 
-@@ -532,6 +544,7 @@ class OpenShellSandboxBackendImpl {
-     fromRemotePath: string,
-     toRemotePath: string,
-     signal?: AbortSignal,
-+    assertBeforeMutation?: () => void,
-   ): Promise<void> {
-     const from = this.resolveRemoteTarget(fromRemotePath);
-     const to = this.resolveRemoteTarget(toRemotePath);
-@@ -547,6 +560,7 @@ class OpenShellSandboxBackendImpl {
-         "1",
-       ],
-       signal,
-+      assertBeforeMutation,
-     });
-   }
- 
-@@ -557,35 +571,46 @@ class OpenShellSandboxBackendImpl {
-       context: this.params.execContext,
-     });
-     try {
--      return await runSshSandboxCommand({
--        session,
--        remoteCommand: buildRemoteCommand([
--          "/bin/sh",
--          "-c",
--          params.script,
--          "openclaw-openshell-fs",
--          ...(params.args ?? []),
--        ]),
--        stdin: params.stdin,
--        allowFailure: params.allowFailure,
--        signal: params.signal,
-+      return await runWithSpawnBroker(undefined, () => {
-+        params.assertBeforeMutation?.();
-+        return runSshSandboxCommand({
-+          session,
-+          remoteCommand: buildRemoteCommand([
-+            "/bin/sh",
-+            "-c",
-+            params.script,
-+            "openclaw-openshell-fs",
-+            ...(params.args ?? []),
-+          ]),
-+          stdin: params.stdin,
-+          allowFailure: params.allowFailure,
-+          signal: params.signal,
-+        });
-       });
-     } finally {
-       await disposeSshSandboxSession(session);
-     }
-   }
- 
--  async syncLocalPathToRemote(localPath: string, remotePath: string): Promise<void> {
-+  async syncLocalPathToRemote(
-+    localPath: string,
-+    remotePath: string,
-+    assertBeforeMutation?: () => void,
-+  ): Promise<void> {
-     await this.ensureSandboxExists();
-     await this.maybeSeedRemoteWorkspace();
-     const target = this.resolveRemoteTarget(remotePath);
-     const stats = await lstatIfExists(localPath, "ENOENT");
-     if (!stats || stats.isSymbolicLink()) {
--      await this.removeRemotePath(remotePath, { recursive: true, ignoreMissing: true });
-+      await this.removeRemotePath(remotePath, {
-+        recursive: true,
-+        ignoreMissing: true,
-+        assertBeforeMutation,
-+      });
-       return;
-     }
-     if (stats.isDirectory()) {
--      await this.mkdirpRemotePath(remotePath);
-+      await this.mkdirpRemotePath(remotePath, undefined, assertBeforeMutation);
-       return;
-     }
-     await this.runPinnedRemotePathMutation({
-@@ -596,8 +621,12 @@ class OpenShellSandboxBackendImpl {
-           ? ""
-           : path.posix.dirname(target.relativePath),
-       ],
-+      assertBeforeMutation,
-+    });
-+    await runWithSpawnBroker(undefined, async () => {
-+      assertBeforeMutation?.();
-+      await this.uploadFileToRemote(localPath, remotePath);
-     });
--    await this.uploadFileToRemote(localPath, remotePath);
-   }
- 
-   private async uploadFileToRemote(localPath: string, remotePath: string): Promise<void> {
-@@ -631,6 +660,7 @@ class OpenShellSandboxBackendImpl {
-     args: string[];
-     ignoreMissingParent?: boolean;
-     signal?: AbortSignal;
-+    assertBeforeMutation?: () => void;
-   }): Promise<SandboxBackendCommandResult> {
-     return await this.runRemoteShellScript({
-       script: 'python_script="$1"; shift; python3 -c "$python_script" "$@"',
-@@ -641,6 +671,7 @@ class OpenShellSandboxBackendImpl {
-         ...params.args,
-       ],
-       signal: params.signal,
-+      assertBeforeMutation: params.assertBeforeMutation,
-     });
-   }
- 
-diff --git a/extensions/openshell/src/backend.types.ts b/extensions/openshell/src/backend.types.ts
-index 82df60dbc..697bbb561 100644
---- a/extensions/openshell/src/backend.types.ts
-+++ b/extensions/openshell/src/backend.types.ts
-@@ -11,19 +11,29 @@ export type OpenShellSandboxBackend = SandboxBackendHandle &
- 
- export type OpenShellMirrorBackend = {
-   remoteAgentWorkspaceDir: string;
--  mkdirpRemotePath(remotePath: string, signal?: AbortSignal): Promise<void>;
-+  mkdirpRemotePath(
-+    remotePath: string,
-+    signal?: AbortSignal,
-+    assertBeforeMutation?: () => void,
-+  ): Promise<void>;
-   removeRemotePath(
-     remotePath: string,
-     params?: {
-       recursive?: boolean;
-       signal?: AbortSignal;
-       ignoreMissing?: boolean;
-+      assertBeforeMutation?: () => void;
-     },
-   ): Promise<void>;
-   renameRemotePath(
-     fromRemotePath: string,
-     toRemotePath: string,
-     signal?: AbortSignal,
-+    assertBeforeMutation?: () => void,
-+  ): Promise<void>;
-+  syncLocalPathToRemote(
-+    localPath: string,
-+    remotePath: string,
-+    assertBeforeMutation?: () => void,
-   ): Promise<void>;
--  syncLocalPathToRemote(localPath: string, remotePath: string): Promise<void>;
- };
-diff --git a/extensions/openshell/src/fs-bridge.ts b/extensions/openshell/src/fs-bridge.ts
-index 9f8836861..c14891779 100644
---- a/extensions/openshell/src/fs-bridge.ts
-+++ b/extensions/openshell/src/fs-bridge.ts
-@@ -41,6 +41,8 @@ export class OpenShellFsBridge implements SandboxFsBridge {
-     private readonly backend: OpenShellMirrorBackend,
-   ) {}
- 
-+  readonly enforcesMutationFence = true as const;
-+
-   resolvePath(params: { filePath: string; cwd?: string }): SandboxResolvedPath {
-     const target = this.resolveTarget(params);
-     return {
-@@ -109,6 +111,7 @@ export class OpenShellFsBridge implements SandboxFsBridge {
-       await root[method](relativeToRoot(target, hostPath), buffer, {
-         mkdir: method === "create" ? params.mkdir !== false : params.mkdir,
-         mutationSymlinks: "reject",
-+        assertBeforeMutation: params.assertBeforeMutation,
-       });
-     } catch (error) {
-       if (method === "create" && error instanceof FsSafeError && error.code === "already-exists") {
-@@ -118,21 +121,33 @@ export class OpenShellFsBridge implements SandboxFsBridge {
-     }
-     // Mirror mode treats local state as canonical. Syncing may fail, but must
-     // never downgrade the exclusive local create to an overwriting write.
--    await this.backend.syncLocalPathToRemote(hostPath, target.containerPath);
-+    params.assertBeforeMutation?.();
-+    await this.backend.syncLocalPathToRemote(
-+      hostPath,
-+      target.containerPath,
-+      params.assertBeforeMutation,
-+    );
-     return "created";
-   }
- 
--  async mkdirp(params: { filePath: string; cwd?: string; signal?: AbortSignal }): Promise<void> {
-+  async mkdirp(params: Parameters<SandboxFsBridge["mkdirp"]>[0]): Promise<void> {
-     const target = this.resolveTarget(params);
-     this.ensureWritable(target, "create directories");
-     await assertLocalPathSafety({
-       target,
-       allowFinalSymlinkForUnlink: false,
-     });
--    await this.backend.mkdirpRemotePath(target.containerPath, params.signal);
-+    params.assertBeforeMutation?.();
-+    await this.backend.mkdirpRemotePath(
-+      target.containerPath,
-+      params.signal,
-+      params.assertBeforeMutation,
-+    );
-     const relativePath = relativeToRoot(target, target.hostPath);
-     if (relativePath) {
--      await (await fsRoot(target.mountHostRoot)).mkdir(relativePath);
-+      await (
-+        await fsRoot(target.mountHostRoot)
-+      ).mkdir(relativePath, { assertBeforeMutation: params.assertBeforeMutation });
-     }
-   }
- 
-@@ -143,15 +158,18 @@ export class OpenShellFsBridge implements SandboxFsBridge {
-       target,
-       allowFinalSymlinkForUnlink: true,
-     });
-+    params.assertBeforeMutation?.();
-     await this.backend.removeRemotePath(target.containerPath, {
-       recursive: params.recursive ?? false,
-       signal: params.signal,
-       ignoreMissing: params.force !== false,
-+      assertBeforeMutation: params.assertBeforeMutation,
-     });
-     await removeLocalRootPath({
-       force: params.force,
-       recursive: params.recursive,
-       target,
-+      assertBeforeMutation: params.assertBeforeMutation,
-     });
-   }
- 
-@@ -166,15 +184,24 @@ export class OpenShellFsBridge implements SandboxFsBridge {
-       allowFinalSymlinkForUnlink: false,
-     });
-     await assertRenameSupported(from, to);
--    await this.backend.renameRemotePath(from.containerPath, to.containerPath, params.signal);
-+    params.assertBeforeMutation?.();
-+    await this.backend.renameRemotePath(
-+      from.containerPath,
-+      to.containerPath,
-+      params.signal,
-+      params.assertBeforeMutation,
-+    );
-     const root = await fsRoot(from.mountHostRoot);
-     const fromRelativePath = relativeToRoot(from, from.hostPath);
-     const toRelativePath = relativeToRoot(to, to.hostPath);
-     const parentPath = path.dirname(toRelativePath);
-     if (parentPath !== "." && parentPath !== "") {
--      await root.mkdir(parentPath);
-+      await root.mkdir(parentPath, { assertBeforeMutation: params.assertBeforeMutation });
-     }
--    await root.move(fromRelativePath, toRelativePath, { overwrite: true });
-+    await root.move(fromRelativePath, toRelativePath, {
-+      overwrite: true,
-+      assertBeforeMutation: params.assertBeforeMutation,
-+    });
-   }
- 
-   async stat(params: Parameters<SandboxFsBridge["stat"]>[0]): Promise<SandboxFsStat | null> {
-@@ -359,6 +386,7 @@ async function removeLocalRootPath(params: {
-   target: ResolvedMountPath;
-   recursive?: boolean;
-   force?: boolean;
-+  assertBeforeMutation?: () => void;
- }): Promise<void> {
-   const root = await fsRoot(params.target.mountHostRoot);
-   const relativePath = relativeToRoot(params.target, params.target.hostPath);
-@@ -376,6 +404,7 @@ async function removeLocalRootPath(params: {
-     for (const target of targets) {
-       await root.remove(target, {
-         force: params.force !== false,
-+        assertBeforeMutation: params.assertBeforeMutation,
-         ...(params.recursive
-           ? { recursive: true, order: "sorted" as const, maxEntries: Infinity, maxDepth: Infinity }
-           : {}),
-diff --git a/extensions/openshell/src/openshell-mirror-fs-bridge.test.ts b/extensions/openshell/src/openshell-mirror-fs-bridge.test.ts
-index 8f4acf2ae..67da87a34 100644
---- a/extensions/openshell/src/openshell-mirror-fs-bridge.test.ts
-+++ b/extensions/openshell/src/openshell-mirror-fs-bridge.test.ts
-@@ -1,7 +1,7 @@
- import fs from "node:fs/promises";
- import path from "node:path";
- import { createSandboxTestContext } from "openclaw/plugin-sdk/test-fixtures";
--import { beforeEach, expect, it } from "vitest";
-+import { beforeEach, expect, it, vi } from "vitest";
- import { OpenShellFsBridge } from "./fs-bridge.js";
- import {
-   createMirrorBackendMock,
-@@ -10,7 +10,12 @@ import {
- } from "./openshell-fs.test-support.js";
- 
- const mutationMethods = ["mkdirpRemotePath", "removeRemotePath", "renameRemotePath"] as const;
--const strictRemove = { recursive: false, signal: undefined, ignoreMissing: false };
-+const strictRemove = {
-+  recursive: false,
-+  signal: undefined,
-+  ignoreMissing: false,
-+  assertBeforeMutation: undefined,
-+};
- const boundaryError = "Sandbox boundary checks failed";
- 
- let workspaceDir: string;
-@@ -110,6 +115,7 @@ it.each([
-   expect(backend.syncLocalPathToRemote).toHaveBeenCalledWith(
-     local("nested/file.txt"),
-     "/sandbox/nested/file.txt",
-+    undefined,
-   );
-   const skill = mutation === "write" ? "skills/demo/SKILL.md" : ".agents/skills/demo/SKILL.md";
-   await seedLocal(skill, "managed instructions");
-@@ -255,12 +261,13 @@ it("keeps literal tilde directories inside the mirror workspace", async () => {
-   await expect(create("./~/created.txt", "created")).resolves.toBe("created");
-   await bridge.mkdirp({ filePath: "./~/nested" });
-   expect((await fs.stat(local("~/nested"))).isDirectory()).toBe(true);
--  expect(backend.mkdirpRemotePath).toHaveBeenCalledWith("/sandbox/~/nested", undefined);
-+  expect(backend.mkdirpRemotePath).toHaveBeenCalledWith("/sandbox/~/nested", undefined, undefined);
-   await rename("./~/created.txt", "./~/nested/target/moved.txt");
-   expect(backend.renameRemotePath).toHaveBeenCalledWith(
-     "/sandbox/~/created.txt",
-     "/sandbox/~/nested/target/moved.txt",
-     undefined,
-+    undefined,
-   );
-   expect(await readLocal("~/nested/target/moved.txt")).toBe("created");
-   await bridge.remove({ filePath: "./~/file.txt", force: false });
-@@ -316,3 +323,59 @@ it.each([
-     await expectDirectory(agent, { "note.txt": false });
-   }
- });
-+
-+it("declares the mutation fence and runs it before the local write and the remote sync", async () => {
-+  expect(bridge.enforcesMutationFence).toBe(true);
-+  const fence = vi.fn();
-+  await bridge.writeFile({ filePath: "fenced.txt", data: "ok", assertBeforeMutation: fence });
-+  expect(fence).toHaveBeenCalled();
-+  expect(backend.syncLocalPathToRemote).toHaveBeenCalledTimes(1);
-+  await expect(readLocal("fenced.txt")).resolves.toBe("ok");
-+});
-+
-+it("hands the fence to every mirror backend operation so it can re-check after its own awaits", async () => {
-+  await seedLocal("a.txt", "a");
-+  const fence = vi.fn();
-+  await bridge.writeFile({ filePath: "w.txt", data: "w", assertBeforeMutation: fence });
-+  await bridge.mkdirp({ filePath: "dir", assertBeforeMutation: fence });
-+  await bridge.rename({ from: "a.txt", to: "b.txt", assertBeforeMutation: fence });
-+  await bridge.remove({ filePath: "b.txt", assertBeforeMutation: fence });
-+  expect(backend.syncLocalPathToRemote).toHaveBeenCalledWith(
-+    expect.any(String),
-+    expect.any(String),
-+    fence,
-+  );
-+  expect(backend.mkdirpRemotePath).toHaveBeenCalledWith(expect.any(String), undefined, fence);
-+  expect(backend.renameRemotePath).toHaveBeenCalledWith(
-+    expect.any(String),
-+    expect.any(String),
-+    undefined,
-+    fence,
-+  );
-+  expect(backend.removeRemotePath).toHaveBeenCalledWith(
-+    expect.any(String),
-+    expect.objectContaining({ assertBeforeMutation: fence }),
-+  );
-+});
-+
-+it.each(["writeFile", "mkdirp", "remove"] as const)(
-+  "does not mutate locally or remotely when the fence throws for %s",
-+  async (method) => {
-+    await seedLocal("victim.txt", "original");
-+    const fence = () => {
-+      throw new Error("tool invocation authority is no longer active");
-+    };
-+    const call =
-+      method === "writeFile"
-+        ? bridge.writeFile({ filePath: "victim.txt", data: "late", assertBeforeMutation: fence })
-+        : method === "mkdirp"
-+          ? bridge.mkdirp({ filePath: "newdir", assertBeforeMutation: fence })
-+          : bridge.remove({ filePath: "victim.txt", assertBeforeMutation: fence });
-+    await expect(call).rejects.toThrow("no longer active");
-+    await expect(readLocal("victim.txt")).resolves.toBe("original");
-+    await expectPathMissing(local("newdir"));
-+    expect(backend.syncLocalPathToRemote).not.toHaveBeenCalled();
-+    expect(backend.mkdirpRemotePath).not.toHaveBeenCalled();
-+    expect(backend.removeRemotePath).not.toHaveBeenCalled();
-+  },
-+);
-diff --git a/src/agents/agent-tools.read.ts b/src/agents/agent-tools.read.ts
-index 767f53cc9..5dc2b41ba 100644
---- a/src/agents/agent-tools.read.ts
-+++ b/src/agents/agent-tools.read.ts
-@@ -1153,12 +1153,14 @@ function createSandboxMutationOperations(params: SandboxToolParams) {
-       resolveQueueKey: (absolutePath: string, signal?: AbortSignal) =>
-         resolveSandboxFileQueueKey(params, absolutePath, signal),
-       writeFile: async (absolutePath: string, content: string) => {
-+        const assertBeforeMutation = captureAgentToolSourceExecutionGuard(params.abortSignal);
-         await params.bridge.writeFile({
-           filePath: absolutePath,
-           cwd: params.root,
-           data: content,
-           mkdir: true,
-           signal: params.abortSignal,
-+          assertBeforeMutation,
-         });
-       },
-       readFile: (absolutePath: string) =>
-diff --git a/src/agents/apply-patch-file-ops.ts b/src/agents/apply-patch-file-ops.ts
-index c3d901ae0..811249723 100644
---- a/src/agents/apply-patch-file-ops.ts
-+++ b/src/agents/apply-patch-file-ops.ts
-@@ -79,7 +79,13 @@ export async function resolvePatchFileOps(options: ApplyPatchFileOptions): Promi
-       writeFile: (filePath, content) =>
-         runWithAgentToolSourceExecutionScope(assertCurrent, async () => {
-           assertCurrent();
--          await bridge.writeFile({ filePath, cwd: root, data: content, signal: options.signal });
-+          await bridge.writeFile({
-+            filePath,
-+            cwd: root,
-+            data: content,
-+            signal: options.signal,
-+            assertBeforeMutation: assertCurrent,
-+          });
-         }),
-       createFileExclusive: (filePath, content) =>
-         runWithAgentToolSourceExecutionScope(assertCurrent, async () => {
-@@ -95,12 +101,19 @@ export async function resolvePatchFileOps(options: ApplyPatchFileOptions): Promi
-             data: content,
-             mkdir: true,
-             signal: options.signal,
-+            assertBeforeMutation: assertCurrent,
-           });
-         }),
-       remove: (filePath) =>
-         runWithAgentToolSourceExecutionScope(assertCurrent, async () => {
-           assertCurrent();
--          await bridge.remove({ filePath, cwd: root, force: false, signal: options.signal });
-+          await bridge.remove({
-+            filePath,
-+            cwd: root,
-+            force: false,
-+            signal: options.signal,
-+            assertBeforeMutation: assertCurrent,
-+          });
-         }),
-     });
-   }
-diff --git a/src/agents/apply-patch.test.ts b/src/agents/apply-patch.test.ts
-index 63d3e78e9..ce9d79268 100644
---- a/src/agents/apply-patch.test.ts
-+++ b/src/agents/apply-patch.test.ts
-@@ -710,4 +710,72 @@ describe("apply_patch mutation authority", () => {
-       await expect(fs.readdir(root)).resolves.toEqual(["existing.txt"]);
-     },
-   );
-+
-+  it("passes the captured authority fence to every sandbox bridge mutation", async () => {
-+    const memory = createMemoryPatchSandbox({ "old.txt": "old\n", "edit.txt": "before\n" });
-+    const tool = createApplyPatchTool({
-+      cwd: "/local/workspace",
-+      sandbox: { root: "/sandbox", bridge: memory.bridge },
-+    });
-+    await withGatewayToolCallerIdentity(
-+      { agentId: "main", sessionKey: "agent:main:patch-fence", receiptAuthority: () => true },
-+      () =>
-+        tool.execute("sandbox-fence", {
-+          input: [
-+            "*** Begin Patch",
-+            "*** Add File: nested/new.txt",
-+            "+new",
-+            "*** Delete File: old.txt",
-+            "*** Update File: edit.txt",
-+            "@@",
-+            "-before",
-+            "+after",
-+            "*** End Patch",
-+          ].join("\n"),
-+        }),
-+    );
-+    const allFenced = (calls: unknown[][]) =>
-+      calls.every(
-+        ([params]) =>
-+          typeof (params as { assertBeforeMutation?: unknown }).assertBeforeMutation === "function",
-+      );
-+    for (const mock of [memory.createFileExclusive, memory.remove, memory.writeFile]) {
-+      expect(mock).toHaveBeenCalled();
-+      expect(allFenced(mock.mock.calls)).toBe(true);
-+    }
-+    // Native .5 creates parents inside the fenced write/create operation.
-+    expect(memory.mkdirp).not.toHaveBeenCalled();
-+    expect(memory.createFileExclusive).toHaveBeenCalledWith(
-+      expect.objectContaining({ mkdir: true }),
-+    );
-+  });
-+
-+  it("stops a sandbox patch write when the bridge revokes during preparation", async () => {
-+    const memory = createMemoryPatchSandbox({ "edit.txt": "before\n" });
-+    let current = true;
-+    memory.writeFile.mockImplementation(async (params: { assertBeforeMutation?: () => void }) => {
-+      await Promise.resolve();
-+      current = false;
-+      params.assertBeforeMutation?.();
-+      throw new Error("write reached the final effect");
-+    });
-+    const tool = createApplyPatchTool({
-+      cwd: "/local/workspace",
-+      sandbox: { root: "/sandbox", bridge: memory.bridge },
-+    });
-+    await expect(
-+      withGatewayToolCallerIdentity(
-+        {
-+          agentId: "main",
-+          sessionKey: "agent:main:patch-revoked",
-+          receiptAuthority: () => current,
-+        },
-+        () =>
-+          tool.execute("sandbox-revoked", {
-+            input: "*** Begin Patch\n*** Update File: edit.txt\n@@\n-before\n+after\n*** End Patch",
-+          }),
-+      ),
-+    ).rejects.toThrow("authority is no longer active");
-+    expect(memory.files.get("/sandbox/edit.txt")).toBe("before\n");
-+  });
- });
 diff --git a/src/agents/cli-runner/prepare-mcp.ts b/src/agents/cli-runner/prepare-mcp.ts
-index ef6089a20..ab1fef6bf 100644
+index 32dfeb1c3..c2aae75fc 100644
 --- a/src/agents/cli-runner/prepare-mcp.ts
 +++ b/src/agents/cli-runner/prepare-mcp.ts
-@@ -68,6 +68,7 @@ export async function prepareCliMcpToolProjection(
+@@ -70,6 +70,7 @@ export async function prepareCliMcpToolProjection(
      scope: Pick<
        McpScope,
        | "cfg"
@@ -1057,10 +224,10 @@ index 000000000..0add308c0
 +  }
 +}
 diff --git a/src/agents/cli-runner/prepare.test.ts b/src/agents/cli-runner/prepare.test.ts
-index 82d5fc39d..ea4a565da 100644
+index c874e944b..5547ba1cb 100644
 --- a/src/agents/cli-runner/prepare.test.ts
 +++ b/src/agents/cli-runner/prepare.test.ts
-@@ -127,6 +127,7 @@ import { claimPendingAgentQuestionAnswerFromCaller } from "../harness/gateway-qu
+@@ -120,6 +120,7 @@ import { claimPendingAgentQuestionAnswerFromCaller } from "../harness/gateway-qu
  import { withQuestionGateway } from "../harness/gateway-question.test-support.js";
  import { buildMediaTaskRuntimeContext } from "../media-generation-task-status.js";
  import { createAgentCleanupScope } from "../run-cleanup-timeout.js";
@@ -1068,15 +235,15 @@ index 82d5fc39d..ea4a565da 100644
  import type { SandboxWorkspaceInfo } from "../sandbox/types.js";
  import {
    beginForegroundSessionMaintenance,
-@@ -139,6 +140,7 @@ import {
+@@ -131,6 +132,7 @@ import {
+   createModelRoutingTestAdmission,
  } from "../test-helpers/model-routing-decision-e2e-fixtures.js";
- import { attachToolAllowlistIntersection } from "../tool-policy.js";
  import type { SystemAgentToolOptions } from "../tools/system-agent-tool.js";
 +import * as workspaceSandbox from "../workspace-sandbox.js";
  import { prepareCliBundleMcpCaptureAttempt, prepareCliBundleMcpConfig } from "./bundle-mcp.js";
  import { prepareClaudeCliSkillsPlugin } from "./claude-skills-plugin.js";
  import { finalizeCliContextEngineTurn } from "./cli-run-transcript.js";
-@@ -479,6 +481,99 @@ describe("prepareCliRunContext", () => {
+@@ -466,6 +468,99 @@ describe("prepareCliRunContext", () => {
      });
    });
  
@@ -1177,21 +344,22 @@ index 82d5fc39d..ea4a565da 100644
      getFixture: () => fixture,
      setBackend: setCliBackendForPrepareTest,
 diff --git a/src/agents/cli-runner/prepare.ts b/src/agents/cli-runner/prepare.ts
-index 1c8ff5462..97a98e372 100644
+index ca2c60474..cedf871dc 100644
 --- a/src/agents/cli-runner/prepare.ts
 +++ b/src/agents/cli-runner/prepare.ts
-@@ -142,6 +142,7 @@ import { buildCliMcpGrantContext } from "./mcp-grant-context.js";
- import { resolveCliCatalogCapabilities } from "./model-capabilities.js";
- import { detectNodeClaudePlacement, resolveClaudeCliContextModelId } from "./prepare-claude.js";
+@@ -130,6 +130,7 @@ import { resolveCliModelCapabilities } from "./model-capabilities.js";
+ import { detectNodeClaudePlacement } from "./prepare-claude.js";
+ import { prepareCliTurnHookContext, runCliAuthorizedPromptBuild } from "./prepare-hook-context.js";
  import * as mcp from "./prepare-mcp.js";
 +import { prepareCliSandboxExecution } from "./prepare-sandbox.js";
  import { runWithCliPreparationSource } from "./prepare-source.js";
  import {
    capCliToolAvailability,
-@@ -816,6 +817,26 @@ async function prepareCliRunContextWithinReadFence(
+@@ -685,6 +686,26 @@ async function prepareCliRunContextWithinReadFence(
+         store: authStore ?? (await loadScopedAuthStore()),
        }
      : undefined;
-   params = await admitCliRunParams(params, workspaceResolution.agentId);
++  params = await admitCliRunParams(params, workspaceResolution.agentId);
 +  const sandboxExecution = bundleMcpEnabled
 +    ? callerToolAuthorityResources.use(
 +        await prepareCliSandboxExecution({
@@ -1211,27 +379,26 @@ index 1c8ff5462..97a98e372 100644
 +        }),
 +      )
 +    : undefined;
-+  params.assertCurrent?.();
-   const skillPreparationParams = params;
-   const assertSkillsCurrent = skillPreparationParams.admittedRunContext
-     ? createCliRunCurrentAssertion({
-@@ -891,6 +912,7 @@ async function prepareCliRunContextWithinReadFence(
+   params.assertCurrent?.();
+   const resolveNativeMcpCapabilityProfile = () =>
+     mcp.resolveCliNativeMcpPolicy(params, {
+@@ -729,6 +750,7 @@ async function prepareCliRunContextWithinReadFence(
          defaultMediatedToolNames: hostOwnedTools,
          scope: {
            cfg: runConfig,
 +          ...(sandboxExecution ? { sandboxExecution } : {}),
            ...(skillLibraryAuthoring ? { skillLibraryAuthoring } : {}),
-           ...(bundledMcpTools.length > 0 ? { bundledTools: bundledMcpTools } : {}),
+           ...(loopbackBundleMcp ? { bundledTools: loopbackBundleMcp.tools } : {}),
            ...(mcpToolAuth ? { authProfileStore: mcpToolAuth.store } : {}),
-@@ -1093,6 +1115,7 @@ async function prepareCliRunContextWithinReadFence(
+@@ -872,6 +894,7 @@ async function prepareCliRunContextWithinReadFence(
+       mcpLoopbackRuntime && mcpGrant
          ? await mintCliMcpClientGrant({ ...params, config: runConfig }, sessionAgentId, {
              ...mcpGrant,
-             codeModeSkills,
 +            ...(sandboxExecution ? { sandboxExecution } : {}),
              sessionEventSourcePolicy,
              runtimeOwnerToken: mcpLoopbackRuntime.ownerToken,
              bindQuestionAnswerAuthority: (assertActive) =>
-@@ -1732,7 +1755,7 @@ async function prepareCliRunContextWithinReadFence(
+@@ -1508,7 +1531,7 @@ async function prepareCliRunContextWithinReadFence(
          analysis: bootstrapAnalysis,
          warning: bootstrapPromptWarning,
        }),
@@ -1240,1174 +407,6 @@ index 1c8ff5462..97a98e372 100644
        systemPrompt,
        injectedWorkspaceFiles: bootstrapInjectionStats,
        skillsPrompt: preparedSkills.prompt,
-diff --git a/src/agents/sandbox/backend-handle.types.ts b/src/agents/sandbox/backend-handle.types.ts
-index aae41dfec..f2cf167c1 100644
---- a/src/agents/sandbox/backend-handle.types.ts
-+++ b/src/agents/sandbox/backend-handle.types.ts
-@@ -24,6 +24,8 @@ export type SandboxBackendCommandParams = {
-   stdin?: Buffer | string;
-   allowFailure?: boolean;
-   signal?: AbortSignal;
-+  /** Revalidate caller authority after awaited setup and immediately before launch. */
-+  assertBeforeMutation?: () => void;
- };
- 
- export type SandboxBackendCommandResult = {
-@@ -46,6 +48,7 @@ export type SandboxFsBridgeContext = {
-   };
-   backend?: {
-     runShellCommand(params: SandboxBackendCommandParams): Promise<SandboxBackendCommandResult>;
-+    readonly enforcesMutationFence?: true;
-   };
- };
- 
-@@ -73,6 +76,8 @@ export type SandboxBackendHandle = {
-     browser?: boolean;
-     readOnlyResourceMounts?: boolean;
-   };
-+  /** The command runner honors SandboxBackendCommandParams.assertBeforeMutation at launch. */
-+  readonly enforcesMutationFence?: true;
-   buildExecSpec(params: {
-     command: string;
-     workdir?: string;
-diff --git a/src/agents/sandbox/docker-backend.test.ts b/src/agents/sandbox/docker-backend.test.ts
-index cf9d9e023..3f2f39d05 100644
---- a/src/agents/sandbox/docker-backend.test.ts
-+++ b/src/agents/sandbox/docker-backend.test.ts
-@@ -659,3 +659,18 @@ it("rejects browser sandboxing on the explicit Podman backend", async () => {
- 
-   expect(mocks.ensureSandboxContainer).not.toHaveBeenCalled();
- });
-+
-+it("rechecks caller authority after engine validation and before container execution", async () => {
-+  const backend = await createDockerExecBackend();
-+  expect(backend.enforcesMutationFence).toBe(true);
-+  await expect(
-+    backend.runShellCommand({
-+      script: "write should not run",
-+      assertBeforeMutation: () => {
-+        expect(mocks.validateSandboxContainerEngineTarget).toHaveBeenCalled();
-+        throw new Error("tool invocation authority is no longer active");
-+      },
-+    }),
-+  ).rejects.toThrow("authority is no longer active");
-+  expect(mocks.execContainerRaw).not.toHaveBeenCalled();
-+});
-diff --git a/src/agents/sandbox/docker-backend.ts b/src/agents/sandbox/docker-backend.ts
-index 6021c8b6e..0f989c10d 100644
---- a/src/agents/sandbox/docker-backend.ts
-+++ b/src/agents/sandbox/docker-backend.ts
-@@ -1,5 +1,6 @@
- import { createContainerEnvFile } from "../../infra/container-env-file.js";
- import { observeDiagnosticsTimelinePhases } from "../../infra/diagnostics-timeline.js";
-+import { runWithSpawnBroker } from "../../process/spawn-broker/context.js";
- import type { AdmittedRunOperatorAuthority } from "../admitted-run-context.js";
- import { buildGitHubExecLaunchArgv } from "../github-exec-launch.js";
- import { CLEARED_GITHUB_CREDENTIALS } from "../github-host.js";
-@@ -120,6 +121,7 @@ async function createContainerSandboxBackend(
-     env: configuredEnv,
-     configLabel: image,
-     configLabelKind: "Image",
-+    enforcesMutationFence: true,
-     capabilities: {
-       browser: boundEngine.id === "docker",
-       readOnlyResourceMounts: true,
-@@ -387,10 +389,13 @@ async function runContainerSandboxShellCommand(
-   }
-   // The engine-target probe above can outlive the admitted workspace owner.
-   params.assertCurrent?.();
--  return execContainerRaw(params.engine, dockerArgs, {
--    input: params.stdin,
--    allowFailure: params.allowFailure,
--    signal: params.signal,
-+  return await runWithSpawnBroker(undefined, () => {
-+    params.assertBeforeMutation?.();
-+    return execContainerRaw(params.engine, dockerArgs, {
-+      input: params.stdin,
-+      allowFailure: params.allowFailure,
-+      signal: params.signal,
-+    });
-   });
- }
- 
-diff --git a/src/agents/sandbox/fs-bridge.mutation-fence.test.ts b/src/agents/sandbox/fs-bridge.mutation-fence.test.ts
-new file mode 100644
-index 000000000..bf08dfeb3
---- /dev/null
-+++ b/src/agents/sandbox/fs-bridge.mutation-fence.test.ts
-@@ -0,0 +1,118 @@
-+import fs from "node:fs/promises";
-+import path from "node:path";
-+import { describe, expect, it } from "vitest";
-+import {
-+  createSandbox,
-+  createSandboxFsBridge,
-+  getScriptsFromCalls,
-+  installFsBridgeTestHarness,
-+  mockedExecDockerRaw,
-+  withTempDir,
-+} from "./fs-bridge.test-helpers.js";
-+
-+describe("sandbox fs bridge mutation fence", () => {
-+  installFsBridgeTestHarness();
-+
-+  it.each(["copyFile", "writeFile", "createFileExclusive", "mkdirp", "remove", "rename"] as const)(
-+    "rechecks authority at backend launch before %s takes effect",
-+    async (method) => {
-+      await withTempDir("openclaw-fs-bridge-fence-", async (stateDir) => {
-+        const workspaceDir = path.join(stateDir, "workspace");
-+        await fs.mkdir(workspaceDir, { recursive: true });
-+        const sandbox = createSandbox({ workspaceDir, agentWorkspaceDir: workspaceDir });
-+        const bridge = createSandboxFsBridge({
-+          sandbox: {
-+            ...sandbox,
-+            backend: {
-+              enforcesMutationFence: true,
-+              runShellCommand: async (params) => {
-+                params.assertBeforeMutation?.();
-+                return await mockedExecDockerRaw(
-+                  [
-+                    "exec",
-+                    "-i",
-+                    sandbox.containerName,
-+                    "sh",
-+                    "-c",
-+                    params.script,
-+                    "openclaw-sandbox-fs",
-+                    ...(params.args ?? []),
-+                  ],
-+                  {
-+                    input: params.stdin,
-+                    allowFailure: params.allowFailure,
-+                    signal: params.signal,
-+                  },
-+                );
-+              },
-+            },
-+          },
-+        });
-+        expect(bridge.enforcesMutationFence).toBe(true);
-+        let checks = 0;
-+        const assertBeforeMutation = () => {
-+          checks += 1;
-+          if (checks === 2) {
-+            throw new Error("tool invocation authority is no longer active");
-+          }
-+        };
-+        const mutation = (() => {
-+          switch (method) {
-+            case "copyFile":
-+              return bridge.copyFile!({
-+                sourcePath: "source.txt",
-+                destinationPath: "copied.txt",
-+                assertBeforeMutation,
-+              });
-+            case "writeFile":
-+              return bridge.writeFile({
-+                filePath: "victim.txt",
-+                data: "changed",
-+                assertBeforeMutation,
-+              });
-+            case "createFileExclusive":
-+              return bridge.createFileExclusive!({
-+                filePath: "created.txt",
-+                data: "created",
-+                assertBeforeMutation,
-+              });
-+            case "mkdirp":
-+              return bridge.mkdirp({ filePath: "created-dir", assertBeforeMutation });
-+            case "remove":
-+              return bridge.remove({ filePath: "victim.txt", assertBeforeMutation });
-+            case "rename":
-+              return bridge.rename({
-+                from: "victim.txt",
-+                to: "renamed.txt",
-+                assertBeforeMutation,
-+              });
-+          }
-+        })();
-+        await expect(mutation).rejects.toThrow("authority is no longer active");
-+        expect(checks).toBe(2);
-+        expect(getScriptsFromCalls().some((script) => script.includes("python3"))).toBe(false);
-+      });
-+    },
-+  );
-+
-+  it("advertises the fence only for a backend that declares it", () => {
-+    const sandbox = createSandbox();
-+    expect(createSandboxFsBridge({ sandbox }).enforcesMutationFence).toBeUndefined();
-+    expect(
-+      createSandboxFsBridge({
-+        sandbox: {
-+          ...sandbox,
-+          backend: {
-+            enforcesMutationFence: true,
-+            runShellCommand: async () => ({
-+              stdout: Buffer.alloc(0),
-+              stderr: Buffer.alloc(0),
-+              code: 0,
-+            }),
-+          },
-+        },
-+      }).enforcesMutationFence,
-+    ).toBe(true);
-+    expect(mockedExecDockerRaw).not.toHaveBeenCalled();
-+  });
-+});
-diff --git a/src/agents/sandbox/fs-bridge.ts b/src/agents/sandbox/fs-bridge.ts
-index d1d0dbf54..35f7143f6 100644
---- a/src/agents/sandbox/fs-bridge.ts
-+++ b/src/agents/sandbox/fs-bridge.ts
-@@ -76,6 +76,10 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
-     };
-   }
- 
-+  get enforcesMutationFence(): true | undefined {
-+    return this.sandbox.backend.enforcesMutationFence === true ? true : undefined;
-+  }
-+
-   get pathMappings(): NonNullable<SandboxFsBridge["pathMappings"]> {
-     return this.mounts;
-   }
-@@ -157,6 +161,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
-         mkdir: params.mkdir !== false,
-       }),
-       signal: params.signal,
-+      assertBeforeMutation: params.assertBeforeMutation,
-     });
-   }
- 
-@@ -201,6 +206,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
-       allowFailure: kind === "create" ? true : undefined,
-       stdin: buffer,
-       signal: params.signal,
-+      assertBeforeMutation: params.assertBeforeMutation,
-     });
-     return { result, containerPath: target.containerPath };
-   }
-@@ -222,6 +228,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
-         ),
-       }),
-       signal: params.signal,
-+      assertBeforeMutation: params.assertBeforeMutation,
-     });
-   }
- 
-@@ -242,6 +249,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
-         force: params.force,
-       }),
-       signal: params.signal,
-+      assertBeforeMutation: params.assertBeforeMutation,
-     });
-   }
- 
-@@ -259,6 +267,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
-         destination: this.pathGuard.resolvePinnedEntry(to, "rename files"),
-       }),
-       signal: params.signal,
-+      assertBeforeMutation: params.assertBeforeMutation,
-     });
-   }
- 
-@@ -374,15 +383,20 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
-   }
- 
-   private async runCheckedCommand(
--    plan: SandboxFsCommandPlan & { signal?: AbortSignal },
-+    plan: SandboxFsCommandPlan & {
-+      signal?: AbortSignal;
-+      assertBeforeMutation?: () => void;
-+    },
-   ): Promise<SandboxBackendCommandResult> {
-     await this.pathGuard.assertPathChecks(plan.checks);
-+    plan.assertBeforeMutation?.();
-     return await this.sandbox.backend.runShellCommand({
-       script: plan.script,
-       args: plan.args,
-       stdin: plan.stdin,
-       allowFailure: plan.allowFailure,
-       signal: plan.signal,
-+      assertBeforeMutation: plan.assertBeforeMutation,
-     });
-   }
- 
-diff --git a/src/agents/sandbox/fs-bridge.types.ts b/src/agents/sandbox/fs-bridge.types.ts
-index ab671f16f..eade7d1b7 100644
---- a/src/agents/sandbox/fs-bridge.types.ts
-+++ b/src/agents/sandbox/fs-bridge.types.ts
-@@ -13,6 +13,8 @@ export type SandboxFsStat = {
- };
- 
- export type SandboxFsBridge = {
-+  /** Every mutating method revalidates authority immediately before its final effect. */
-+  readonly enforcesMutationFence?: true;
-   /**
-    * Backend-owned runtime roots and their local policy projections, in mount
-    * precedence order for equal roots. These do not grant access: bridge methods
-@@ -94,6 +96,7 @@ export type SandboxFsBridge = {
-     /** Pre-authorized canonical destination from resolvePinnedMutationTarget. */
-     pinnedPath?: string;
-     signal?: AbortSignal;
-+    assertBeforeMutation?: () => void;
-   }): Promise<void>;
-   writeFile(params: {
-     filePath: string;
-@@ -104,6 +107,7 @@ export type SandboxFsBridge = {
-     /** Pre-authorized canonical mutation target from resolvePinnedMutationTarget. */
-     pinnedPath?: string;
-     signal?: AbortSignal;
-+    assertBeforeMutation?: () => void;
-   }): Promise<void>;
-   /**
-    * Atomically creates a file only when no entry already exists at the path.
-@@ -119,6 +123,7 @@ export type SandboxFsBridge = {
-     /** Pre-authorized canonical destination from resolvePinnedMutationTarget. */
-     pinnedPath?: string;
-     signal?: AbortSignal;
-+    assertBeforeMutation?: () => void;
-   }): Promise<void>;
-   remove(params: {
-     filePath: string;
-@@ -128,8 +133,15 @@ export type SandboxFsBridge = {
-     /** Pre-authorized canonical destination from resolvePinnedMutationTarget. */
-     pinnedPath?: string;
-     signal?: AbortSignal;
-+    assertBeforeMutation?: () => void;
-+  }): Promise<void>;
-+  rename(params: {
-+    from: string;
-+    to: string;
-+    cwd?: string;
-+    signal?: AbortSignal;
-+    assertBeforeMutation?: () => void;
-   }): Promise<void>;
--  rename(params: { from: string; to: string; cwd?: string; signal?: AbortSignal }): Promise<void>;
-   stat(params: {
-     filePath: string;
-     cwd?: string;
-diff --git a/src/agents/sandbox/host-bridge-mutation-fence.test.ts b/src/agents/sandbox/host-bridge-mutation-fence.test.ts
-new file mode 100644
-index 000000000..d5bd48515
---- /dev/null
-+++ b/src/agents/sandbox/host-bridge-mutation-fence.test.ts
-@@ -0,0 +1,71 @@
-+import fs from "node:fs/promises";
-+import os from "node:os";
-+import path from "node:path";
-+import { expect, it } from "vitest";
-+import { createHostSandboxFsBridge } from "../test-helpers/host-sandbox-fs-bridge.js";
-+
-+it.each(["write", "create", "copy", "rename", "mkdir", "remove"] as const)(
-+  "keeps the host fixture from mutating after revocation: %s",
-+  async (operation) => {
-+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "host-fence-"));
-+    try {
-+      await fs.writeFile(path.join(root, "source"), "original");
-+      const bridge = createHostSandboxFsBridge(root);
-+      const assertBeforeMutation = () => {
-+        throw new Error("revoked");
-+      };
-+      const promise =
-+        operation === "write"
-+          ? bridge.writeFile({
-+              filePath: "target",
-+              data: "late",
-+              mkdir: false,
-+              assertBeforeMutation,
-+            })
-+          : operation === "create"
-+            ? bridge.createFileExclusive!({
-+                filePath: "target",
-+                data: "late",
-+                mkdir: false,
-+                assertBeforeMutation,
-+              })
-+            : operation === "copy"
-+              ? bridge.copyFile!({
-+                  sourcePath: "source",
-+                  destinationPath: "target",
-+                  mkdir: false,
-+                  assertBeforeMutation,
-+                })
-+              : operation === "rename"
-+                ? bridge.rename({ from: "source", to: "target", assertBeforeMutation })
-+                : operation === "mkdir"
-+                  ? bridge.mkdirp({ filePath: "target", assertBeforeMutation })
-+                  : bridge.remove({ filePath: "source", assertBeforeMutation });
-+      await expect(promise).rejects.toThrow("revoked");
-+      expect(await fs.readFile(path.join(root, "source"), "utf8")).toBe("original");
-+      await expect(fs.stat(path.join(root, "target"))).rejects.toMatchObject({ code: "ENOENT" });
-+    } finally {
-+      await fs.rm(root, { recursive: true, force: true });
-+    }
-+  },
-+);
-+
-+it("rechecks the host fixture after awaited directory preparation", async () => {
-+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "host-fence-"));
-+  try {
-+    let assertions = 0;
-+    await expect(
-+      createHostSandboxFsBridge(root).writeFile({
-+        filePath: "target",
-+        data: "late",
-+        assertBeforeMutation: () => {
-+          if (++assertions === 2) throw new Error("revoked");
-+        },
-+      }),
-+    ).rejects.toThrow("revoked");
-+    expect(assertions).toBe(2);
-+    await expect(fs.stat(path.join(root, "target"))).rejects.toMatchObject({ code: "ENOENT" });
-+  } finally {
-+    await fs.rm(root, { recursive: true, force: true });
-+  }
-+});
-diff --git a/src/agents/sandbox/mcp-grant-mutation-fence.test.ts b/src/agents/sandbox/mcp-grant-mutation-fence.test.ts
-new file mode 100644
-index 000000000..cecf0ea31
---- /dev/null
-+++ b/src/agents/sandbox/mcp-grant-mutation-fence.test.ts
-@@ -0,0 +1,117 @@
-+import path from "node:path";
-+import { expect, it } from "vitest";
-+import { createDeferred } from "../../../test/helpers/promise.js";
-+import {
-+  activateMcpLoopbackClientGrantCapture,
-+  mintMcpLoopbackClientGrant,
-+  resolveMcpLoopbackClientGrant,
-+  revokeMcpLoopbackClientGrant,
-+} from "../../gateway/mcp-grant-store.js";
-+import {
-+  createOperationalRunInstanceRef,
-+  prepareAgentRunAdmission,
-+} from "../admitted-run-context.js";
-+import { createSandboxedWriteTool } from "../agent-tools.read.js";
-+import { withGatewayToolCallerIdentity } from "../tools/gateway-caller-context.js";
-+import {
-+  createSandbox,
-+  createSandboxFsBridge,
-+  getScriptsFromCalls,
-+  installFsBridgeTestHarness,
-+  mockedExecDockerRaw,
-+  withTempDir,
-+} from "./fs-bridge.test-helpers.js";
-+
-+installFsBridgeTestHarness();
-+
-+it("fences a delayed sandbox write when its MCP grant is revoked", async () => {
-+  await withTempDir("openclaw-mcp-sandbox-fence-", async (stateDir) => {
-+    const workspaceDir = path.join(stateDir, "workspace");
-+    const admission = prepareAgentRunAdmission({
-+      cfg: {},
-+      facts: {
-+        runId: "sandbox-mutation-fence",
-+        agentId: "main",
-+        ingress: { kind: "system", boundary: "sandbox-mutation-fence", state: "present" },
-+      },
-+      operationalRunInstance: createOperationalRunInstanceRef("sandbox-mutation-fence"),
-+    });
-+    const admittedRunContext = await admission.admit("gateway", "gateway-sandbox-fence");
-+    const grant = mintMcpLoopbackClientGrant({
-+      toolPolicyConfig: {},
-+      context: {
-+        sessionKey: "agent:main:sandbox-mutation-fence",
-+        senderIsOwner: true,
-+      },
-+      runtimeOwnerToken: "sandbox-mutation-owner",
-+      admittedRunContext,
-+    });
-+    const capture = {
-+      token: grant.token,
-+      runtimeOwnerToken: "sandbox-mutation-owner",
-+      captureKey: "sandbox-mutation-capture",
-+    };
-+    expect(activateMcpLoopbackClientGrantCapture(capture)).toBeTruthy();
-+    const resolvedGrant = resolveMcpLoopbackClientGrant(capture);
-+    if (!resolvedGrant) {
-+      throw new Error("expected a live MCP grant");
-+    }
-+    const mutationEntered = createDeferred<void>();
-+    const releaseMutation = createDeferred<void>();
-+    const sandbox = createSandbox({ workspaceDir, agentWorkspaceDir: workspaceDir });
-+    const bridge = createSandboxFsBridge({
-+      sandbox: {
-+        ...sandbox,
-+        backend: {
-+          enforcesMutationFence: true,
-+          runShellCommand: async (params) => {
-+            if (params.script.includes("python_script=")) {
-+              mutationEntered.resolve();
-+              await releaseMutation.promise;
-+              params.assertBeforeMutation?.();
-+            }
-+            return await mockedExecDockerRaw(
-+              [
-+                "exec",
-+                "-i",
-+                sandbox.containerName,
-+                "sh",
-+                "-c",
-+                params.script,
-+                "openclaw-sandbox-fs",
-+                ...(params.args ?? []),
-+              ],
-+              {
-+                input: params.stdin,
-+                allowFailure: params.allowFailure,
-+                signal: params.signal,
-+              },
-+            );
-+          },
-+        },
-+      },
-+    });
-+    const tool = createSandboxedWriteTool({ root: workspaceDir, bridge });
-+    try {
-+      const pending = withGatewayToolCallerIdentity(
-+        {
-+          agentId: "main",
-+          sessionKey: "agent:main:sandbox-mutation-fence",
-+          receiptAuthority: resolvedGrant.isCurrent,
-+        },
-+        () => tool.execute("sandbox-write", { path: "note.txt", content: "blocked" }),
-+      );
-+      await mutationEntered.promise;
-+      expect(revokeMcpLoopbackClientGrant(grant.token)).toBe(true);
-+      releaseMutation.resolve();
-+      await expect(pending).rejects.toThrow("authority is no longer active");
-+      expect(
-+        getScriptsFromCalls().filter((script) => script.includes("python_script=")),
-+      ).toHaveLength(0);
-+    } finally {
-+      releaseMutation.resolve();
-+      revokeMcpLoopbackClientGrant(grant.token);
-+      admission.close();
-+    }
-+  });
-+});
-diff --git a/src/agents/sandbox/remote-fs-bridge.test.ts b/src/agents/sandbox/remote-fs-bridge.test.ts
-index 991e3910e..76eed45bc 100644
---- a/src/agents/sandbox/remote-fs-bridge.test.ts
-+++ b/src/agents/sandbox/remote-fs-bridge.test.ts
-@@ -111,6 +111,26 @@ async function createFixture(remote = false, overrides?: Parameters<typeof creat
-   };
- }
- 
-+describe("remote bridge mutation fence capability", () => {
-+  it("advertises the fence only when the runtime declares launch-time enforcement", () => {
-+    const sandbox = createSandbox();
-+    const runtime: RemoteShellSandboxHandle = {
-+      remoteWorkspaceDir: "/workspace",
-+      remoteAgentWorkspaceDir: "/workspace",
-+      runRemoteShellScript: async () => shellResult(""),
-+    };
-+    expect(
-+      createRemoteShellSandboxFsBridge({ sandbox, runtime }).enforcesMutationFence,
-+    ).toBeUndefined();
-+    expect(
-+      createRemoteShellSandboxFsBridge({
-+        sandbox,
-+        runtime: { ...runtime, enforcesMutationFence: true },
-+      }).enforcesMutationFence,
-+    ).toBe(true);
-+  });
-+});
-+
- describe("remote pinned read sources", () => {
-   it.runIf(process.platform !== "win32")(
-     "keeps protected aliases outside workspace provenance",
-diff --git a/src/agents/sandbox/remote-fs-bridge.ts b/src/agents/sandbox/remote-fs-bridge.ts
-index 063d0da87..e736ecd4d 100644
---- a/src/agents/sandbox/remote-fs-bridge.ts
-+++ b/src/agents/sandbox/remote-fs-bridge.ts
-@@ -49,6 +49,7 @@ type ResolvedRemotePath = SandboxResolvedPath & {
- 
- /** Minimal remote shell contract used by the SSH filesystem bridge. */
- export type RemoteShellSandboxHandle = {
-+  readonly enforcesMutationFence?: true;
-   remoteWorkspaceDir: string;
-   remoteAgentWorkspaceDir: string;
-   runRemoteShellScript(params: SandboxBackendCommandParams): Promise<SandboxBackendCommandResult>;
-@@ -72,6 +73,10 @@ class RemoteShellSandboxFsBridge implements SandboxFsBridge {
-     private readonly runtime: RemoteShellSandboxHandle,
-   ) {}
- 
-+  get enforcesMutationFence(): true | undefined {
-+    return this.runtime.enforcesMutationFence === true ? true : undefined;
-+  }
-+
-   resolvePath(params: { filePath: string; cwd?: string }): SandboxResolvedPath {
-     const target = this.resolveTarget(params);
-     return {
-@@ -212,6 +217,7 @@ class RemoteShellSandboxFsBridge implements SandboxFsBridge {
-         mkdir: params.mkdir !== false,
-       }),
-       signal: params.signal,
-+      assertBeforeMutation: params.assertBeforeMutation,
-     });
-   }
- 
-@@ -263,6 +269,7 @@ class RemoteShellSandboxFsBridge implements SandboxFsBridge {
-       stdin: buffer,
-       allowFailure: kind === "create" ? true : undefined,
-       signal: params.signal,
-+      assertBeforeMutation: params.assertBeforeMutation,
-     });
-     return { result, containerPath: target.containerPath };
-   }
-@@ -290,6 +297,7 @@ class RemoteShellSandboxFsBridge implements SandboxFsBridge {
-         pinned: { mountRootPath: pinned.mountRootPath, relativePath: pinned.relativeParentPath },
-       }),
-       signal: params.signal,
-+      assertBeforeMutation: params.assertBeforeMutation,
-     });
-   }
- 
-@@ -317,6 +325,7 @@ class RemoteShellSandboxFsBridge implements SandboxFsBridge {
-       }),
-       signal: params.signal,
-       allowFailure: params.force !== false,
-+      assertBeforeMutation: params.assertBeforeMutation,
-     });
-   }
- 
-@@ -339,6 +348,7 @@ class RemoteShellSandboxFsBridge implements SandboxFsBridge {
-         destination: toPinned,
-       }),
-       signal: params.signal,
-+      assertBeforeMutation: params.assertBeforeMutation,
-     });
-   }
- 
-@@ -722,7 +732,9 @@ class RemoteShellSandboxFsBridge implements SandboxFsBridge {
-     stdin?: Buffer | string;
-     signal?: AbortSignal;
-     allowFailure?: boolean;
-+    assertBeforeMutation?: () => void;
-   }): Promise<SandboxBackendCommandResult> {
-+    params.assertBeforeMutation?.();
-     return await this.runtime.runRemoteShellScript({
-       script: [
-         "set -eu",
-diff --git a/src/agents/sandbox/remote-shell-backend.test.ts b/src/agents/sandbox/remote-shell-backend.test.ts
-index d0e134e53..7b6c94926 100644
---- a/src/agents/sandbox/remote-shell-backend.test.ts
-+++ b/src/agents/sandbox/remote-shell-backend.test.ts
-@@ -5,6 +5,7 @@ import { useAutoCleanupTempDirTracker } from "../../../test/helpers/temp-dir.js"
- import type { OpenClawConfig } from "../../config/types.openclaw.js";
- import { hasErrnoCode } from "../../infra/errno.js";
- import { spawnCommand } from "../../process/exec.js";
-+import { getSpawnBroker, runWithSpawnBroker } from "../../process/spawn-broker/context.js";
- import { createEnteredGate } from "../entered-gate.test-support.js";
- import { resolveSandboxConfigForAgent } from "./config.js";
- import { createRemoteShellSandboxBackend } from "./remote-shell-backend.js";
-@@ -79,6 +80,46 @@ async function createCommandCancellationFixture() {
-   return { backend, session, createSession };
- }
- 
-+describe("remote shell mutation fence", () => {
-+  it("rechecks after session setup and before sending the caller command", async () => {
-+    const { backend, session, createSession } = await createCommandCancellationFixture();
-+    const marker = "echo sandbox-mutation-marker";
-+    session.runCommand.mockImplementation(async ({ remoteCommand }) => {
-+      if (remoteCommand.includes(marker)) {
-+        expect(getSpawnBroker()).toBeUndefined();
-+      }
-+      return { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), code: 0 };
-+    });
-+    await runWithSpawnBroker({} as never, () =>
-+      backend.runShellCommand({
-+        script: marker,
-+        assertBeforeMutation: () => expect(createSession).toHaveBeenCalled(),
-+      }),
-+    );
-+    expect(
-+      session.runCommand.mock.calls.some(([params]) => params.remoteCommand.includes(marker)),
-+    ).toBe(true);
-+    session.runCommand.mockClear();
-+    session.dispose.mockClear();
-+    createSession.mockClear();
-+    await expect(
-+      runWithSpawnBroker({} as never, () =>
-+        backend.runShellCommand({
-+          script: marker,
-+          assertBeforeMutation: () => {
-+            expect(createSession).toHaveBeenCalled();
-+            throw new Error("tool invocation authority is no longer active");
-+          },
-+        }),
-+      ),
-+    ).rejects.toThrow("authority is no longer active");
-+    expect(
-+      session.runCommand.mock.calls.some(([params]) => params.remoteCommand.includes(marker)),
-+    ).toBe(false);
-+    expect(session.dispose).toHaveBeenCalled();
-+  });
-+});
-+
- describe("remote shell command cancellation", () => {
-   it.each(["acquire", "clear", "upload"] as const)(
-     "cancels during %s and joins remote work and session disposal before rejecting",
-diff --git a/src/agents/sandbox/remote-shell-backend.ts b/src/agents/sandbox/remote-shell-backend.ts
-index e70f82ae9..da51bb3c4 100644
---- a/src/agents/sandbox/remote-shell-backend.ts
-+++ b/src/agents/sandbox/remote-shell-backend.ts
-@@ -1,6 +1,7 @@
- import { randomUUID } from "node:crypto";
- import fs from "node:fs/promises";
- import path from "node:path";
-+import { runWithSpawnBroker } from "../../process/spawn-broker/context.js";
- import type {
-   SandboxBackendCommandParams,
-   SandboxBackendCommandResult,
-@@ -148,6 +149,7 @@ class RemoteShellSandboxBackendImpl {
-           await pending.session.dispose();
-         }
-       },
-+      enforcesMutationFence: true,
-       runShellCommand: (command) => this.runRemoteShellScript(command),
-       createFsBridge: ({ sandbox }) =>
-         createRemoteShellSandboxFsBridge({
-@@ -390,17 +392,20 @@ class RemoteShellSandboxBackendImpl {
-       await this.refreshRemoteSkillsWorkspace(session, params.signal);
-       params.signal?.throwIfAborted();
-       this.params.createParams.assertRuntimeCurrent?.();
--      return await session.runCommand({
--        remoteCommand: buildRemoteCommand([
--          "/bin/sh",
--          "-c",
--          params.script,
--          "openclaw-sandbox-fs",
--          ...(params.args ?? []),
--        ]),
--        stdin: params.stdin,
--        allowFailure: params.allowFailure,
--        signal: params.signal,
-+      return await runWithSpawnBroker(undefined, () => {
-+        params.assertBeforeMutation?.();
-+        return session.runCommand({
-+          remoteCommand: buildRemoteCommand([
-+            "/bin/sh",
-+            "-c",
-+            params.script,
-+            "openclaw-sandbox-fs",
-+            ...(params.args ?? []),
-+          ]),
-+          stdin: params.stdin,
-+          allowFailure: params.allowFailure,
-+          signal: params.signal,
-+        });
-       });
-     } finally {
-       await session.dispose();
-diff --git a/src/agents/test-helpers/host-sandbox-fs-bridge.ts b/src/agents/test-helpers/host-sandbox-fs-bridge.ts
-index d53f333ab..86a155c52 100644
---- a/src/agents/test-helpers/host-sandbox-fs-bridge.ts
-+++ b/src/agents/test-helpers/host-sandbox-fs-bridge.ts
-@@ -14,11 +14,18 @@ export function createSandboxFsBridgeFromResolver(
-     }
-     return target.hostPath;
-   };
--  const prepareWrite = async (filePath: string, cwd: string | undefined, mkdir: boolean) => {
-+  const prepareWrite = async (
-+    filePath: string,
-+    cwd: string | undefined,
-+    mkdir: boolean,
-+    assertBeforeMutation?: () => void,
-+  ) => {
-     const target = hostPath(filePath, cwd);
-     if (mkdir) {
-+      assertBeforeMutation?.();
-       await fs.mkdir(path.dirname(target), { recursive: true });
-     }
-+    assertBeforeMutation?.();
-     return target;
-   };
-   const transfer = async (
-@@ -27,22 +34,28 @@ export function createSandboxFsBridgeFromResolver(
-     to: string,
-     cwd: string | undefined,
-     mkdir = true,
-+    assertBeforeMutation?: () => void,
-   ) => {
-     const source = hostPath(from, cwd);
--    await operation(source, await prepareWrite(to, cwd, mkdir));
-+    const target = await prepareWrite(to, cwd, mkdir, assertBeforeMutation);
-+    assertBeforeMutation?.();
-+    await operation(source, target);
-   };
-   return {
-     ...(pathMappings === undefined ? {} : { pathMappings }),
-     resolvePath: ({ filePath, cwd }) => resolvePath(filePath, cwd),
--    copyFile: ({ sourcePath, destinationPath, cwd, mkdir = true }) =>
--      transfer(fs.copyFile, sourcePath, destinationPath, cwd, mkdir),
-+    copyFile: ({ sourcePath, destinationPath, cwd, mkdir = true, assertBeforeMutation }) =>
-+      transfer(fs.copyFile, sourcePath, destinationPath, cwd, mkdir, assertBeforeMutation),
-     readFile: async ({ filePath, cwd }) => fs.readFile(hostPath(filePath, cwd)),
--    writeFile: async ({ filePath, cwd, data, mkdir = true }) => {
--      await fs.writeFile(await prepareWrite(filePath, cwd, mkdir), data);
-+    writeFile: async ({ filePath, cwd, data, mkdir = true, assertBeforeMutation }) => {
-+      const target = await prepareWrite(filePath, cwd, mkdir, assertBeforeMutation);
-+      assertBeforeMutation?.();
-+      await fs.writeFile(target, data);
-     },
--    createFileExclusive: async ({ filePath, cwd, data, mkdir = true }) => {
--      const target = await prepareWrite(filePath, cwd, mkdir);
-+    createFileExclusive: async ({ filePath, cwd, data, mkdir = true, assertBeforeMutation }) => {
-+      const target = await prepareWrite(filePath, cwd, mkdir, assertBeforeMutation);
-       try {
-+        assertBeforeMutation?.();
-         await fs.writeFile(target, data, { flag: "wx" });
-         return "created";
-       } catch (error) {
-@@ -52,16 +65,19 @@ export function createSandboxFsBridgeFromResolver(
-         throw error;
-       }
-     },
--    mkdirp: async ({ filePath, cwd }) => {
-+    mkdirp: async ({ filePath, cwd, assertBeforeMutation }) => {
-+      assertBeforeMutation?.();
-       await fs.mkdir(hostPath(filePath, cwd), { recursive: true });
-     },
--    remove: async ({ filePath, cwd, recursive, force }) => {
-+    remove: async ({ filePath, cwd, recursive, force, assertBeforeMutation }) => {
-+      assertBeforeMutation?.();
-       await fs.rm(hostPath(filePath, cwd), {
-         recursive: recursive ?? false,
-         force: force ?? false,
-       });
-     },
--    rename: ({ from, to, cwd }) => transfer(fs.rename, from, to, cwd),
-+    rename: ({ from, to, cwd, assertBeforeMutation }) =>
-+      transfer(fs.rename, from, to, cwd, true, assertBeforeMutation),
-     stat: async ({ filePath, cwd }) => {
-       try {
-         const stats = await fs.stat(hostPath(filePath, cwd));
-diff --git a/src/gateway/mcp-grant-store.test.ts b/src/gateway/mcp-grant-store.test.ts
-index 0b4a00299..4b1d09032 100644
---- a/src/gateway/mcp-grant-store.test.ts
-+++ b/src/gateway/mcp-grant-store.test.ts
-@@ -5,6 +5,8 @@ import {
-   type AdmittedRunContext,
-   type PreparedAgentRunAdmission,
- } from "../agents/admitted-run-context.js";
-+import type { PreparedCliSandboxExecution } from "../agents/cli-runner/prepare-sandbox.js";
-+import { createSandboxTestContext } from "../agents/sandbox/test-fixtures.js";
- import {
-   clearRuntimeConfigSnapshot,
-   setRuntimeConfigSnapshot,
-@@ -105,6 +107,37 @@ describe("mcp-grant-store", () => {
-     expect(resolveClient(params)).toBeUndefined();
-   });
- 
-+  it("keeps sandbox custody host-only and tied to the exact live capture", async () => {
-+    const sandboxExecution: PreparedCliSandboxExecution = {
-+      sandbox: createSandboxTestContext(),
-+      effectiveCwd: "/projected",
-+      effectiveWorkspace: "/projected",
-+      resolvedWorkspace: "/workspace",
-+      sessionPermissionRoot: "/projected",
-+      sessionPermissionPolicy: undefined,
-+      effectiveFsWorkspaceOnly: true,
-+      sandboxReport: { mode: "all", sandboxed: true },
-+      sandboxSessionKey: "agent:main:first",
-+      sessionAgentId: "main",
-+      [Symbol.dispose]: () => {},
-+    };
-+    const grant = mintClient({
-+      sandboxExecution,
-+      admittedRunContext: await admitted("sandbox-run"),
-+    });
-+    expect(grant).not.toHaveProperty("sandboxExecution");
-+    expect(grant.context).not.toHaveProperty("sandboxExecution");
-+    expect(() => structuredClone(grant)).not.toThrow();
-+    const capture = grantParams(grant.token, "sandbox-capture");
-+    expect(activateCapture(capture)).toBeTruthy();
-+    const resolved = resolveClient(capture);
-+    expect(resolved?.sandboxExecution).toBe(sandboxExecution);
-+    expect(resolveClient({ ...capture, captureKey: "other-run" })).toBeUndefined();
-+    revokeClient(grant.token);
-+    expect(resolved?.isCurrent()).toBe(false);
-+    expect(resolveClient(capture)).toBeUndefined();
-+  });
-+
-   it("requires a non-empty sessionKey", () => {
-     expect(() => attach("  ")).toThrow();
-   });
-diff --git a/src/gateway/mcp-grant-store.ts b/src/gateway/mcp-grant-store.ts
-index 99f5da099..9a0bc9800 100644
---- a/src/gateway/mcp-grant-store.ts
-+++ b/src/gateway/mcp-grant-store.ts
-@@ -6,6 +6,7 @@ import {
- } from "../agents/admitted-run-context.js";
- import type { AuthProfileStore } from "../agents/auth-profiles/types.js";
- import type { ExecElevatedDefaults } from "../agents/bash-tools.exec-types.js";
-+import type { PreparedCliSandboxExecution } from "../agents/cli-runner/prepare-sandbox.js";
- import type { CodeModeSkill } from "../agents/code-mode-skills.js";
- import type { DelegationCapability } from "../agents/delegation-capability.js";
- import type { ExecPolicyOverrides, ExecSessionDefaults } from "../agents/exec-defaults.js";
-@@ -195,6 +196,7 @@ type StoredMcpLoopbackClientGrant = McpLoopbackClientGrant & {
-   /** Original CLI policy, rebound only to this stored row's exact lifetime. */
-   bindQuestionAnswerAuthority?: (assertActive: () => void) => PreparedQuestionAnswerAuthority;
-   memoryFlushTools?: import("../agents/agent-tools.memory-flush.types.js").MemoryFlushToolRunContext;
-+  sandboxExecution?: PreparedCliSandboxExecution;
-   skillLibraryAuthoring?: SkillLibraryAuthoringCapability;
-   /** Configured MCP tools owned by the minting CLI run; disposed with that run. */
-   bundledTools?: readonly AnyAgentTool[];
-@@ -334,6 +336,7 @@ export function mintMcpLoopbackClientGrant(
-     codeModeSkills: params.codeModeSkills,
-     assertCurrent: params.assertCurrent,
-     bindQuestionAnswerAuthority: params.bindQuestionAnswerAuthority,
-+    ...(params.sandboxExecution ? { sandboxExecution: params.sandboxExecution } : {}),
-     skillLibraryAuthoring: params.skillLibraryAuthoring,
-     memoryFlushTools: params.memoryFlushTools,
-     ...(params.bundledTools?.length ? { bundledTools: params.bundledTools } : {}),
-@@ -536,6 +539,7 @@ export function resolveMcpLoopbackClientGrant(params: {
-       cronAuthorityCheck?: () => boolean;
-       withCronManagementToolConstruction?: <T>(run: () => T) => T;
-       questionAnswerAuthority?: PreparedQuestionAnswerAuthority;
-+      sandboxExecution?: PreparedCliSandboxExecution;
-       skillLibraryAuthoring?: SkillLibraryAuthoringCapability;
-       memoryFlushTools?: import("../agents/agent-tools.memory-flush.types.js").MemoryFlushToolRunContext;
-       bundledTools?: readonly AnyAgentTool[];
-@@ -604,6 +608,7 @@ export function resolveMcpLoopbackClientGrant(params: {
-     questionAnswerAuthority,
-     abortSignal: grant.abortSignal,
-     codeModeSkills: grant.codeModeSkills,
-+    ...(grant.sandboxExecution ? { sandboxExecution: grant.sandboxExecution } : {}),
-     skillLibraryAuthoring: grant.skillLibraryAuthoring,
-     memoryFlushTools: grant.memoryFlushTools,
-     ...(grant.bundledTools ? { bundledTools: grant.bundledTools } : {}),
-diff --git a/src/gateway/mcp-http.runtime.ts b/src/gateway/mcp-http.runtime.ts
-index 37a099450..adde8bf29 100644
---- a/src/gateway/mcp-http.runtime.ts
-+++ b/src/gateway/mcp-http.runtime.ts
-@@ -6,6 +6,7 @@ import {
- import { resolveSessionAgentIds } from "../agents/agent-scope.js";
- import { assertMemoryFlushPersistenceToolAvailable } from "../agents/agent-tools.memory-flush.js";
- import type { AuthProfileStore } from "../agents/auth-profiles/types.js";
-+import type { PreparedCliSandboxExecution } from "../agents/cli-runner/prepare-sandbox.js";
- import type { CodeModeSkill } from "../agents/code-mode-skills.js";
- import {
-   loadPairedComputerUseAvailabilityForSurface,
-@@ -74,6 +75,7 @@ type McpLoopbackScopeParams = {
-   cfg: OpenClawConfig;
-   authProfileStore?: AuthProfileStore;
-   authProfileStoreAgentDir?: string;
-+  sandboxExecution?: PreparedCliSandboxExecution;
-   skillLibraryAuthoring?: SkillLibraryAuthoringCapability;
-   memoryFlushTools?: import("../agents/agent-tools.memory-flush.types.js").MemoryFlushToolRunContext;
- 
-@@ -183,6 +185,11 @@ function resolveMediatedNativeTools(
-   );
- }
- 
-+/** Coding names selected by the same policy expansion used by the MCP catalog. */
-+export function selectMediatedCodingTools(toolsAllow: string[] | undefined): string[] {
-+  return [...resolveMediatedNativeTools(toolsAllow, "policy")];
-+}
-+
- function resolveScopedMediatedNativeTools(
-   params: McpLoopbackScopeParams,
-   mode: LoopbackToolsAllowMode,
-@@ -368,6 +375,7 @@ async function constructMcpLoopbackTools(
-     skillWorkshop,
-     memoryFlushTools: params.memoryFlushTools,
-     bundledTools: params.bundledTools,
-+    sandboxExecution: params.sandboxExecution,
-     nativeCronCreatorToolAllowlist: context.nativeCronCreatorToolAllowlist ?? undefined,
-     agentDir: params.authProfileStoreAgentDir,
-     conversationReadOrigin: "delegated",
-diff --git a/src/gateway/mcp-http.ts b/src/gateway/mcp-http.ts
-index 8941cb525..d420bc273 100644
---- a/src/gateway/mcp-http.ts
-+++ b/src/gateway/mcp-http.ts
-@@ -335,6 +335,7 @@ async function startMcpLoopbackServer(work: GatewayConnectionWork): Promise<() =
-                   messageActionTurnCapability: boundClientGrant?.messageActionTurnCapability,
-                   // Only a run-bound CLI grant carries a verified turn sender's audience.
-                   memoryAudience: boundClientGrant?.memoryAudience,
-+                  sandboxExecution: boundClientGrant?.sandboxExecution,
-                   memoryFlushTools: boundClientGrant?.memoryFlushTools,
-                   cfg: boundClientGrant?.toolPolicyConfig ?? cfg,
-                   signal: requestAbort.signal,
-diff --git a/src/gateway/tool-resolution.test.ts b/src/gateway/tool-resolution.test.ts
-index eb07438f5..1355a96d9 100644
---- a/src/gateway/tool-resolution.test.ts
-+++ b/src/gateway/tool-resolution.test.ts
-@@ -1,4 +1,5 @@
- import assert from "node:assert/strict";
-+import fs from "node:fs/promises";
- import os from "node:os";
- import path from "node:path";
- import { isRecord } from "@openclaw/normalization-core/record-coerce";
-@@ -8,6 +9,8 @@ import {
-   prepareSystemAgentRunAdmission,
- } from "../agents/admitted-run-context.js";
- import type { AnyAgentTool } from "../agents/agent-tools.types.js";
-+import { createSandboxTestContext } from "../agents/sandbox/test-fixtures.js";
-+import { createSandboxFsBridgeFromResolver } from "../agents/test-helpers/host-sandbox-fs-bridge.js";
- import {
-   getGatewayToolCallerIdentity,
-   wrapToolWithGatewayCallerIdentity,
-@@ -369,3 +372,61 @@ it("applies sandbox tool denies to sandboxed loopback turns", async () => {
- });
- 
- registerGatewayToolFinalEffectTests();
-+
-+it.each(["missing", "unmarked", "marked"] as const)(
-+  "binds mediated coding tools to a %s sandbox bridge",
-+  async (mode) => {
-+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "sandbox-catalog-"));
-+    try {
-+      const bridge = {
-+        ...createSandboxFsBridgeFromResolver((filePath) => ({
-+          hostPath: path.resolve(root, filePath),
-+          containerPath: `/workspace/${filePath}`,
-+          relativePath: filePath,
-+        })),
-+        // Catalog-only declaration. This fixture does not execute mutations.
-+        ...(mode === "marked" ? { enforcesMutationFence: true as const } : {}),
-+      };
-+      const sandbox = createSandboxTestContext({
-+        overrides: {
-+          workspaceDir: root,
-+          agentWorkspaceDir: root,
-+          fsBridge: bridge,
-+        },
-+      });
-+      const owner = {
-+        sandbox,
-+        effectiveCwd: root,
-+        effectiveWorkspace: root,
-+        resolvedWorkspace: root,
-+        effectiveFsWorkspaceOnly: true,
-+        sessionPermissionRoot: root,
-+        sessionPermissionPolicy: undefined,
-+        sandboxSessionKey: "agent:main:main",
-+        sessionAgentId: "main",
-+        sandboxReport: { mode: "all" as const, sandboxed: true },
-+        [Symbol.dispose]: () => undefined,
-+      };
-+      const result = await resolveTools({
-+        cfg: {
-+          agents: { defaults: { sandbox: { mode: "all" } } },
-+          plugins: { enabled: false },
-+          tools: { fs: { workspaceOnly: true } },
-+        },
-+        workspaceDir: root,
-+        mediatedToolNames: ["read", "write", "edit", "exec", "process"],
-+        ...(mode === "missing" ? {} : { sandboxExecution: owner }),
-+      });
-+      const names = result.tools.map((tool) => tool.name);
-+      for (const name of ["read", "exec", "process"]) {
-+        expect(names.includes(name)).toBe(mode !== "missing");
-+      }
-+      for (const name of ["write", "edit"]) {
-+        expect(names.includes(name)).toBe(mode === "marked");
-+      }
-+      expect(names).toContain("sessions_history");
-+    } finally {
-+      await fs.rm(root, { recursive: true, force: true });
-+    }
-+  },
-+);
-diff --git a/src/gateway/tool-resolution.ts b/src/gateway/tool-resolution.ts
-index 165f13c2d..54a750ce5 100644
---- a/src/gateway/tool-resolution.ts
-+++ b/src/gateway/tool-resolution.ts
-@@ -15,6 +15,7 @@ import {
- } from "../agents/agent-tools.turn-authority.js";
- import type { AuthProfileStore } from "../agents/auth-profiles/types.js";
- import { nodeExecSchema } from "../agents/bash-tools.schemas.js";
-+import type { PreparedCliSandboxExecution } from "../agents/cli-runner/prepare-sandbox.js";
- import { resolveConversationQuestionInputMode } from "../agents/conversation-capability-profile.js";
- import { applyDelegationCapability } from "../agents/delegation-capability.js";
- import { prepareExecDefaults, resolvePreparedExecDefaultsAsync } from "../agents/exec-defaults.js";
-@@ -90,6 +91,7 @@ export async function resolveGatewayScopedTools(
-     | "cronCreatorCallerOrigin"
-   > & {
-     cfg: OpenClawConfig;
-+    sandboxExecution?: PreparedCliSandboxExecution;
-     /** Workspace from the invocation owner's exact session read. */
-     preparedSessionWorkspaceDir?: string;
-     messageActionTurnCapability?: string;
-@@ -510,16 +512,37 @@ export async function resolveGatewayScopedTools(
-   const includeMediatedBaseCodingTools =
-     providerMemoryFlush || mediatedToolFamilies.has("base-coding");
-   const includeMediatedShellTools = !providerMemoryFlush && mediatedToolFamilies.has("shell");
--  const mediatedCodingTools =
--    surface === "loopback" && (includeMediatedBaseCodingTools || includeMediatedShellTools)
-+  const sandboxExecution = params.sandboxExecution;
-+  const mediatedSandbox = sandboxExecution?.sandbox ?? undefined;
-+  const wantsMediatedTools =
-+    surface === "loopback" && (includeMediatedBaseCodingTools || includeMediatedShellTools);
-+  const missingSandbox = wantsMediatedTools && sandboxed && !mediatedSandbox;
-+  if (missingSandbox) {
-+    logWarn(
-+      `mediated coding tools withheld for sandboxed session ${params.sessionKey}: no prepared sandbox`,
-+    );
-+  }
-+  const cannotFence = mediatedSandbox && mediatedSandbox.fsBridge?.enforcesMutationFence !== true;
-+  if (wantsMediatedTools && cannotFence) {
-+    logWarn(
-+      `mediated write tools withheld for sandboxed session ${params.sessionKey}: sandbox bridge lacks mutation fencing`,
-+    );
-+  }
-+  const builtMediatedCodingTools =
-+    wantsMediatedTools && !missingSandbox
-       ? await createOpenClawCodingToolsInternalAsync({
-           ...commonToolOptions(),
-+          sandbox: mediatedSandbox,
-+          workspaceDir: sandboxExecution?.effectiveWorkspace ?? workspaceDir,
-+          requireWorkspaceOnly: sandboxExecution?.effectiveFsWorkspaceOnly ? true : undefined,
-+          sessionPermissionPolicy:
-+            sandboxExecution?.sessionPermissionPolicy ?? sessionPermissionPolicy,
-           sessionEventSourcePolicy: params.sessionEventSourcePolicy,
-           agentId: policyAgentId,
-           sessionKey: runtimePolicySessionKey,
-           runSessionKey: params.sessionKey,
-           operationalRunInstance: params.admittedRunContext?.operationalRunInstance,
--          cwd: params.cwd?.trim() || workspaceDir,
-+          cwd: sandboxExecution?.effectiveCwd ?? (params.cwd?.trim() || workspaceDir),
-           messageProvider: params.messageProvider,
-           messageChannel: params.messageProvider,
-           currentChannelId: params.currentChannelId,
-@@ -568,6 +591,11 @@ export async function resolveGatewayScopedTools(
-         })
-       : [];
-   assertCurrent();
-+  const mediatedCodingTools = cannotFence
-+    ? builtMediatedCodingTools.filter(
-+        (tool) => !["write", "edit", "apply_patch"].includes(tool.name),
-+      )
-+    : builtMediatedCodingTools;
-   // CLI backends already own their local shell. This extra surface is deliberately
-   // fixed to node so it cannot become a second path to Gateway-local execution.
-   const baseTools = nodeExecSurface
-diff --git a/src/plugin-sdk/file-access-runtime.ts b/src/plugin-sdk/file-access-runtime.ts
-index 1aedff197..4d86d9a0d 100644
---- a/src/plugin-sdk/file-access-runtime.ts
-+++ b/src/plugin-sdk/file-access-runtime.ts
-@@ -45,6 +45,7 @@ export const removePathWithinRoot: (params: {
-   relativePath: string;
-   recursive?: boolean;
-   force?: boolean;
-+  assertBeforeMutation?: () => void;
- }) => Promise<void> = removePathWithinRootCore;
- export { basenameFromMediaSource, safeFileURLToPath } from "@openclaw/fs-safe/advanced";
- export { isPathInside, isPathStrictlyInside } from "../infra/path-guards.js";
-diff --git a/src/plugin-sdk/process-runtime.ts b/src/plugin-sdk/process-runtime.ts
-index 20127f534..8113df36b 100644
---- a/src/plugin-sdk/process-runtime.ts
-+++ b/src/plugin-sdk/process-runtime.ts
-@@ -14,6 +14,7 @@ export {
-   type SpawnResult,
- } from "../process/exec.js";
- export { withCommandProcessScope } from "../process/exec-spawn.js";
-+export { runWithSpawnBroker } from "../process/spawn-broker/context.js";
- export { prepareOomScoreAdjustedSpawn, spawnOomScoreAdjusted } from "../process/linux-oom-score.js";
- export type { OomScoreAdjustedSpawn, OomWrapOptions } from "../process/linux-oom-score.js";
- export { resolveRuntimeWorkerArgv, resolveRuntimeWorkerUrl } from "../infra/runtime-worker-url.js";
 diff --git a/src/agents/command/attempt-execution.sandbox-cli.test-support.ts b/src/agents/command/attempt-execution.sandbox-cli.test-support.ts
 index e1fe14d45..5cc83b73a 100644
 --- a/src/agents/command/attempt-execution.sandbox-cli.test-support.ts
@@ -2482,11 +481,326 @@ index 7fbd4dffb..1dd1d0363 100644
      return;
    }
    // Spawn provenance only: hidden children carry a subagent key and spawnedBy;
+diff --git a/src/agents/sandbox/backend-handle.types.ts b/src/agents/sandbox/backend-handle.types.ts
+index 5adea06c9..deaef8c3a 100644
+--- a/src/agents/sandbox/backend-handle.types.ts
++++ b/src/agents/sandbox/backend-handle.types.ts
+@@ -21,6 +21,7 @@ export type SandboxBackendWorkdirValidator = (workdir: string) => Promise<string
+ export type SandboxBackendPreparedWorkdirDiscarder = (workdir: string) => void;
+ 
+ export type SandboxBackendCommandParams = {
++  filesystemMutation?: boolean;
+   script: string;
+   args?: string[];
+   stdin?: Buffer | string;
+@@ -73,6 +74,7 @@ export type SandboxBackendHandle = {
+   /** Remote cwd roots managed by backend validation. Defaults to workdir. */
+   workdirRoots?: readonly string[];
+   capabilities?: {
++    cliDispatchAuthority?: boolean;
+     browser?: boolean;
+     readOnlyResourceMounts?: boolean;
+   };
+diff --git a/src/agents/sandbox/cli-dispatch-authority.ts b/src/agents/sandbox/cli-dispatch-authority.ts
+new file mode 100644
+index 000000000..01a6f2d63
+--- /dev/null
++++ b/src/agents/sandbox/cli-dispatch-authority.ts
+@@ -0,0 +1,41 @@
++import { AsyncLocalStorage } from "node:async_hooks";
++import { resolveGlobalSingleton } from "../../shared/global-singleton.js";
++import { wrapAgentToolExecutionContext } from "../agent-tool-metadata.js";
++import type { AnyAgentTool } from "../agent-tools.types.js";
++import type { HostFileMutationPreparer } from "../host-file-write.js";
++import type { SandboxBackendHandle } from "./backend-handle.types.js";
++
++type CliDispatchAuthority = {
++  backend: SandboxBackendHandle;
++  assertCurrent: () => void;
++  prepareMutation?: HostFileMutationPreparer;
++};
++
++const invocation = resolveGlobalSingleton(
++  Symbol.for("openclaw.cliSandboxDispatchAuthority"),
++  () => new AsyncLocalStorage<CliDispatchAuthority>(),
++);
++
++export function captureCliSandboxAuthority(backend: SandboxBackendHandle) {
++  const authority = invocation.getStore();
++  if (authority && authority.backend !== backend) {
++    throw new Error("CLI tool belongs to a different sandbox");
++  }
++  return authority;
++}
++
++export function bindCliSandboxAuthority(
++  tool: AnyAgentTool,
++  authority: CliDispatchAuthority,
++): AnyAgentTool {
++  const run = <T>(operation: () => Promise<T>) => {
++    authority.assertCurrent();
++    return invocation.run(authority, operation);
++  };
++  return wrapAgentToolExecutionContext(
++    tool,
++    (...args) => run(() => tool.execute(...args)),
++    run,
++    (source) => bindCliSandboxAuthority(source, authority),
++  );
++}
+diff --git a/src/agents/sandbox/container-engine.ts b/src/agents/sandbox/container-engine.ts
+index 5ae7cdfee..113cd6be7 100644
+--- a/src/agents/sandbox/container-engine.ts
++++ b/src/agents/sandbox/container-engine.ts
+@@ -6,12 +6,14 @@ import { toErrorObject } from "../../infra/errors.js";
+ import { stripGatewayAllocatorEnv } from "../../process/child-env.js";
+ import { isPlainCommandExitFailure, spawnCommand } from "../../process/exec.js";
+ import { resolveGatewayServiceCgroupDirectory } from "../../process/linux-exec-cgroup.js";
++import type { SpawnInitiation } from "../../process/spawn-initiation.js";
+ import type { WorkspaceStateGuard } from "../workspace-state-store.worker-contract.js";
+ import type { SandboxBackendCommandResult } from "./backend-handle.types.js";
+ import { SANDBOX_COMMAND_MAX_BUFFER_BYTES } from "./constants.js";
+ import { isSandboxKeyringQuotaError, sandboxKeyringQuotaError } from "./container-keyring.js";
+ 
+ export type ExecContainerRawOptions = {
++  initiateSpawn?: SpawnInitiation;
+   allowFailure?: boolean;
+   input?: Buffer | string;
+   signal?: AbortSignal;
+@@ -105,6 +107,7 @@ export async function execContainerRaw(
+     opts?.assertCurrent?.();
+     result = await spawnCommand(buildSandboxContainerEngineArgv(engine, args), {
+       baseEnv,
++      initiateSpawn: opts?.initiateSpawn,
+       cancelSignal: opts?.signal,
+       encoding: "buffer",
+       input: opts?.input ?? Buffer.alloc(0),
+diff --git a/src/agents/sandbox/docker-backend.test.ts b/src/agents/sandbox/docker-backend.test.ts
+index 6af29bf11..bc27ecbd2 100644
+--- a/src/agents/sandbox/docker-backend.test.ts
++++ b/src/agents/sandbox/docker-backend.test.ts
+@@ -1,6 +1,7 @@
+ import { spawnSync } from "node:child_process";
+ import fs from "node:fs";
+ import path from "node:path";
++import { Type } from "typebox";
+ import { afterEach, beforeEach, expect, it, vi } from "vitest";
+ import { useAutoCleanupTempDirTracker } from "../../../test/helpers/temp-dir.js";
+ import type { OpenClawConfig } from "../../config/config.js";
+@@ -9,6 +10,7 @@ import { resolveGatewayServiceCgroupDirectory } from "../../process/linux-exec-c
+ import { mockProcessPlatform } from "../../test-utils/vitest-spies.js";
+ import { managedGitHubIdentityEnvironment } from "../github-tool-identity-env.js";
+ import type { CreateSandboxBackendParams, SandboxBackendHandle } from "./backend.types.js";
++import { bindCliSandboxAuthority } from "./cli-dispatch-authority.js";
+ import { resolveSandboxConfigForAgent } from "./config.js";
+ import type { SandboxContainerEngineTarget } from "./container-engine.js";
+ import { writeFakeSystemdScope } from "./container-engine.scope.test-support.js";
+@@ -854,3 +856,44 @@ it("rejects browser sandboxing on the explicit Podman backend", async () => {
+ 
+   expect(mocks.ensureSandboxContainer).not.toHaveBeenCalled();
+ });
++
++it.each([true, false])(
++  "retains storage authority until a mediated file command settles (granted=%s)",
++  async (granted) => {
++    const backend = await createDockerExecBackend();
++    let active = true;
++    const release = vi.fn();
++    const prepareMutation = vi.fn(async () => ({
++      release,
++      assertCurrent: () => {
++        if (!active) throw new Error("storage authority ended");
++      },
++    }));
++    const launch = vi.fn();
++    mocks.execContainerRaw.mockImplementationOnce(async (_engine, _args, options) => {
++      active = granted;
++      expect(release).not.toHaveBeenCalled();
++      options.initiateSpawn(launch, Promise.resolve());
++      return rawResult();
++    });
++    const tool = bindCliSandboxAuthority(
++      {
++        name: "write",
++        label: "Write",
++        description: "Fixture",
++        parameters: Type.Object({}),
++        execute: async () => {
++          await backend.runShellCommand({ script: "true", filesystemMutation: true });
++          return { content: [], details: {} };
++        },
++      },
++      { backend, prepareMutation, assertCurrent: () => {} },
++    );
++    const result = tool.execute("fixture", {});
++    if (granted) await expect(result).resolves.toBeDefined();
++    else await expect(result).rejects.toThrow("storage authority ended");
++    expect(launch).toHaveBeenCalledTimes(granted ? 1 : 0);
++    expect(prepareMutation).toHaveBeenCalledTimes(1);
++    expect(release).toHaveBeenCalledTimes(1);
++  },
++);
+diff --git a/src/agents/sandbox/docker-backend.ts b/src/agents/sandbox/docker-backend.ts
+index 76d516dc4..a81e23239 100644
+--- a/src/agents/sandbox/docker-backend.ts
++++ b/src/agents/sandbox/docker-backend.ts
+@@ -4,6 +4,7 @@ import { AGENT_GIT_SANDBOX_BIN, AGENT_GIT_SANDBOX_SCRIPT } from "../../infra/age
+ import { createContainerEnvFile } from "../../infra/container-env-file.js";
+ import { observeDiagnosticsTimelinePhases } from "../../infra/diagnostics-timeline.js";
+ import { stripGatewayAllocatorEnv } from "../../process/child-env.js";
++import type { SpawnInitiation } from "../../process/spawn-initiation.js";
+ import type { AdmittedRunOperatorAuthority } from "../admitted-run-context.js";
+ import { buildGitHubExecLaunchArgv } from "../github-exec-launch.js";
+ import { CLEARED_GITHUB_CREDENTIALS } from "../github-host.js";
+@@ -15,6 +16,7 @@ import type {
+   SandboxBackendHandle,
+   SandboxBackendManager,
+ } from "./backend.types.js";
++import { captureCliSandboxAuthority } from "./cli-dispatch-authority.js";
+ import { resolveSandboxConfigForAgent } from "./config.js";
+ import { SANDBOX_GITHUB_CONFIG_DIR } from "./constants.js";
+ import { buildSandboxContainerEngineArgv } from "./container-engine.js";
+@@ -147,6 +149,7 @@ async function createContainerSandboxBackend(
+       const run = async (
+         command: SandboxBackendCommandParams,
+         assertCommandCurrent?: () => void,
++        initiateSpawn?: SpawnInitiation,
+       ) => {
+         if (boundEngine.id === "docker") {
+           await validateSandboxContainerEngineTarget(boundEngine, engineTarget);
+@@ -169,6 +172,7 @@ async function createContainerSandboxBackend(
+             allowFailure: command.allowFailure,
+             signal: command.signal,
+             assertCurrent: assertCommandCurrent,
++            initiateSpawn,
+           },
+         );
+       };
+@@ -190,10 +194,12 @@ async function createContainerSandboxBackend(
+         configLabel: image,
+         configLabelKind: "Image",
+         capabilities: {
++          cliDispatchAuthority: true,
+           browser: boundEngine.id === "docker",
+           readOnlyResourceMounts: true,
+         },
+         async buildExecSpec({ command, workdir, env: requestedEnv, usePty, stdin }) {
++          const authority = captureCliSandboxAuthority(handle);
+           if (boundEngine.id === "docker") {
+             await validateSandboxContainerEngineTarget(boundEngine, engineTarget);
+           }
+@@ -277,7 +283,10 @@ async function createContainerSandboxBackend(
+               env: hostEnv,
+               stdinMode: usePty || stdin ? "pipe-open" : "pipe-closed",
+               prepareCurrent: stateGuard?.prepareHost,
+-              assertCurrent,
++              assertCurrent: () => {
++                assertCurrent();
++                authority?.assertCurrent();
++              },
+               finalizeToken: envFile.cleanup satisfies ContainerExecFinalizeToken,
+             };
+           } catch (error) {
+@@ -333,8 +342,34 @@ async function createContainerSandboxBackend(
+             },
+           );
+         },
+-        runShellCommand(command) {
+-          return run(command, assertCurrent);
++        async runShellCommand(command) {
++          const authority = captureCliSandboxAuthority(handle);
++          if (!authority) return run(command, assertCurrent);
++          authority.assertCurrent();
++          const receipt = command.filesystemMutation
++            ? await authority.prepareMutation?.()
++            : undefined;
++          if (command.filesystemMutation && !receipt) {
++            throw new Error("Sandbox file mutation requires current session storage authority");
++          }
++          let settlement: Promise<unknown> | undefined;
++          const check = () => {
++            command.signal?.throwIfAborted();
++            assertCurrent();
++            authority.assertCurrent();
++            receipt?.assertCurrent();
++          };
++          try {
++            return await run(command, check, (launch, settled) => {
++              settlement = settled;
++              check();
++              return launch();
++            });
++          } finally {
++            // A broker receipt settles after launch or confirmed refusal.
++            await settlement;
++            await receipt?.release?.();
++          }
+         },
+       };
+       handle.createFsBridge = ({ sandbox }) => {
+diff --git a/src/agents/sandbox/fs-bridge.ts b/src/agents/sandbox/fs-bridge.ts
+index 4eb5c3014..879fa938e 100644
+--- a/src/agents/sandbox/fs-bridge.ts
++++ b/src/agents/sandbox/fs-bridge.ts
+@@ -167,6 +167,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
+     });
+     this.ensureWriteAccess(destination, "copy files");
+     await this.runCheckedCommand({
++      filesystemMutation: true,
+       ...buildPinnedMutationPlan({
+         kind: "copy",
+         sourceTarget: source,
+@@ -224,6 +225,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
+       : Buffer.from(params.data, params.encoding ?? "utf8");
+     const pinned = await this.resolveMutationPin(target, params.pinnedPath, action, params.signal);
+     const result = await this.runCheckedCommand({
++      filesystemMutation: true,
+       ...buildPinnedMutationPlan({
+         kind,
+         target,
+@@ -241,6 +243,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
+     const target = this.resolveResolvedPath(params);
+     this.ensureWriteAccess(target, "create directories");
+     await this.runCheckedCommand({
++      filesystemMutation: true,
+       ...buildPinnedMutationPlan({
+         kind: "mkdirp",
+         target,
+@@ -261,6 +264,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
+     const target = this.resolveResolvedPath(params);
+     this.ensureWriteAccess(target, "remove files");
+     await this.runCheckedCommand({
++      filesystemMutation: true,
+       ...buildPinnedMutationPlan({
+         kind: "remove",
+         target,
+@@ -283,6 +287,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
+     this.ensureWriteAccess(from, "rename files");
+     this.ensureWriteAccess(to, "rename files");
+     await this.runCheckedCommand({
++      filesystemMutation: true,
+       ...buildPinnedMutationPlan({
+         kind: "rename",
+         sourceTarget: from,
+@@ -418,11 +423,12 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
+   }
+ 
+   private async runCheckedCommand(
+-    plan: SandboxFsCommandPlan & { signal?: AbortSignal },
++    plan: SandboxFsCommandPlan & { signal?: AbortSignal; filesystemMutation?: boolean },
+   ): Promise<SandboxBackendCommandResult> {
+     await this.pathGuard.assertPathChecks(plan.checks, plan.signal);
+     return await this.sandbox.backend.runShellCommand({
+       script: plan.script,
++      ...(plan.filesystemMutation ? { filesystemMutation: true } : {}),
+       args: plan.args,
+       stdin: plan.stdin,
+       allowFailure: plan.allowFailure,
 diff --git a/src/agents/subagents/spawn/subagent-spawn-child-plan.ts b/src/agents/subagents/spawn/subagent-spawn-child-plan.ts
-index 48dc48175..ecc72fa63 100644
+index e5dd6ea68..f5a4043c1 100644
 --- a/src/agents/subagents/spawn/subagent-spawn-child-plan.ts
 +++ b/src/agents/subagents/spawn/subagent-spawn-child-plan.ts
-@@ -203,12 +203,8 @@ export async function resolveSubagentChildPlan(params: {
+@@ -205,12 +205,8 @@ export async function resolveSubagentChildPlan(params: {
      };
    }
    const { resolvedModel } = modelPlan;
@@ -2501,7 +815,7 @@ index 48dc48175..ecc72fa63 100644
    if (childRuntimeSandboxed) {
      const { useCliExecution, cliExecutionProvider } = resolveRunEntryCliRuntime({
        config: params.cfg,
-@@ -217,7 +213,8 @@ export async function resolveSubagentChildPlan(params: {
+@@ -219,7 +215,8 @@ export async function resolveSubagentChildPlan(params: {
        agentId: params.targetAgentId,
        authProfileId: modelPlan.initialSessionPatch.authProfileOverride,
      });
@@ -2512,25 +826,21 @@ index 48dc48175..ecc72fa63 100644
          "forbidden",
          `This spawn targets a sandboxed child, but model "${resolvedModel}" runs on host-executed CLI backend "${cliExecutionProvider}" and cannot honor the sandbox. Choose a sandbox-compatible (embedded/API) model for the child, or change the agent's sandbox policy explicitly.`,
 diff --git a/src/agents/tools/sessions-spawn-visible.ts b/src/agents/tools/sessions-spawn-visible.ts
-index b34c619db..6eba36aab 100644
+index 627af1c59..7a17ec36e 100644
 --- a/src/agents/tools/sessions-spawn-visible.ts
 +++ b/src/agents/tools/sessions-spawn-visible.ts
-@@ -345,12 +345,8 @@ export async function maybeSpawnVisibleSession(params: {
+@@ -333,8 +333,8 @@ export async function maybeSpawnVisibleSession(
      childModel: resolvedModel,
    });
    const { authProfileOverride } = initialSessionPatch;
--  // A sandbox-classified visible child must not dispatch to a host-executed CLI
--  // backend: the CLI runs as the Gateway OS user outside the configured sandbox
--  // while the child session would still be reported sandboxed. The admission
--  // above only sees the config-derived classification; re-check once the child
--  // model is resolved, mirroring the cron seam guard. The run seam enforces the
--  // same invariant for fallback candidates and post-spawn runtime overrides.
+-  // Sandboxed children cannot run host CLI backends. Check the resolved model here;
+-  // the run-entry owner also enforces this for fallbacks and later overrides.
 +  // Keep unsupported CLI backends out of sandboxed children after model resolution.
 +  // Bundled Claude reaches the existing sandbox-bound MCP coding tools instead.
    if (childRuntimeSandboxed) {
      const { useCliExecution, cliExecutionProvider } = resolveRunEntryCliRuntime({
        config: cfg,
-@@ -359,7 +355,8 @@ export async function maybeSpawnVisibleSession(params: {
+@@ -343,7 +343,8 @@ export async function maybeSpawnVisibleSession(
        agentId: targetAgentId,
        authProfileId: authProfileOverride,
      });
@@ -2541,10 +851,10 @@ index b34c619db..6eba36aab 100644
          status: "forbidden",
          error: `This spawn targets a sandboxed child, but model "${resolvedModel}" runs on host-executed CLI backend "${cliExecutionProvider}" and cannot honor the sandbox. Choose a sandbox-compatible (embedded/API) model for the child, or change the agent's sandbox policy explicitly.`,
 diff --git a/src/cron/isolated-agent/run-admission.ts b/src/cron/isolated-agent/run-admission.ts
-index 20bc030ab20..9321c8399b0 100644
+index 1ecf59040..2a07159ec 100644
 --- a/src/cron/isolated-agent/run-admission.ts
 +++ b/src/cron/isolated-agent/run-admission.ts
-@@ -43,18 +43,11 @@ export function resolveCronSandboxPlacement(
+@@ -57,18 +57,11 @@ export function resolveCronSandboxPlacement(
  }
  
  /**
@@ -2568,7 +878,7 @@ index 20bc030ab20..9321c8399b0 100644
   */
  export function assertCronCandidateSandboxPlacement(params: {
    sessionSandboxRequired?: boolean | undefined;
-@@ -71,6 +64,11 @@ export function assertCronCandidateSandboxPlacement(params: {
+@@ -85,6 +78,11 @@ export function assertCronCandidateSandboxPlacement(params: {
    if (!params.sessionSandboxed && !params.sessionSandboxRequired) {
      return;
    }
@@ -2581,7 +891,7 @@ index 20bc030ab20..9321c8399b0 100644
      `This automation belongs to a sandboxed session, but resolved execution provider ${params.executionProvider} runs on the host and cannot honor the sandbox. Override agents.entries.<id>.subagents.model, agents.defaults.subagents.model, or the automation payload model with an API-backed provider (and clear any pinned CLI runtime override), or change the agent's sandbox policy explicitly.`,
    );
 diff --git a/src/cron/isolated-agent/run.sandbox-admission.test.ts b/src/cron/isolated-agent/run.sandbox-admission.test.ts
-index 14a00ca708b..a1ee816fb73 100644
+index 14a00ca70..a1ee816fb 100644
 --- a/src/cron/isolated-agent/run.sandbox-admission.test.ts
 +++ b/src/cron/isolated-agent/run.sandbox-admission.test.ts
 @@ -11,6 +11,10 @@ import type { OpenClawConfig } from "../../config/types.openclaw.js";
@@ -2659,3 +969,569 @@ index 14a00ca708b..a1ee816fb73 100644
 +    ).toThrow("authority captured");
 +  });
 +});
+diff --git a/src/gateway/mcp-grant-store.test.ts b/src/gateway/mcp-grant-store.test.ts
+index 5ebb8d880..9209ac9b0 100644
+--- a/src/gateway/mcp-grant-store.test.ts
++++ b/src/gateway/mcp-grant-store.test.ts
+@@ -5,6 +5,8 @@ import {
+   type AdmittedRunContext,
+   type PreparedAgentRunAdmission,
+ } from "../agents/admitted-run-context.js";
++import type { PreparedCliSandboxExecution } from "../agents/cli-runner/prepare-sandbox.js";
++import { createSandboxTestContext } from "../agents/sandbox/test-fixtures.js";
+ import {
+   clearRuntimeConfigSnapshot,
+   setRuntimeConfigSnapshot,
+@@ -77,6 +79,37 @@ describe("mcp-grant-store", () => {
+     clearRuntimeConfigSnapshot();
+   });
+ 
++  it("keeps sandbox custody host-only and tied to the exact live capture", async () => {
++    const sandboxExecution: PreparedCliSandboxExecution = {
++      sandbox: createSandboxTestContext(),
++      effectiveCwd: "/projected",
++      effectiveWorkspace: "/projected",
++      resolvedWorkspace: "/workspace",
++      sessionPermissionRoot: "/projected",
++      sessionPermissionPolicy: undefined,
++      effectiveFsWorkspaceOnly: true,
++      sandboxReport: { mode: "all", sandboxed: true },
++      sandboxSessionKey: "agent:main:first",
++      sessionAgentId: "main",
++      [Symbol.dispose]: () => {},
++    };
++    const grant = mintClient({
++      sandboxExecution,
++      admittedRunContext: await admitted("sandbox-run"),
++    });
++    expect(grant).not.toHaveProperty("sandboxExecution");
++    expect(grant.context).not.toHaveProperty("sandboxExecution");
++    expect(() => structuredClone(grant)).not.toThrow();
++    const capture = grantParams(grant.token, "sandbox-capture");
++    expect(activateCapture(capture)).toBeTruthy();
++    const resolved = resolveClient(capture);
++    expect(resolved?.sandboxExecution).toBe(sandboxExecution);
++    expect(resolveClient({ ...capture, captureKey: "other-run" })).toBeUndefined();
++    revokeClient(grant.token);
++    expect(resolved?.isCurrent()).toBe(false);
++    expect(resolveClient(capture)).toBeUndefined();
++  });
++
+   it("requires a non-empty sessionKey", () => {
+     expect(() => attach("  ")).toThrow();
+   });
+diff --git a/src/gateway/mcp-grant-store.ts b/src/gateway/mcp-grant-store.ts
+index 9ca10a5d0..a7aa2bfe4 100644
+--- a/src/gateway/mcp-grant-store.ts
++++ b/src/gateway/mcp-grant-store.ts
+@@ -6,6 +6,7 @@ import {
+ } from "../agents/admitted-run-context.js";
+ import type { AuthProfileStore } from "../agents/auth-profiles/types.js";
+ import type { ExecElevatedDefaults } from "../agents/bash-tools.exec-types.js";
++import type { PreparedCliSandboxExecution } from "../agents/cli-runner/prepare-sandbox.js";
+ import type { DelegationCapability } from "../agents/delegation-capability.js";
+ import type { ExecPolicyOverrides, ExecSessionDefaults } from "../agents/exec-defaults.js";
+ import type { PreparedQuestionAnswerAuthority } from "../agents/harness/host-private-capabilities.js";
+@@ -201,6 +202,7 @@ type StoredMcpLoopbackClientGrant = McpLoopbackClientGrant & {
+   assertCurrent?: () => void;
+   /** Original CLI policy, rebound only to this stored row's exact lifetime. */
+   bindQuestionAnswerAuthority?: (assertActive: () => void) => PreparedQuestionAnswerAuthority;
++  sandboxExecution?: PreparedCliSandboxExecution;
+   skillLibraryAuthoring?: SkillLibraryAuthoringCapability;
+   /** Configured MCP tools owned by the minting CLI run; disposed with that run. */
+   bundledTools?: readonly AnyAgentTool[];
+@@ -339,6 +341,7 @@ export function mintMcpLoopbackClientGrant(
+     abortSignal: params.abortSignal,
+     assertCurrent: params.assertCurrent,
+     bindQuestionAnswerAuthority: params.bindQuestionAnswerAuthority,
++    ...(params.sandboxExecution ? { sandboxExecution: params.sandboxExecution } : {}),
+     skillLibraryAuthoring: params.skillLibraryAuthoring,
+     ...(params.bundledTools?.length ? { bundledTools: params.bundledTools } : {}),
+     ...(params.toolAuth ? { toolAuth: structuredClone(params.toolAuth) } : {}),
+@@ -540,6 +543,7 @@ export function resolveMcpLoopbackClientGrant(params: {
+       abortSignal?: AbortSignal;
+       withCronManagementToolConstruction?: <T>(run: () => T) => T;
+       questionAnswerAuthority?: PreparedQuestionAnswerAuthority;
++      sandboxExecution?: PreparedCliSandboxExecution;
+       skillLibraryAuthoring?: SkillLibraryAuthoringCapability;
+       bundledTools?: readonly AnyAgentTool[];
+       isCurrent: () => boolean;
+@@ -603,6 +607,7 @@ export function resolveMcpLoopbackClientGrant(params: {
+         }
+       : undefined,
+     questionAnswerAuthority,
++    ...(grant.sandboxExecution ? { sandboxExecution: grant.sandboxExecution } : {}),
+     skillLibraryAuthoring: grant.skillLibraryAuthoring,
+     ...(grant.bundledTools ? { bundledTools: grant.bundledTools } : {}),
+     isCurrent,
+diff --git a/src/gateway/mcp-http.runtime.ts b/src/gateway/mcp-http.runtime.ts
+index bf674826d..bb70a3d79 100644
+--- a/src/gateway/mcp-http.runtime.ts
++++ b/src/gateway/mcp-http.runtime.ts
+@@ -5,6 +5,7 @@ import {
+ } from "../agents/admitted-run-context.js";
+ import { resolveSessionAgentIds } from "../agents/agent-scope.js";
+ import type { AuthProfileStore } from "../agents/auth-profiles/types.js";
++import type { PreparedCliSandboxExecution } from "../agents/cli-runner/prepare-sandbox.js";
+ import {
+   loadPairedComputerUseAvailabilityForSurface,
+   type PairedComputerUseAvailability,
+@@ -68,6 +69,7 @@ type McpLoopbackScopeParams = {
+   cfg: OpenClawConfig;
+   authProfileStore?: AuthProfileStore;
+   authProfileStoreAgentDir?: string;
++  sandboxExecution?: PreparedCliSandboxExecution;
+   skillLibraryAuthoring?: SkillLibraryAuthoringCapability;
+   /** Run-owned configured MCP tools; only an exclusive CLI run supplies them. */
+   bundledTools?: readonly AnyAgentTool[];
+@@ -175,6 +177,11 @@ function resolveMediatedNativeTools(
+   );
+ }
+ 
++/** Coding names selected by the same policy expansion used by the MCP catalog. */
++export function selectMediatedCodingTools(toolsAllow: string[] | undefined): string[] {
++  return [...resolveMediatedNativeTools(toolsAllow, "policy")];
++}
++
+ async function resolveNodeExecScope(
+   params: CapturedMcpLoopbackScope,
+   mode: LoopbackToolsAllowMode,
+@@ -346,6 +353,7 @@ async function constructMcpLoopbackTools(
+     onYield: params.onYield,
+     skillLibraryAuthoring: params.skillLibraryAuthoring,
+     bundledTools: params.bundledTools,
++    sandboxExecution: params.sandboxExecution,
+     nativeCronCreatorToolAllowlist: context.nativeCronCreatorToolAllowlist ?? undefined,
+     agentDir: params.authProfileStoreAgentDir,
+     conversationReadOrigin: "delegated",
+diff --git a/src/gateway/mcp-http.ts b/src/gateway/mcp-http.ts
+index cb443c573..353858622 100644
+--- a/src/gateway/mcp-http.ts
++++ b/src/gateway/mcp-http.ts
+@@ -332,6 +332,7 @@ async function startMcpLoopbackServer(work: GatewayConnectionWork): Promise<() =
+                   messageActionTurnCapability: boundClientGrant?.messageActionTurnCapability,
+                   // Only a run-bound CLI grant carries a verified turn sender's audience.
+                   memoryAudience: boundClientGrant?.memoryAudience,
++                  sandboxExecution: boundClientGrant?.sandboxExecution,
+                   cfg: boundClientGrant?.toolPolicyConfig ?? cfg,
+                   signal: requestAbort.signal,
+                   authProfileStore: boundClientGrant?.toolAuth?.store,
+diff --git a/src/gateway/tool-resolution.test.ts b/src/gateway/tool-resolution.test.ts
+index 8c35de2e8..bba0b7b49 100644
+--- a/src/gateway/tool-resolution.test.ts
++++ b/src/gateway/tool-resolution.test.ts
+@@ -8,6 +8,8 @@ import {
+   getAdmittedRunDelegatedAuthority,
+   prepareSystemAgentRunAdmission,
+ } from "../agents/admitted-run-context.js";
++import { createSandboxTestContext } from "../agents/sandbox/test-fixtures.js";
++import { createSandboxFsBridgeFromResolver } from "../agents/test-helpers/host-sandbox-fs-bridge.js";
+ import {
+   getGatewayToolCallerIdentity,
+   wrapToolWithGatewayCallerIdentity,
+@@ -425,3 +427,72 @@ it("bounds an owner's loopback file tools to the session root of a mode-set sess
+ });
+ 
+ registerGatewayToolFinalEffectTests();
++
++it.each(["missing", "unmarked", "marked"] as const)(
++  "binds mediated coding tools to a %s sandbox bridge",
++  async (mode) => {
++    const root = await fs.mkdtemp(path.join(os.tmpdir(), "sandbox-catalog-"));
++    try {
++      const bridge = {
++        ...createSandboxFsBridgeFromResolver((filePath) => ({
++          hostPath: path.resolve(root, filePath),
++          containerPath: `/workspace/${filePath}`,
++          relativePath: filePath,
++        })),
++      };
++      const sandbox = createSandboxTestContext({
++        overrides: {
++          workspaceDir: root,
++          agentWorkspaceDir: root,
++          fsBridge: bridge,
++          backend: {
++            id: "docker",
++            runtimeId: "fixture",
++            runtimeLabel: "fixture",
++            workdir: "/workspace",
++            capabilities: { cliDispatchAuthority: mode === "marked" },
++            buildExecSpec: async () => {
++              throw new Error("catalog only");
++            },
++            runShellCommand: async () => {
++              throw new Error("catalog only");
++            },
++          },
++        },
++      });
++      const owner = {
++        sandbox,
++        effectiveCwd: root,
++        effectiveWorkspace: root,
++        resolvedWorkspace: root,
++        effectiveFsWorkspaceOnly: true,
++        sessionPermissionRoot: root,
++        sessionPermissionPolicy: undefined,
++        sandboxSessionKey: "agent:main:main",
++        sessionAgentId: "main",
++        sandboxReport: { mode: "all" as const, sandboxed: true },
++        [Symbol.dispose]: () => undefined,
++      };
++      const result = await resolveTools({
++        cfg: {
++          agents: { defaults: { sandbox: { mode: "all" } } },
++          plugins: { enabled: false },
++          tools: { fs: { workspaceOnly: true } },
++        },
++        workspaceDir: root,
++        mediatedToolNames: ["read", "write", "edit", "exec", "process"],
++        ...(mode === "missing" ? {} : { sandboxExecution: owner }),
++      });
++      const names = result.tools.map((tool) => tool.name);
++      for (const name of ["read", "exec", "process"]) {
++        expect(names.includes(name)).toBe(mode === "marked");
++      }
++      for (const name of ["write", "edit"]) {
++        expect(names.includes(name)).toBe(mode === "marked");
++      }
++      expect(names).toContain("sessions_history");
++    } finally {
++      await fs.rm(root, { recursive: true, force: true });
++    }
++  },
++);
+diff --git a/src/gateway/tool-resolution.ts b/src/gateway/tool-resolution.ts
+index 8e0ae4692..ba306e1ed 100644
+--- a/src/gateway/tool-resolution.ts
++++ b/src/gateway/tool-resolution.ts
+@@ -13,6 +13,7 @@ import { resolveEffectiveToolPolicy } from "../agents/agent-tools.policy.js";
+ import { isHostSystemTurn, resolveTurnToolSurface } from "../agents/agent-tools.turn-authority.js";
+ import type { AuthProfileStore } from "../agents/auth-profiles/types.js";
+ import { nodeExecSchema } from "../agents/bash-tools.schemas.js";
++import type { PreparedCliSandboxExecution } from "../agents/cli-runner/prepare-sandbox.js";
+ import { resolveConversationQuestionInputMode } from "../agents/conversation-capability-profile.js";
+ import { applyDelegationCapability } from "../agents/delegation-capability.js";
+ import { prepareExecDefaults, resolvePreparedExecDefaultsAsync } from "../agents/exec-defaults.js";
+@@ -23,6 +24,7 @@ import {
+   createSwarmCollectorWriteAuthority,
+   resolveSwarmCollectorToolContext,
+ } from "../agents/openclaw-tools.swarm.js";
++import { bindCliSandboxAuthority } from "../agents/sandbox/cli-dispatch-authority.js";
+ import { resolveSandboxRuntimeStatusAsync } from "../agents/sandbox/runtime-status.js";
+ import { createScheduledMessageInvocationAdmission } from "../agents/scheduled-message-invocation.js";
+ import { resolveScheduledToolCallerContext } from "../agents/scheduled-tool-policy.js";
+@@ -87,6 +89,7 @@ export async function resolveGatewayScopedTools(
+     | "cronCreatorCallerOrigin"
+   > & {
+     cfg: OpenClawConfig;
++    sandboxExecution?: PreparedCliSandboxExecution;
+     /** Workspace from the invocation owner's exact session read. */
+     preparedSessionWorkspaceDir?: string;
+     messageActionTurnCapability?: string;
+@@ -495,16 +498,33 @@ export async function resolveGatewayScopedTools(
+   const mediatedToolFamilies = new Set(Array.from(mediatedToolNames, resolveCoreToolFactoryFamily));
+   const includeMediatedBaseCodingTools = mediatedToolFamilies.has("base-coding");
+   const includeMediatedShellTools = mediatedToolFamilies.has("shell");
+-  const mediatedCodingTools =
+-    surface === "loopback" && (includeMediatedBaseCodingTools || includeMediatedShellTools)
++  const sandboxExecution = params.sandboxExecution;
++  const mediatedSandbox = sandboxExecution?.sandbox ?? undefined;
++  const wantsMediatedTools =
++    surface === "loopback" && (includeMediatedBaseCodingTools || includeMediatedShellTools);
++  const missingSandbox = wantsMediatedTools && sandboxed && !mediatedSandbox;
++  if (missingSandbox) {
++    logWarn(
++      `mediated coding tools withheld for sandboxed session ${params.sessionKey}: no prepared sandbox`,
++    );
++  }
++  const backend = mediatedSandbox?.backend;
++  const supportsDispatch = backend?.capabilities?.cliDispatchAuthority === true;
++  const builtMediatedCodingTools =
++    wantsMediatedTools && !missingSandbox
+       ? await createOpenClawCodingToolsInternalAsync({
+           ...commonToolOptions(),
++          sandbox: mediatedSandbox,
++          workspaceDir: sandboxExecution?.effectiveWorkspace ?? workspaceDir,
++          requireWorkspaceOnly: sandboxExecution?.effectiveFsWorkspaceOnly ? true : undefined,
++          sessionPermissionPolicy:
++            sandboxExecution?.sessionPermissionPolicy ?? sessionPermissionPolicy,
+           sessionEventSourcePolicy: params.sessionEventSourcePolicy,
+           agentId: policyAgentId,
+           sessionKey: runtimePolicySessionKey,
+           runSessionKey: params.sessionKey,
+           operationalRunInstance: params.admittedRunContext?.operationalRunInstance,
+-          cwd: params.cwd?.trim() || workspaceDir,
++          cwd: sandboxExecution?.effectiveCwd ?? (params.cwd?.trim() || workspaceDir),
+           messageProvider: params.messageProvider,
+           messageChannel: params.messageProvider,
+           currentChannelId: params.currentChannelId,
+@@ -549,6 +569,17 @@ export async function resolveGatewayScopedTools(
+         })
+       : [];
+   assertCurrent();
++  const mediatedCodingTools = mediatedSandbox
++    ? backend && supportsDispatch
++      ? builtMediatedCodingTools.map((tool) =>
++          bindCliSandboxAuthority(tool, {
++            backend,
++            assertCurrent: assertInvocationCurrent,
++            prepareMutation: prepareHostFileMutation,
++          }),
++        )
++      : []
++    : builtMediatedCodingTools;
+   // CLI backends already own their local shell. This extra surface is deliberately
+   // fixed to node so it cannot become a second path to Gateway-local execution.
+   const baseTools = nodeExecSurface
+diff --git a/src/process/exec-spawn.ts b/src/process/exec-spawn.ts
+index 76311e176..cbbb91531 100644
+--- a/src/process/exec-spawn.ts
++++ b/src/process/exec-spawn.ts
+@@ -39,6 +39,7 @@ import {
+ import type { CommandSpawnOptions, CommandSubprocess } from "./spawn-broker/execa-types.js";
+ import type { SpawnBrokerHost } from "./spawn-broker/host.js";
+ import { recordChildProcessSpawn } from "./spawn-diagnostics.js";
++import type { SpawnInitiation } from "./spawn-initiation.js";
+ import { resolveSafeChildProcessInvocation } from "./windows-command.js";
+ 
+ function spawnBrokerCommand(
+@@ -48,11 +49,13 @@ function spawnBrokerCommand(
+   prepared: BrokerExecaOptions,
+   executionIntent: ProcessExecutionIntent,
+   executionScopeKey?: string,
++  initiateSpawn?: SpawnInitiation,
+ ) {
+   const remote = host.spawnExeca(
+     argv,
+     prepared,
+     executionIntent === "agent-tool" ? getAgentExecCgroup(executionScopeKey) : undefined,
++    initiateSpawn,
+   );
+   const child = remote.child;
+   const closed = child.waitForClose();
+@@ -523,6 +526,7 @@ export function shouldSpawnWithShell(params: {
+ }
+ 
+ type SpawnCommandOptions = CommandSpawnOptions & {
++  initiateSpawn?: SpawnInitiation;
+   stdinFile?: CommandStdinFile;
+   executionIntent?: ProcessExecutionIntent;
+   executionScopeKey?: string;
+@@ -604,6 +608,7 @@ export function spawnCommandWithInvocation<
+     windowsVerbatimArguments,
+     cancelSignal,
+     executionTimeoutMs,
++    initiateSpawn,
+     inheritScopeCancellation = true,
+     executionIntent = "gateway-internal",
+     executionScopeKey,
+@@ -634,6 +639,9 @@ export function spawnCommandWithInvocation<
+   // native descriptors retain their explicitly selected in-process transport.
+   const prepared = broker ? brokerExecaOptions(commandOptions) : "no-broker";
+   const remoteOptions = typeof prepared === "string" ? undefined : prepared;
++  if (initiateSpawn && broker && !remoteOptions) {
++    throw new Error("Guarded command requires broker-compatible process options");
++  }
+   if (stdinFile && broker) {
+     if (!remoteOptions) {
+       throw new TypeError("Command stdin file requires broker-compatible process options");
+@@ -646,6 +654,18 @@ export function spawnCommandWithInvocation<
+   }
+   const limited = prepareAgentCoreDumpLimit(invocation.command, invocation.args, executionIntent);
+   const reservation = reserveCommandProcessCustody([invocation.command, ...invocation.args]);
++  const launchLocal = () =>
++    runWithMainThreadTask(
++      "process:spawn",
++      () =>
++        execa(
++          limited.command,
++          limited.args,
++          // SAFETY: Execa passes numeric descriptors through to Node despite its fd-0 type.
++          stdinFile ? { ...commandOptions, stdin: stdinFile.fd as 0 } : commandOptions,
++        ),
++      "command",
++    );
+   const child: CommandSubprocess<CommandSpawnOptions> =
+     broker && remoteOptions
+       ? spawnBrokerCommand(
+@@ -655,18 +675,11 @@ export function spawnCommandWithInvocation<
+           remoteOptions,
+           executionIntent,
+           executionScopeKey,
++          initiateSpawn,
+         )
+-      : runWithMainThreadTask(
+-          "process:spawn",
+-          () =>
+-            execa(
+-              limited.command,
+-              limited.args,
+-              // SAFETY: Execa passes numeric descriptors through to Node despite its fd-0 type.
+-              stdinFile ? { ...commandOptions, stdin: stdinFile.fd as 0 } : commandOptions,
+-            ),
+-          "command",
+-        );
++      : initiateSpawn
++        ? initiateSpawn(launchLocal)
++        : launchLocal();
+   recordChildProcessSpawn(
+     invocation.command,
+     child.nodeChildProcess,
+diff --git a/src/process/spawn-broker/commands.ts b/src/process/spawn-broker/commands.ts
+index a54ca7fd9..22d69c212 100644
+--- a/src/process/spawn-broker/commands.ts
++++ b/src/process/spawn-broker/commands.ts
+@@ -111,9 +111,24 @@ export function createBrokerCommands(host: {
+       const request = native(command, args, options, initiateSpawn, execCgroup, outputFile);
+       return { child: request.child, output: request.output!.promise };
+     },
+-    spawnExeca: (argv: string[], options: BrokerExecaOptions, execCgroup?: string) => {
++    spawnExeca: (
++      argv: string[],
++      options: BrokerExecaOptions,
++      execCgroup?: string,
++      initiateSpawn?: SpawnInitiation,
++    ) => {
+       const id = host.nextId();
+-      const request = host.admit({ type: "spawn-execa", id, argv, options, execCgroup });
++      const request = host.admit(
++        {
++          type: "spawn-execa",
++          id,
++          argv,
++          options,
++          execCgroup,
++          ...(initiateSpawn ? { guarded: true } : {}),
++        },
++        initiateSpawn,
++      );
+       return {
+         child: request.child,
+         result: request.result!.promise,
+diff --git a/src/process/spawn-broker/execa-worker.ts b/src/process/spawn-broker/execa-worker.ts
+index 029ae4213..99c5be00d 100644
+--- a/src/process/spawn-broker/execa-worker.ts
++++ b/src/process/spawn-broker/execa-worker.ts
+@@ -94,6 +94,7 @@ export async function startBrokerExeca(
+   options: BrokerExecaOptions,
+   assertCurrent: () => void,
+   execCgroup?: string,
++  awaitLaunchGrant?: () => Promise<void>,
+ ): Promise<BrokerExecaProcess> {
+   const controller = new AbortController();
+   const outputs = new Map<number, { receiver: Socket; transform: Transform }>();
+@@ -127,6 +128,7 @@ export async function startBrokerExeca(
+         : execa(argv[0]!, argv.slice(1), { ...spawnOptions, encoding });
+     let subprocess: ReturnType<typeof start>;
+     try {
++      if (awaitLaunchGrant) await awaitLaunchGrant();
+       assertCurrent();
+       subprocess = spawnInAgentExecCgroup(execCgroup, start);
+     } catch (error) {
+diff --git a/src/process/spawn-broker/execa.test.ts b/src/process/spawn-broker/execa.test.ts
+index 040fc4010..dd227eb11 100644
+--- a/src/process/spawn-broker/execa.test.ts
++++ b/src/process/spawn-broker/execa.test.ts
+@@ -46,6 +46,40 @@ describe.skipIf(!supportsSpawnBrokerCommandTransport())("broker command transpor
+   });
+   afterAll(() => host.close());
+ 
++  it("holds a guarded buffered launch through the broker receipt", async () => {
++    let settled: Promise<unknown> | undefined;
++    const result = await runWithSpawnBroker(host, () =>
++      spawnCommand(nodeArgv("process.stdout.write('ready')"), {
++        initiateSpawn: (launch, receipt) => {
++          settled = receipt;
++          return launch();
++        },
++      }),
++    );
++    expect(settled).toBeInstanceOf(Promise);
++    await settled;
++    expect(result.stdout).toBe("ready");
++  });
++
++  it("reports a refused buffered launch without creating its fixture", async () => {
++    const marker = path.join(tempDirs.make("guarded-launch-"), "started");
++    let checked = false;
++    const command = runWithSpawnBroker(host, () =>
++      spawnCommand(
++        nodeArgv("require('node:fs').writeFileSync(process.argv[1], 'started')", marker),
++        {
++          initiateSpawn: () => {
++            checked = true;
++            throw new Error("grant ended");
++          },
++        },
++      ),
++    );
++    await expect(command).rejects.toThrow();
++    expect(checked).toBe(true);
++    await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
++  });
++
+   function launch(argv: string[], options: CommandSpawnOptions, broker = true) {
+     if (!broker) {
+       return execa(argv[0]!, argv.slice(1), options);
+diff --git a/src/process/spawn-broker/protocol.ts b/src/process/spawn-broker/protocol.ts
+index 7222b6dfa..4310b9d11 100644
+--- a/src/process/spawn-broker/protocol.ts
++++ b/src/process/spawn-broker/protocol.ts
+@@ -68,6 +68,7 @@ export type BrokerRequest =
+   | { type: "launch"; id: number; allowed: boolean }
+   | {
+       type: "spawn-execa";
++      guarded?: true;
+       id: number;
+       argv: string[];
+       options: BrokerExecaOptions;
+diff --git a/src/process/spawn-broker/worker.ts b/src/process/spawn-broker/worker.ts
+index 4ff318eaa..4e78ec026 100644
+--- a/src/process/spawn-broker/worker.ts
++++ b/src/process/spawn-broker/worker.ts
+@@ -271,13 +271,11 @@ async function launch(
+   const detached =
+     message.options.detached === true ||
+     (message.type === "spawn-execa" && message.options.killDescendants === true);
++  const guarded =
++    message.type === "prepare-spawn" || (message.type === "spawn-execa" && message.guarded);
+   const assertActive = () => {
+     // Ordinary queued commands still settle cancellation through their native process result.
+-    if (
+-      stopping ||
+-      !process.connected ||
+-      (message.type === "prepare-spawn" && (pending.canceled || pending.signal))
+-    ) {
++    if (stopping || !process.connected || (guarded && (pending.canceled || pending.signal))) {
+       throw new Error("Spawn broker is stopping");
+     }
+   };
+@@ -289,7 +287,7 @@ async function launch(
+     // another descriptor acknowledgement or a large buffered command result.
+     const admission = await sender.reserve<Admission>(async (publish) => {
+       assertActive();
+-      if (message.type === "prepare-spawn") {
++      const awaitLaunchGrant = async () => {
+         const grant = createDeferredCore<boolean>();
+         launchGrants.set(message.id, grant);
+         try {
+@@ -301,7 +299,8 @@ async function launch(
+         } finally {
+           launchGrants.delete(message.id);
+         }
+-      }
++      };
++      if (message.type === "prepare-spawn") await awaitLaunchGrant();
+       let execa: BrokerExecaProcess | undefined;
+       if (message.type === "spawn-execa") {
+         const { startBrokerExeca } = await import("./execa-worker.js");
+@@ -311,6 +310,7 @@ async function launch(
+           message.options,
+           assertActive,
+           message.execCgroup,
++          message.guarded ? awaitLaunchGrant : undefined,
+         );
+       }
+       const outputStdio = destination?.stdio;
