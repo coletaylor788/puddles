@@ -25,6 +25,8 @@ minimumReleaseAgeExclude:
   - '@agent-browser/cli-linux-x64-musl@0.43.0'
   - '@agent-browser/cli-win32-x64-msvc@0.43.0'
   - agent-browser@0.43.0
+  - "@openclaw/ai@2026.12.2"
+  - openclaw@2026.12.2
 
 overrides:
   "uuid@<14.0.0": ">=14.0.0"
@@ -36,6 +38,3 @@ overrides:
   "basic-ftp@<5.3.1": ">=5.3.1"
   "ip-address@<10.1.1": ">=10.1.1"
   "@anthropic-ai/sdk@<0.91.1": ">=0.91.1"
-
-patchedDependencies:
-  apple-pim-cli@3.7.22: patches/apple-pim-cli@3.7.22.patch
