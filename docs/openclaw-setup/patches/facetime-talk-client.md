@@ -34,13 +34,15 @@ native carrier has confirmed closure. Final close joins connection startup and
 teardown, including authentication and session-creation races. A failed media
 suspension still reaches the carrier safety handler.
 
-## Native packaging
+## Native packaging on 2026.11.5
 
 The existing pinned helper package, verified capture launcher and streaming SoX
 input are retained. The capture launcher preserves the stable macOS audio-consent
-identity. The separate [native companion patch](facetime-native/README.md) retains
+identity. The separate [native companion patch](https://github.com/coletaylor788/puddles/blob/08f45c40b2089f6727df79c314962a34bd9883ed/docs/openclaw-setup/patches/facetime-native/README.md) retains
 its verified muted-answer and closure behavior. Neither requires an OpenClaw
 Gateway patch.
+
+On 2026.12.2 the stock FaceTime plugin selects the Homebrew companion. The local call-control helper has been retired.
 
 ## Qualification
 

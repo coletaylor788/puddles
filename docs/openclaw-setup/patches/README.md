@@ -35,11 +35,7 @@ Register new patches and every applicable test in the cumulative manifest at
 `packages/e2e/openclaw-patch-suite.json`. Keep the visible patch order in
 `apply-and-deploy.sh` synchronized. Keep native regression targets selected independently after retiring a patch.
 
-## Separate FaceTime native companion
-
-[FaceTime native patches](facetime-native/README.md) have their own pinned source
-and apply-and-check command. Their compiled regressions run through the FaceTime
-candidate test target. They do not apply to the host OpenClaw tree.
+The FaceTime plugin uses the upstream Homebrew companion. The application packages the plugin and leaves native call control to that companion.
 
 ## Build and rehearse
 
