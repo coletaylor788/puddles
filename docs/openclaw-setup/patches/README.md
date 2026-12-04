@@ -27,7 +27,7 @@ patch inventory and application commands do not authorize a new or changed patch
 |---|---|
 | `stopped-state-migration-sdk.patch` | Expose maintained stopped config repair, cron partition migration, and targeted writes |
 | `untrusted-agent-results.patch` | Enclose configured source agent findings at model-facing boundaries |
-| `claude-native-agent-profiles.patch` | Preserve Claude workspace permissions and one-time escalation with explicit per-agent profiles |
+| `claude-native-agent-profiles.patch` | Isolate dedicated Claude login, launch environment and session history for enrolled agents |
 | [`cli-sandbox-handoff.patch`](cli-sandbox-handoff.md) | Bind native sandbox ownership and mutation authority to managed CLI coding tools |
 
 Each patch has a neighboring document explaining its behavior and history.

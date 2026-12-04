@@ -205,9 +205,6 @@
     "src/commands/doctor/stopped-config-repair.test.ts": "commands",
     "src/agents/tools/sessions-untrusted-projection.test.ts": "unit-fast",
     "src/agents/untrusted-agent-results.test.ts": "agents-core",
-    "src/agents/command/claude-cli-project-dir.test.ts": "agents-support",
-    "extensions/anthropic/cli-profile.test.ts": "extension-providers",
-    "src/gateway/cli-session-history.profile-dir.test.ts": "gateway-core",
     "src/agents/subagents/registry/subagent-list.untrusted.test.ts": "unit-fast",
     "src/agents/cli-runner/prepare-sandbox.test.ts": "agents-support",
     "src/commands/agent.test.ts": "commands",
@@ -236,7 +233,9 @@
     "extensions/skill-workshop/src/gateway-methods.test.ts": "extension-database-workers",
     "extensions/copilot/src/attempt-active-run.test.ts": "extension-database-workers",
     "src/agents/tools/sessions-send-tool.admission.test.ts": "agents-tools",
-    "src/process/spawn-broker/execa.test.ts": "process"
+    "src/process/spawn-broker/execa.test.ts": "process",
+    "extensions/anthropic/cli-backend.managed-native-tools.test.ts": "extension-providers",
+    "src/gateway/session-history-worker.integration.test.ts": "gateway-database-workers"
   },
   "patches": [
     {
@@ -277,14 +276,14 @@
     {
       "name": "claude-native-agent-profiles",
       "tests": [
-        "extensions/anthropic/cli-profile.test.ts",
+        "extensions/anthropic/cli-backend.managed-native-tools.test.ts",
         "extensions/anthropic/cli-runtime.test.ts",
         "src/agents/cli-runner/execute-plugin.test.ts",
         "src/agents/cli-runner/execute-plugin.policy.test.ts",
         "src/agents/cli-runner/prepare.test.ts",
         "src/agents/cli-runner.spawn.test.ts",
         "src/agents/exec-defaults.test.ts",
-        "src/gateway/cli-session-history.profile-dir.test.ts",
+        "src/gateway/session-history-worker.integration.test.ts",
         "src/gateway/cli-session-history.test.ts",
         "src/gateway/cli-session-history.claude-snapshot.test.ts",
         "src/agents/command/attempt-execution.test.ts",
@@ -294,8 +293,7 @@
         "src/agents/tools/embedded-gateway-stub.history.test.ts",
         "src/commands/doctor-claude-cli.test.ts",
         "src/agents/cli-runner/prepare.web-search.test.ts",
-        "src/agents/cli-runner/execution-env.profile.test.ts",
-        "src/agents/command/claude-cli-project-dir.test.ts"
+        "src/agents/cli-runner/execution-env.profile.test.ts"
       ]
     },
     {
@@ -400,7 +398,6 @@
     "src/agents/code-mode.config.test.ts",
     "src/agents/command/attempt-execution.cli.test.ts",
     "src/agents/command/attempt-execution.test.ts",
-    "src/agents/command/claude-cli-project-dir.test.ts",
     "src/agents/command/maintenance.test.ts",
     "src/agents/embedded-agent-runner/compact.hooks.test.ts",
     "src/agents/embedded-agent-runner/run.plugin-runtime-refresh.integration.test.ts",
