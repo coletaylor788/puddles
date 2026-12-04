@@ -103,12 +103,4 @@ describe("OpenClaw cumulative patch suite", () => {
     }
 
   });
-
-  it("registers the declaration portability compiler project", () => {
-    const portability = suite.patches.find((patch) => patch.name === "core-declaration-portability");
-    expect(portability?.typechecks).toEqual([
-      "test/tsconfig/tsconfig.core.test.declaration-portability.json",
-    ]);
-  });
-
 });

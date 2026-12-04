@@ -155,13 +155,6 @@ export async function runScenario(installedDir, scenario, options = {}) {
       JSON.parse(readFileSync(imessageManifest, "utf8")).openclaw?.build?.bundledDist !== true) {
     throw new Error("The maintained iMessage plugin must be bundled in the installed candidate");
   }
-  const channelSchema = JSON.parse(readFileSync(
-    join(installedDir, "dist/extensions/imessage/openclaw.plugin.json"), "utf8",
-  )).channelConfigs?.imessage?.schema;
-  assert.equal(channelSchema?.properties?.coalesceSameSenderDms?.type, "boolean",
-    "packaged channel schema is missing maintained iMessage coalescing");
-  assert.equal(channelSchema?.properties?.accounts?.additionalProperties?.properties?.coalesceSameSenderDms?.type,
-    "boolean", "packaged account schema is missing maintained iMessage coalescing");
   const root = mkdtempSync(join(options.runDir ?? tmpdir(), `fixture-${scenario.id}-`));
   const context = isolatedContext(root);
   const requests = [];
@@ -265,7 +258,7 @@ export async function runScenario(installedDir, scenario, options = {}) {
       models: { mode: "replace", providers: { fixture: { api: "openai-completions", baseUrl: `http://127.0.0.1:${modelPort}/v1`, apiKey: "synthetic-fixture-key", models: [{ id: "fixture-model", name: "Scripted model", contextWindow: 128000, maxTokens: 4096, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] } } },
       channels: { imessage: { enabled: true, cliPath: bridge, dbPath: join(context.stateDir, "fixture-chat.db"), dmPolicy: "allowlist", allowFrom: ["+15550001111"], groupPolicy: scenario.chatType === "group" ? "allowlist" : "disabled",
         ...(scenario.chatType === "group" ? { groupAllowFrom: ["+15550001111"], groups: { "123": { requireMention: false } } } : {}),
-        coalesceSameSenderDms: true, sendReadReceipts: false } },
+        sendReadReceipts: false } },
       messages: {
         ...(scenario.inboundDebounceMs === null ? {} : { inbound: { debounceMs: scenario.inboundDebounceMs ?? 250 } }),
         ...(scenario.chatType === "group" ? { groupChat: { mentionPatterns: ["@fixture-agent"], unmentionedInbound: "room_event" } } : {}),
@@ -462,8 +455,6 @@ export async function runScenario(installedDir, scenario, options = {}) {
     for (const name of ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md"]) {
       assert.ok(existsSync(join(context.workspace, name)), "normal workspace bootstrap file missing");
     }
-    assert.equal(JSON.parse(readFileSync(context.configPath, "utf8")).channels.imessage.coalesceSameSenderDms,
-      true, "startup removed the maintained coalescing policy");
     if (scenario.expectCalls) assert.deepEqual(calls, scenario.expectCalls);
     assert.equal(records(join(context.recordingsDir, "imsg-denied.jsonl")).length, 0, "unsupported bridge method");
     assert.equal(responses.length, 0, "unconsumed model script");

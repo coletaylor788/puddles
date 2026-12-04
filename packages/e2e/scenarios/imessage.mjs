@@ -19,11 +19,19 @@ export default [
   {
     id: "split-message-parts",
     inboundDebounceMs: null,
-    steps: [{
-      incoming: [{ text: "What link is this?", guid: "split-guid-text" }, { delayMs: 400, text: "https://example.test/item", guid: "split-guid-link", reply_to_guid: "split-guid-text", balloon_bundle_id: "com.apple.messages.URLBalloonProvider" }],
-      responses: [{ text: "Received both parts." }],
-      expect: { sends: ["Received both parts."], promptIncludes: ["What link is this?", "https://example.test/item"] },
-    }],
+    // imsg joins Apple URL-preview rows before publishing the watch event.
+    steps: [
+      {
+        incoming: [{ text: "What link is this? https://example.test/item", guid: "joined-url-event" }],
+        responses: [{ text: "Received both parts." }],
+        expect: { sends: ["Received both parts."], promptIncludes: ["What link is this?", "https://example.test/item"] },
+      },
+      {
+        incoming: [{ text: "A separate message.", guid: "independent-event" }],
+        responses: [{ text: "Received the next message." }],
+        expect: { sends: ["Received the next message."], promptIncludes: ["A separate message."] },
+      },
+    ],
   },
   {
     id: "recorded-tool-write",

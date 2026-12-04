@@ -5,8 +5,8 @@ runner applies them in a detached worktree, builds the real runtime, runs the
 cumulative regressions, and rehearses the installed package. It never modifies
 the configured source checkout or patches installed distribution chunks.
 
-The selected stable release is OpenClaw 2026.11.5 at
-`e13cf15ece9bbd969b7362927c315362c90c97ff`. It requires Node 24.16.0 or later
+The selected stable release is OpenClaw 2026.12.2 at
+`8c9b2cb02e839b61a73c9ed0c605fb02f49f51c7`. It requires Node 24.16.0 or later
 on 24.x, or Node 26.1.0 or later. Earlier runtimes can truncate SQLite text.
 Use the same exact Node binary for packaging, installed rehearsal, and the
 activated gateway. Keep the previous interpreter available for rollback.
@@ -25,24 +25,9 @@ patch inventory and application commands do not authorize a new or changed patch
 
 | Patch | Purpose |
 |---|---|
-| `file-lock-stale-reclaim-guard.patch` | Guard stale file-lock recovery |
-| `subagent-cross-agent-spawn-fix.patch` | Explicit targeting and inherited tools |
-| `skill-workshop-sandbox-fix.patch` | Remove the obsolete sandbox Workshop diagnostic; native access, saves, history and undo remain unchanged |
-| `imessage-message-part-coalescing.patch` | Selective text, link, and image coalescing |
-| `browser-userdata-dir-fix.patch` | Browser data directory and singleton cleanup |
 | `stopped-state-migration-sdk.patch` | Expose maintained stopped config repair, cron partition migration, and targeted writes |
-| `managed-local-service-lifecycle.patch` | Join gateway-owned service groups before stopped-state changes |
-| `gateway-memory-warmup.patch` | Prepare and retain managed local embeddings before readiness |
-| `harness-tool-work-owner.patch` | Bind tool callbacks to their current harness attempt across reused connections |
-| `core-declaration-portability.patch` | Name portable core declaration exports for tools, sessions, databases, and plugin records |
 | `untrusted-agent-results.patch` | Enclose configured source agent findings at model-facing boundaries |
 | `claude-native-agent-profiles.patch` | Preserve Claude workspace permissions and one-time escalation with explicit per-agent profiles |
-| `talk-native-agent-command.patch` | Route Talk consultation through the normal agent command, based on upstream PR #199379 |
-| `facetime-talk-client.patch` | Attach the FaceTime extension to main through existing native Talk client methods |
-| `wiki-get-mutation-metadata.patch` | Expose complete citation and claim metadata for preserving wiki updates |
-| `code-mode-additive-surface.patch` | Keep direct tools alongside contained scripting through the bundled QuickJS executor |
-| `claude-code-mode-mcp.patch` | Connect native Claude MCP calls to the shared contained runtime and existing execution policy |
-| `claude-configured-mcp.patch` | Carry permitted configured MCP tools through the restricted CLI host bridge and support exact MCP grants in native workspace profiles |
 | [`cli-sandbox-handoff.patch`](cli-sandbox-handoff.md) | Bind native sandbox ownership and mutation authority to managed CLI coding tools |
 
 Each patch has a neighboring document explaining its behavior and history.
