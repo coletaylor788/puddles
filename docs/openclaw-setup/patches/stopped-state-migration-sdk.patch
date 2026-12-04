@@ -336,10 +336,10 @@ index 000000000..fc379ea4d
 +  });
 +});
 diff --git a/src/config/sessions/session-accessor.sqlite-entry-mutation.ts b/src/config/sessions/session-accessor.sqlite-entry-mutation.ts
-index 0a277cfb5..29ece672d 100644
+index 0a277cfb5..df71b6bc3 100644
 --- a/src/config/sessions/session-accessor.sqlite-entry-mutation.ts
 +++ b/src/config/sessions/session-accessor.sqlite-entry-mutation.ts
-@@ -55,10 +55,16 @@ export function applySessionEntryPatchInDatabase(
+@@ -55,7 +55,13 @@ export function applySessionEntryPatchInDatabase(
      next: SessionEntry | undefined;
      options: Pick<
        SessionEntryPatchOptions,
@@ -353,11 +353,7 @@ index 0a277cfb5..29ece672d 100644
 +      | "preservePrivateMetadata"
      > & {
        authoringPresentationMutation?: boolean;
--      workerGuard?: Pick<SessionEntryPatchGuard, "conversation">;
-+      workerGuard?: Pick<SessionEntryPatchGuard, "cliHistory" | "conversation">;
-     };
-   },
- ): SessionEntryPatchMutation {
+       workerGuard?: Pick<SessionEntryPatchGuard, "conversation">;
 @@ -80,6 +86,9 @@ export function writeSessionEntryPatchInDatabase(
    > & { fresh: SqliteLifecycleTargetSnapshot },
  ): SessionEntryPatchMutation {
@@ -692,23 +688,20 @@ index c6ce5cc65..43e0ed1d8 100644
    conversation?: SessionEntryPatchGuard["conversation"];
    sources?: SessionSourcePredicate[];
 diff --git a/src/config/sessions/session-entry-patch.worker.ts b/src/config/sessions/session-entry-patch.worker.ts
-index 91e92ad14..80d484176 100644
+index 91e92ad14..f1c86e780 100644
 --- a/src/config/sessions/session-entry-patch.worker.ts
 +++ b/src/config/sessions/session-entry-patch.worker.ts
-@@ -195,7 +195,12 @@ export function commitSessionEntryPatch(
+@@ -195,6 +195,10 @@ export function commitSessionEntryPatch(
          authoringPresentationMutation: input.authoringPresentationMutation,
          consumePendingReset: input.consumePendingReset,
          providerReviewMutation: input.providerReviewMutation,
--        workerGuard: { conversation: input.conversation },
 +        preserveConversation: input.preserveConversation,
 +        restoreWindowActivity: input.restoreWindowActivity,
 +        preserveWindowActivity: input.preserveWindowActivity,
 +        preservePrivateMetadata: input.preservePrivateMetadata,
-+
-+        workerGuard: { cliHistory: input.cliHistory, conversation: input.conversation },
+         workerGuard: { conversation: input.conversation },
          assertCommitAllowed: () => {
            const validation = readSessionSourceValidation(database, input.sources);
-           const { refusedSource } = validation;
 diff --git a/src/config/sessions/session-entry-projection.ts b/src/config/sessions/session-entry-projection.ts
 index 53ca49d8b..7395a8790 100644
 --- a/src/config/sessions/session-entry-projection.ts
