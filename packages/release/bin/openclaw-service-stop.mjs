@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
+import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -118,6 +119,48 @@ async function joinPredecessorIdentity(owner, timeoutMs) {
   }
 }
 
+function assertNoEmbeddingProcess(command) {
+  const rows = execFileSync("/bin/ps", ["-A", "-o", "comm="], { encoding: "utf8", timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
+  if (rows.split("\n").some(row => row.trim() === command)) throw new Error("Embedding executable still active in the stopped environment");
+}
+
+// Stock OpenClaw launches the router in a detached group. Its own orphan
+// reaper verifies the executable, argv, process birth and each descendant
+// before signalling. The per-environment paths identify it after Gateway loss.
+async function stopEmbeddingRouter(state, api) {
+  const configPath = join(state, "openclaw.json");
+  const command = join(state, "tools/llama.cpp/runtime/llama-server");
+  if (!existsSync(configPath) && !existsSync(command)) return assertNoEmbeddingProcess(command);
+  const provider = JSON.parse(readFileSync(configPath, "utf8")).models?.providers?.["llama-cpp"];
+  if (!provider?.localService && !existsSync(command)) return assertNoEmbeddingProcess(command);
+  const service = provider?.localService;
+  const endpoint = new URL(service?.healthUrl);
+  const port = Number(endpoint.port);
+  const preset = join(state, "tools/llama.cpp/models.ini");
+  const args = service.args;
+  const argument = (argv, key) => argv.filter(value => value === key).length === 1
+    ? argv[argv.indexOf(key) + 1] : undefined;
+  if (process.platform !== "darwin" || !Array.isArray(args) ||
+      endpoint.href !== `http://127.0.0.1:${port}/health` || port < 1 ||
+      service.command !== command || (existsSync(command) && realpathSync(command) !== command) ||
+      (existsSync(preset) && realpathSync(preset) !== preset) || service.cwd !== state ||
+      argument(args, "--models-preset") !== preset || argument(args, "--host") !== "127.0.0.1" ||
+      argument(args, "--port") !== String(port) || typeof api.reapOrphanedProcesses !== "function") {
+    throw new Error("Cannot establish environment ownership of the embedding service");
+  }
+  if (existsSync(command) && existsSync(preset)) await api.reapOrphanedProcesses({
+    command, cwd: state,
+    matchesArguments: argv => argv.length === args.length + 1 && args.every((value, i) => argv[i + 1] === value),
+  });
+  // An unrecognized survivor (including a reparented worker) blocks backup.
+  assertNoEmbeddingProcess(command);
+  const probe = createServer();
+  await new Promise((yes, no) => {
+    probe.once("error", no);
+    probe.listen({ host: "127.0.0.1", port, exclusive: true }, () => probe.close(error => error ? no(error) : yes()));
+  });
+}
+
 const [phase, runtime, value, identity] = process.argv.slice(2);
 if (!["capture", "join"].includes(phase) || !runtime || !value) {
   throw new Error("Expected capture <runtime> <pid> or join <runtime> <state> <identity>");
@@ -143,7 +186,16 @@ if (phase === "capture") {
       !Number.isFinite(owner.startTime))) throw new Error("Invalid gateway process identity");
   if (hasJoinApi) {
     await api.stopGatewayAndJoinLocalServices(resolve(value), owner, 30_000);
-  } else if (owner !== null) {
-    await joinPredecessorIdentity(owner, 30_000);
+  } else {
+    if (owner !== null) {
+      validatePredecessorIdentity(owner);
+      const deadline = Date.now() + 30_000;
+      while (predecessorProcessStartTime(owner.pid) === owner.startTime) {
+        if (Date.now() >= deadline) throw new Error("Gateway still active before service cleanup");
+        await delay(50);
+      }
+    }
+    await stopEmbeddingRouter(realpathSync(value), api);
+    if (owner !== null) await joinPredecessorIdentity(owner, 30_000);
   }
 }

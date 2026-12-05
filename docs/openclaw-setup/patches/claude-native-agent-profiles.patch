@@ -1,1590 +1,231 @@
-diff --git a/docs/plugins/cli-backend-plugins.md b/docs/plugins/cli-backend-plugins.md
-index 4aca0b4ca..d4d0fba51 100644
---- a/docs/plugins/cli-backend-plugins.md
-+++ b/docs/plugins/cli-backend-plugins.md
-@@ -621,3 +621,30 @@ MCP, or session-resume behavior.
- - [Plugin SDK overview](/plugins/sdk-overview) - registration API reference
- - [Plugin manifest](/plugins/manifest) - `cliBackends` and setup descriptors
- - [Agent harness](/plugins/sdk-agent-harness) - full external agent runtimes
+diff --git a/extensions/anthropic/cli-backend.managed-native-tools.test.ts b/extensions/anthropic/cli-backend.managed-native-tools.test.ts
+index 72f750bc7..e5f8d590a 100644
+--- a/extensions/anthropic/cli-backend.managed-native-tools.test.ts
++++ b/extensions/anthropic/cli-backend.managed-native-tools.test.ts
+@@ -63,3 +63,43 @@ describe("Claude CLI managed native tools", () => {
+     expect(result.ok).toBe(expected);
+   });
+ });
 +
-+## Agent-specific native permission profiles
++describe("dedicated native login", () => {
++  const config = {
++    plugins: {
++      entries: {
++        anthropic: {
++          config: {
++            cliConfigDir: "/synthetic/subscription",
++            cliLoginAgents: ["worker"],
++          },
++        },
++      },
++    },
++  };
++  const plugin = buildAnthropicCliBackend();
++  it("binds the login and clean environment only for enrolled session owners", () => {
++    const normalize = (agentId: string) =>
++      plugin.normalizeConfig?.(plugin.config, { backendId: "claude-cli", config, agentId });
++    expect(normalize("worker")).toMatchObject({
++      cleanHostEnvironment: true,
++      env: { CLAUDE_CONFIG_DIR: "/synthetic/subscription", DISABLE_UPDATES: "1" },
++    });
++    expect(normalize("other")?.env?.CLAUDE_CONFIG_DIR).toBeUndefined();
++    expect(normalize("other")?.cleanHostEnvironment).toBeUndefined();
++  });
 +
-+A backend normalizer receives the admitted `agentId` and `workspaceDir`. Its
-+optional `toolsAllow` cap selects exact OpenClaw tools with native tools disabled;
-+OpenClaw intersects it with the caller allowance and the scoped MCP catalog.
-+An empty cap stays empty. `strictClearEnv` makes the backend's `clearEnv` exclusions
-+apply even when an environment-preservation override is present.
-+
-+The bundled Claude backend can opt into `nativePermissionMode: "defer"` through
-+an explicit Anthropic `cliProfiles` entry. It tags native authorization requests
-+with `phase: "pre-tool"` or `"permission"`. A passing pre-tool check continues
-+Claude's permission evaluation. A permission escalation uses OpenClaw's existing
-+allow-once/deny approval and ignores standing grants and automatic allow modes.
-+Host vetoes, rewritten input and current-run checks remain in force. Other
-+backends and unselected agents retain their existing contract.
-+
-+Configure `plugins.entries.anthropic.config.cliConfigDir` for the dedicated native
-+subscription login and `cliProfiles` keyed by agent ID. `workspace` uses native
-+file tools and sandboxed shell commands rooted at the admitted workspace.
-+`diagnostic` explicitly retains unsandboxed diagnostic access. `restricted` needs
-+an explicit non-wildcard agent `tools.allow` and uses the existing MCP-only path.
-+Optional `protectedPaths` adds absolute denied paths to native workspace profiles.
-+These profiles require Claude Code 2.1.301 or newer and reject forwarded API
-+credentials. They exclude ambient settings and clear inherited service secrets.
-+Managed Claude settings still require deployment qualification because they can
-+have higher precedence than inline settings.
++  it("rejects a supplied credential for an enrolled subscription", async () => {
++    const context = {
++      config,
++      agentId: "worker",
++      workspaceDir: "/synthetic/workspace",
++      provider: "anthropic",
++      modelId: "fixture",
++      authCredential: { type: "token", token: "fixture" },
++    };
++    await expect(async () => plugin.prepareExecution?.(context)).rejects.toThrow(
++      "refuses forwarded credentials",
++    );
++  });
++});
 diff --git a/extensions/anthropic/cli-backend.ts b/extensions/anthropic/cli-backend.ts
-index 0074aae81..e1b98de41 100644
+index b967336a1..04b946ace 100644
 --- a/extensions/anthropic/cli-backend.ts
 +++ b/extensions/anthropic/cli-backend.ts
-@@ -5,6 +5,7 @@ import type {
+@@ -1,6 +1,8 @@
+ import { createHmac, randomBytes } from "node:crypto";
++import { isAbsolute } from "node:path";
+ import type {
+   CliBackendExecuteContext,
++  CliBackendPrepareExecutionContext,
+   CliBackendPlugin,
    CliBackendPreparedExecution,
  } from "openclaw/plugin-sdk/cli-backend";
- import { isRecord } from "openclaw/plugin-sdk/string-coerce-runtime";
-+import { resolveClaudeAgentProfile } from "./cli-profile.js";
- import {
-   CLAUDE_CLI_BACKEND_ID,
-   CLAUDE_CLI_DEFAULT_MODEL_REF,
-@@ -178,6 +179,7 @@ function resolveClaudeCliAuthInput(
- export function buildAnthropicCliBackend(
-   options: {
-     ensureDynamicSystemPromptSectionsSupport?: () => Promise<void>;
-+    resolveVersion?: () => Promise<string | undefined>;
-     supportsDynamicSystemPromptSections?: () => boolean;
-   } = {},
- ): CliBackendPlugin {
-@@ -290,6 +292,11 @@ export function buildAnthropicCliBackend(
-           isolatedCompletionPrompt?: string;
-           isolatedCompletionSystemPrompt?: string;
-         };
-+        if (resolveClaudeAgentProfile(context).profile && credentialContext.authCredential) {
-+          throw new Error(
-+            "Claude agent profiles require native subscription login; forwarded credentials are not permitted.",
-+          );
+@@ -140,6 +142,21 @@ function createClaudeCliAuthInput(params: {
+   };
+ }
+ 
++function dedicatedLogin(context?: Pick<CliBackendPrepareExecutionContext, "config" | "agentId">) {
++  const settings = context?.config?.plugins?.entries?.anthropic?.config;
++  if (
++    !context?.agentId ||
++    !isRecord(settings) ||
++    !Array.isArray(settings.cliLoginAgents) ||
++    !settings.cliLoginAgents.includes(context.agentId)
++  )
++    return undefined;
++  if (typeof settings.cliConfigDir !== "string" || !isAbsolute(settings.cliConfigDir)) {
++    throw new Error("Claude dedicated login requires an absolute cliConfigDir");
++  }
++  return settings.cliConfigDir;
++}
++
+ function resolveClaudeCliAuthInput(
+   credential: ClaudeCliAuthCredential | undefined,
+   isOAuthToken: (value: string) => boolean,
+@@ -274,7 +291,17 @@ export function buildAnthropicCliBackend(
+       clearEnv: [...CLAUDE_CLI_CLEAR_ENV],
+       serialize: true,
+     },
+-    normalizeConfig: normalizeClaudeBackendConfig,
++    normalizeConfig(config, context) {
++      const backend = normalizeClaudeBackendConfig(config);
++      const dir = dedicatedLogin(context);
++      return dir
++        ? {
++            ...backend,
++            cleanHostEnvironment: true,
++            env: { ...backend.env, CLAUDE_CONFIG_DIR: dir, DISABLE_UPDATES: "1" },
++          }
++        : backend;
++    },
+     // Bare ids keep the CLI default; an explicit 1M selection must override
+     // Claude's settings.json 200K limit. The 200K choice is enforced by env below.
+     resolveModelId: ({ modelId, contextWindow }) =>
+@@ -288,6 +315,9 @@ export function buildAnthropicCliBackend(
+         isolatedCompletionSystemPrompt?: string;
+       };
+       const prepare = (isOAuthToken: (value: string) => boolean = () => false) => {
++        if (dedicatedLogin(context) && credentialContext.authCredential) {
++          throw new Error("Dedicated Claude login refuses forwarded credentials");
 +        }
-         const authInput = resolveClaudeCliAuthInput(credentialContext.authCredential);
+         const authInput = resolveClaudeCliAuthInput(credentialContext.authCredential, isOAuthToken);
          const isolatedCompletion = credentialContext.isolatedCompletionPrompt !== undefined;
          const cliExecution =
-@@ -332,6 +339,26 @@ export function buildAnthropicCliBackend(
-           ...cliExecution,
-         };
-       };
-+      if (resolveClaudeAgentProfile(context).profile) {
-+        return (async () => {
-+          const version = await options.resolveVersion?.();
-+          const parts = version?.split(".").map(Number);
-+          if (
-+            !parts ||
-+            parts.length !== 3 ||
-+            parts.some((part) => !Number.isInteger(part)) ||
-+            !(
-+              parts[0]! > 2 ||
-+              (parts[0] === 2 && (parts[1]! > 1 || (parts[1] === 1 && parts[2]! >= 301)))
-+            )
-+          ) {
-+            throw new Error(
-+              "Claude agent profiles require verified Claude Code 2.1.301 or newer. Upgrade the gateway's Claude CLI before enabling this profile.",
-+            );
-+          }
-+          return prepare();
-+        })();
-+      }
-       const supportProbe = options.ensureDynamicSystemPromptSectionsSupport?.();
-       return supportProbe ? supportProbe.then(prepare) : prepare();
-     },
-diff --git a/extensions/anthropic/cli-profile.test.ts b/extensions/anthropic/cli-profile.test.ts
-new file mode 100644
-index 000000000..0637a40bf
---- /dev/null
-+++ b/extensions/anthropic/cli-profile.test.ts
-@@ -0,0 +1,176 @@
-+import type { CliBackendNormalizeConfigContext } from "openclaw/plugin-sdk/cli-backend";
-+import { describe, expect, it, vi } from "vitest";
-+import { buildAnthropicCliBackend } from "./cli-backend.js";
-+import { applyClaudeAgentProfile } from "./cli-profile.js";
-+import { normalizeClaudeBackendConfig, resolveClaudeCliExecutionArgs } from "./cli-shared.js";
-+
-+function context(
-+  mode: "workspace" | "diagnostic" | "restricted",
-+  allow: string[] = ["read", "write"],
-+): CliBackendNormalizeConfigContext {
-+  return {
-+    backendId: "claude-cli",
-+    agentId: "selected",
-+    workspaceDir: "/tmp/workspace",
-+    config: {
-+      agents: { entries: { selected: { tools: { allow } } } },
-+      plugins: {
-+        entries: {
-+          anthropic: {
-+            config: {
-+              cliConfigDir: "/tmp/native-login",
-+              cliProfiles: { selected: { mode, protectedPaths: ["/tmp/workspace/private"] } },
-+            },
-+          },
-+        },
-+      },
-+    },
-+  };
-+}
-+const base = {
-+  command: "claude",
-+  args: ["-p", "--setting-sources", "user", "--permission-mode", "bypassPermissions"],
-+  resumeArgs: ["-p", "--resume", "{sessionId}"],
-+};
-+const settings = (args: string[]) => JSON.parse(args[args.indexOf("--settings") + 1]!);
-+
-+describe("explicit Claude agent profiles", () => {
-+  it.each([false, true])(
-+    "preserves isolated settings through native execution normalization (resume=%s)",
-+    (useResume) => {
-+      const profileContext = context("workspace");
-+      const selected = normalizeClaudeBackendConfig(base, profileContext);
-+      const args = resolveClaudeCliExecutionArgs({
-+        ...profileContext,
-+        workspaceDir: profileContext.workspaceDir!,
-+        provider: "claude-cli",
-+        modelId: "haiku",
-+        useResume,
-+        baseArgs: useResume ? selected.resumeArgs! : selected.args!,
-+      });
-+      expect(args[args.indexOf("--setting-sources") + 1]).toBe("");
-+      expect(args[args.indexOf("--permission-mode") + 1]).toBe("default");
-+      expect(settings(args).sandbox.failIfUnavailable).toBe(true);
-+      expect(args).not.toContain("bypassPermissions");
-+    },
-+  );
-+
-+  it("leaves non-selected agents unchanged", () => {
-+    expect(applyClaudeAgentProfile(base, { ...context("workspace"), agentId: "other" })).toBe(base);
-+  });
-+  it("uses actual workspace and binds protected paths and native settings into fresh and resumed argv", () => {
-+    const selected = applyClaudeAgentProfile(base, context("workspace"));
-+    expect(selected.nativePermissionMode).toBe("defer");
-+    for (const args of [selected.args!, selected.resumeArgs!]) {
-+      expect(args).not.toContain("bypassPermissions");
-+      expect(args[args.indexOf("--setting-sources") + 1]).toBe("");
-+      expect(settings(args)).toMatchObject({
-+        disableAllHooks: true,
-+        permissions: {
-+          blockReadsOutsideWorkingDirectories: true,
-+          allow: ["Edit(//tmp/workspace/**)"],
-+        },
-+        sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false },
-+      });
-+      expect(settings(args).permissions.deny).toContain("Read(//tmp/workspace/private/**)");
-+    }
-+    const changed = applyClaudeAgentProfile(base, {
-+      ...context("workspace"),
-+      workspaceDir: "/tmp/other",
-+    });
-+    expect(changed.args).not.toEqual(selected.args);
-+  });
-+  it("clears inherited service secrets even when their names look harmless", () => {
-+    vi.stubEnv("NEUTRAL_CONFIG_VALUE", "synthetic-not-a-secret");
-+    try {
-+      const selected = applyClaudeAgentProfile(base, context("workspace"));
-+      expect(selected.strictClearEnv).toBe(true);
-+      expect(selected.clearEnv).toContain("NEUTRAL_CONFIG_VALUE");
-+      expect(selected.env?.CLAUDE_CONFIG_DIR).toBe("/tmp/native-login");
-+      expect(settings(selected.args!).sandbox.filesystem.denyRead).toContain(
-+        "/private/tmp/openclaw-cli-mcp-*",
-+      );
-+    } finally {
-+      vi.unstubAllEnvs();
-+    }
-+  });
-+  it.each([undefined, "2.1.256", "2.1.300"])(
-+    "refuses unqualified Claude versions: %s",
-+    async (version) => {
-+      const backend = buildAnthropicCliBackend({ resolveVersion: async () => version });
-+      await expect(
-+        backend.prepareExecution!({
-+          ...context("workspace"),
-+          workspaceDir: "/tmp/workspace",
-+          provider: "claude-cli",
-+          modelId: "haiku",
-+        }),
-+      ).rejects.toThrow("2.1.301");
-+    },
-+  );
-+  it("accepts native login on the qualified CLI and rejects forwarded API credentials", async () => {
-+    const backend = buildAnthropicCliBackend({ resolveVersion: async () => "2.1.301" });
-+    const execution = {
-+      ...context("workspace"),
-+      workspaceDir: "/tmp/workspace",
-+      provider: "claude-cli",
-+      modelId: "haiku",
-+    };
-+    await expect(backend.prepareExecution!(execution)).resolves.toBeDefined();
-+    const forwarded = { ...execution, authCredential: { type: "api_key", key: "synthetic-key" } };
-+    await expect(backend.prepareExecution!(forwarded)).rejects.toThrow("forwarded credentials");
-+  });
-+  it("keeps the diagnostic exception explicit", () => {
-+    const selected = applyClaudeAgentProfile(base, context("diagnostic"));
-+    expect(settings(selected.args!).sandbox.enabled).toBe(false);
-+    expect(selected.nativePermissionMode).toBe("defer");
-+  });
-+  it.each([{ allow: [] }, { allow: ["read"] }])(
-+    "preserves restricted agent caps, including empty caps: %j",
-+    ({ allow }) => {
-+      const selected = applyClaudeAgentProfile(base, context("restricted", allow));
-+      expect(selected.toolsAllow).toEqual(allow);
-+      expect(selected.nativePermissionMode).toBeUndefined();
-+    },
-+  );
-+  it("rejects unbounded specialist configuration", () => {
-+    expect(() => applyClaudeAgentProfile(base, context("restricted", ["*"]))).toThrow(
-+      "explicit agent tools.allow",
-+    );
-+  });
-+  it.each(["workspace", "diagnostic", "restricted"] as const)(
-+    "keeps native compaction tool-free for the %s profile",
-+    (mode) => {
-+      const selected = applyClaudeAgentProfile(base, context(mode));
-+      const args = resolveClaudeCliExecutionArgs({
-+        workspaceDir: "/tmp/workspace",
-+        provider: "claude-cli",
-+        modelId: "haiku",
-+        useResume: true,
-+        controlOperation: "compact",
-+        baseArgs: selected.resumeArgs!,
-+        toolAvailability: { native: ["Read", "Write", "Bash"], openClaw: ["write"] },
-+      });
-+      expect(args).toContain("--safe-mode");
-+      expect(args).not.toContain("--disable-slash-commands");
-+      expect(args[args.indexOf("--tools") + 1]).toBe("");
-+      expect(args[args.indexOf("--mcp-config") + 1]).toBe('{"mcpServers":{}}');
-+      expect(args).not.toContain("bypassPermissions");
-+      expect(selected.env?.CLAUDE_CONFIG_DIR).toBe("/tmp/native-login");
-+    },
-+  );
-+  it("keeps per-run restricted execution stronger than a native agent profile", () => {
-+    const selected = applyClaudeAgentProfile(base, context("workspace"));
-+    const args = resolveClaudeCliExecutionArgs({
-+      workspaceDir: "/tmp/workspace",
-+      provider: "claude-cli",
-+      modelId: "haiku",
-+      useResume: false,
-+      baseArgs: selected.args!,
-+      toolAvailability: { native: [], openClaw: ["memory_search"] },
-+    });
-+    expect(args[args.indexOf("--tools") + 1]).toBe("");
-+    expect(args[args.indexOf("--allowedTools") + 1]).toBe("mcp__openclaw__memory_search");
-+    expect(settings(args).permissions).toBeUndefined();
-+  });
-+});
-diff --git a/extensions/anthropic/cli-profile.ts b/extensions/anthropic/cli-profile.ts
-new file mode 100644
-index 000000000..9cc6b4ca9
---- /dev/null
-+++ b/extensions/anthropic/cli-profile.ts
-@@ -0,0 +1,179 @@
-+import { realpathSync } from "node:fs";
-+import os from "node:os";
-+import path from "node:path";
-+import { resolveAgentConfig } from "openclaw/plugin-sdk/agent-scope-runtime";
-+import type {
-+  CliBackendConfig,
-+  CliBackendNormalizeConfigContext,
-+} from "openclaw/plugin-sdk/cli-backend";
-+
-+type ClaudeAgentProfile = {
-+  mode: "workspace" | "diagnostic" | "restricted";
-+  protectedPaths?: string[];
-+};
-+type ClaudeProfileConfig = {
-+  cliConfigDir?: string;
-+  cliProfiles?: Record<string, ClaudeAgentProfile>;
-+};
-+
-+export function resolveClaudeAgentProfile(
-+  context?: Pick<CliBackendNormalizeConfigContext, "config" | "agentId">,
-+) {
-+  const config = context?.config?.plugins?.entries?.anthropic?.config as
-+    | ClaudeProfileConfig
-+    | undefined;
-+  const profile = context?.agentId ? config?.cliProfiles?.[context.agentId] : undefined;
-+  return { profile, configDir: config?.cliConfigDir };
-+}
-+
-+function absolutePath(value: string): string {
-+  const expanded = value.startsWith("~/") ? path.join(os.homedir(), value.slice(2)) : value;
-+  // These are literal trusted paths, not permission-rule expressions.
-+  if (!path.isAbsolute(expanded) || /[\n\r*?\[\]{}()]/u.test(expanded)) {
-+    throw new Error("Claude profile paths must be absolute literal paths (or start with ~/).");
-+  }
-+  return path.resolve(expanded);
-+}
-+
-+function replaceArgs(args: string[] | undefined, settings: object): string[] {
-+  const result: string[] = [];
-+  const values = new Set([
-+    "--settings",
-+    "--setting-sources",
-+    "--permission-mode",
-+    "--tools",
-+    "--allowedTools",
-+  ]);
-+  for (let i = 0; i < (args?.length ?? 0); i++) {
-+    const arg = args![i]!;
-+    if (values.has(arg)) {
-+      i++;
-+      continue;
-+    }
-+    if ([...values].some((name) => arg.startsWith(`${name}=`))) continue;
-+    if (arg === "--dangerously-skip-permissions") continue;
-+    result.push(arg);
-+  }
-+  return [
-+    ...result,
-+    "--setting-sources",
-+    "",
-+    "--settings",
-+    JSON.stringify(settings),
-+    "--permission-mode",
-+    "default",
-+    "--tools",
-+    "Read,Write,Edit,Bash,Glob,Grep,AskUserQuestion",
-+    "--allowedTools",
-+    "mcp__openclaw__*",
-+    "--disable-slash-commands",
-+    "--no-chrome",
-+    "--strict-mcp-config",
-+  ];
-+}
-+
-+/** Select an explicit agent profile without changing the stock backend for other agents. */
-+export function applyClaudeAgentProfile(
-+  config: CliBackendConfig,
-+  context?: CliBackendNormalizeConfigContext,
-+): CliBackendConfig {
-+  const { profile, configDir } = resolveClaudeAgentProfile(context);
-+  if (!profile) return config;
-+  if (!configDir)
-+    throw new Error("Claude agent profiles require a dedicated cliConfigDir subscription login.");
-+  const env = {
-+    ...config.env,
-+    CLAUDE_CONFIG_DIR: absolutePath(configDir),
-+    CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: profile.mode === "workspace" ? "0" : "1",
-+  };
-+  // The native login only needs OS/session plumbing. Host service credentials belong
-+  // to guarded MCP adapters, never to the model's shell environment.
-+  const safeEnv =
-+    /^(?:PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|TMP|TEMP|LANG|LC_[A-Z_]+|TZ|TERM|COLORTERM|__CF_USER_TEXT_ENCODING)$/u;
-+  const clearEnv = [
-+    ...new Set([
-+      ...(config.clearEnv ?? []),
-+      ...Object.keys(process.env).filter((name) => !safeEnv.test(name)),
-+    ]),
-+  ].sort();
-+  if (profile.mode === "restricted") {
-+    const allow = context?.agentId
-+      ? resolveAgentConfig(context.config ?? {}, context.agentId)?.tools?.allow
-+      : undefined;
-+    if (!allow || allow.some((name) => name.includes("*"))) {
-+      throw new Error(
-+        "Restricted Claude profiles require an explicit agent tools.allow without wildcards.",
-+      );
-+    }
-+    return { ...config, env, clearEnv, strictClearEnv: true, toolsAllow: [...allow] };
-+  }
-+  // Discovery can normalize before a workspace is admitted. Only execution owns the root.
-+  if (!context?.workspaceDir) return { ...config, env, clearEnv, strictClearEnv: true };
-+  const workspace = absolutePath(context.workspaceDir);
-+  const protectedPaths = [
-+    ...new Set(
-+      [configDir, "~/.ssh", "~/.aws", "~/Library/Keychains", ...(profile.protectedPaths ?? [])].map(
-+        absolutePath,
-+      ),
-+    ),
-+  ];
-+  // MCP files contain rendered bearer credentials. Cover fresh and retained warm
-+  // configs with stable globs instead of random per-turn paths in the fingerprint.
-+  const mcpConfigPaths = [
-+    ...new Set([os.tmpdir(), realpathSync(os.tmpdir()), "/tmp", "/private/tmp"]),
-+  ].map((root) => path.join(root, "openclaw-cli-mcp-*"));
-+  const deniedPaths = [...protectedPaths, ...mcpConfigPaths];
-+  const settings = {
-+    disableAllHooks: true,
-+    enabledPlugins: {},
-+    autoMemoryEnabled: false,
-+    disableClaudeAiConnectors: true,
-+    claudeMdExcludes: ["**/CLAUDE.md", "**/CLAUDE.local.md", "**/.claude/rules/**"],
-+    permissions: {
-+      defaultMode: "default",
-+      blockReadsOutsideWorkingDirectories: profile.mode === "workspace",
-+      allow: [`Edit(/${workspace}/**)`],
-+      deny: deniedPaths.flatMap((entry) => [
-+        `Read(/${entry})`,
-+        `Read(/${entry}/**)`,
-+        `Edit(/${entry})`,
-+        `Edit(/${entry}/**)`,
-+      ]),
-+    },
-+    sandbox: {
-+      credentials: {
-+        envVars: [
-+          "OPENCLAW_MCP_TOKEN",
-+          "OPENCLAW_MCP_SESSION_KEY",
-+          "OPENCLAW_MCP_CLI_CAPTURE_KEY",
-+          "GITHUB_TOKEN",
-+          "GH_TOKEN",
-+          "GH_ENTERPRISE_TOKEN",
-+          "GITHUB_ENTERPRISE_TOKEN",
-+        ].map((name) => ({ name, mode: "deny" })),
-+      },
-+      enabled: profile.mode === "workspace",
-+      failIfUnavailable: true,
-+      autoAllowBashIfSandboxed: true,
-+      allowUnsandboxedCommands: false,
-+      excludedCommands: [],
-+      filesystem: { denyRead: deniedPaths, denyWrite: deniedPaths },
-+      network: {
-+        allowedDomains: [],
-+        strictAllowlist: true,
-+        allowLocalBinding: false,
-+        allowUnixSockets: [],
-+        allowAllUnixSockets: false,
-+      },
-+    },
-+  };
-+  return {
-+    ...config,
-+    env,
-+    clearEnv,
-+    strictClearEnv: true,
-+    nativePermissionMode: "defer",
-+    args: replaceArgs(config.args, settings),
-+    resumeArgs: replaceArgs(config.resumeArgs, settings),
-+  };
-+}
-diff --git a/extensions/anthropic/cli-runtime.protocol.test-support.ts b/extensions/anthropic/cli-runtime.protocol.test-support.ts
-index 5cdf29ab7..b181f529c 100644
---- a/extensions/anthropic/cli-runtime.protocol.test-support.ts
-+++ b/extensions/anthropic/cli-runtime.protocol.test-support.ts
-@@ -33,6 +33,7 @@ const promptHook = (id, prompt) => hook(id, "UserPromptSubmit", { prompt });
- let hooks;
- let initialize;
- let turn = 0;
-+let hookDecision;
- let user;
- let synthetic;
- let privateContext;
-@@ -514,7 +515,11 @@ for await (const line of createInterface({ input: process.stdin })) {
-         result({ hookDecision: response });
-         continue;
-       }
--      assert.equal(response.hookSpecificOutput.permissionDecision, scenario === "user-question" || firstSeenBackground ? "allow" : "deny");
-+      if (scenario === "native-permission-phases") {
-+        assert.equal(response.continue, true);
-+        assert.equal(response.hookSpecificOutput.permissionDecision, undefined);
-+        hookDecision = response;
-+      } else assert.equal(response.hookSpecificOutput.permissionDecision, scenario === "user-question" || firstSeenBackground ? "allow" : "deny");
-       permission("permission-" + turn, nativeToolName, nativeToolInput, "tool-" + turn);
-     } else if (id === "permission-" + turn) {
-       assert.equal(response.behavior, scenario === "user-question" || firstSeenBackground ? "allow" : "deny");
-@@ -542,7 +547,7 @@ for await (const line of createInterface({ input: process.stdin })) {
-       if (scenario === "cancel-permission") {
-         permission("cancel-me", "Read", { file_path: "cancel.txt" }, "cancel-tool");
-         setTimeout(() => send({ type: "control_cancel_request", request_id: "cancel-me" }), 20);
--      } else result({ permission: response });
-+      } else result({ permission: response, hookDecision });
-     } else if (id === "cancel-me") {
-       assert.equal(response.behavior, "deny");
-       result({ cancelledDecision: response });
-diff --git a/extensions/anthropic/cli-runtime.test.ts b/extensions/anthropic/cli-runtime.test.ts
-index 0bb28c4f7..055570278 100644
---- a/extensions/anthropic/cli-runtime.test.ts
-+++ b/extensions/anthropic/cli-runtime.test.ts
-@@ -1052,3 +1052,26 @@ it("fails the native turn with the original retention error before acknowledging
-   expect(JSON.stringify(output)).not.toContain("compact_boundary");
-   expect(liveSession.current()).toBeUndefined();
- });
-+
-+it("continues native permission evaluation after host preflight and forwards escalation separately", async () => {
-+  const context = await createContext("native-permission-phases", {
-+    nativePermissionMode: "defer",
-+    requestToolPermission: vi.fn(async (request) =>
-+      request.phase === "pre-tool"
-+        ? { behavior: "allow" as const, updatedInput: { file_path: "rewritten.txt" } }
-+        : { behavior: "deny" as const, message: "Owner denied outside write." },
-+    ),
-+  });
-+  const detail = resultDetail(await collect(context));
-+  expect(detail.hookDecision).toEqual({
-+    continue: true,
-+    hookSpecificOutput: {
-+      hookEventName: "PreToolUse",
-+      updatedInput: { file_path: "rewritten.txt" },
-+    },
-+  });
-+  expect(detail.permission).toMatchObject({ behavior: "deny" });
-+  expect(
-+    vi.mocked(context.requestToolPermission).mock.calls.map(([request]) => request.phase),
-+  ).toEqual(["pre-tool", "permission"]);
-+});
-diff --git a/extensions/anthropic/cli-shared.ts b/extensions/anthropic/cli-shared.ts
-index 817e49c88..f2ea5baac 100644
---- a/extensions/anthropic/cli-shared.ts
-+++ b/extensions/anthropic/cli-shared.ts
-@@ -5,6 +5,7 @@ import {
- } from "openclaw/plugin-sdk/claude-model-runtime";
- import type {
-   CliBackendConfig,
-+  CliBackendNormalizeConfigContext,
-   CliBackendResolveExecutionArgsContext,
- } from "openclaw/plugin-sdk/cli-backend";
- import { resolveExecModePolicy } from "openclaw/plugin-sdk/exec-approvals-runtime";
-@@ -13,6 +14,7 @@ import {
-   normalizeSortedUniqueTrimmedStringList,
- } from "openclaw/plugin-sdk/string-coerce-runtime";
- import { CLAUDE_CLI_BACKEND_ID, OPENCLAW_MCP_TOOL_PREFIX } from "./cli-constants.js";
-+import { applyClaudeAgentProfile, resolveClaudeAgentProfile } from "./cli-profile.js";
- 
- const CLAUDE_LEGACY_SKIP_PERMISSIONS_ARG = "--dangerously-skip-permissions";
- const CLAUDE_PERMISSION_MODE_ARG = "--permission-mode";
-@@ -467,7 +469,11 @@ export function resolveClaudeCliExecutionArgs(
-   options: { excludeDynamicSystemPromptSections?: boolean } = {},
- ): string[] {
-   if (context.controlOperation === "compact") return resolveClaudeCliCompactionArgs(context);
--  const normalizedArgs = normalizeClaudeBackendArgs(context);
-+  // Profile settings are an explicit isolated contract. Stock normalization
-+  // would replace their empty settings-source selection with ambient user settings.
-+  const normalizedArgs = resolveClaudeAgentProfile(context).profile
-+    ? [...context.baseArgs]
-+    : normalizeClaudeBackendArgs(context);
-   const baseArgs = context.hostOwnedTools?.includes("exec")
-     ? [
-         ...stripClaudeArgs(normalizedArgs, {
-@@ -489,14 +495,21 @@ export function resolveClaudeCliExecutionArgs(
-     : resolvedArgs;
- }
- 
--export function normalizeClaudeBackendConfig(config: CliBackendConfig): CliBackendConfig {
-+export function normalizeClaudeBackendConfig(
-+  config: CliBackendConfig,
-+  context?: CliBackendNormalizeConfigContext,
-+): CliBackendConfig {
-   const output = config.output ?? "jsonl";
-   const input = config.input ?? "stdin";
--  return {
--    ...config,
--    output,
--    liveSession:
--      config.liveSession ?? (output === "jsonl" && input === "stdin" ? "claude-stdio" : undefined),
--    input,
--  };
-+  return applyClaudeAgentProfile(
-+    {
-+      ...config,
-+      output,
-+      liveSession:
-+        config.liveSession ??
-+        (output === "jsonl" && input === "stdin" ? "claude-stdio" : undefined),
-+      input,
-+    },
-+    context,
-+  );
- }
-diff --git a/extensions/anthropic/cli.runtime.ts b/extensions/anthropic/cli.runtime.ts
-index e4f8e4892..5b7417338 100644
---- a/extensions/anthropic/cli.runtime.ts
-+++ b/extensions/anthropic/cli.runtime.ts
-@@ -126,6 +126,7 @@ async function authorizeTool(
-   session: ClaudeCliSession,
-   request: Record<string, unknown>,
-   signal: AbortSignal,
-+  phase: "pre-tool" | "permission",
- ): Promise<CliBackendToolPermissionResult> {
-   const turn = activeTurn(session);
-   const { input, tool_name: toolName } = request;
-@@ -143,6 +144,10 @@ async function authorizeTool(
-         ? await turn.userInput.authorize({ input, signal: abortSignal, toolUseId })
-         : await turn.context.requestToolPermission({
-             toolName,
-+            ...(turn.context.nativePermissionMode === "defer" &&
-+            !toolName.startsWith("mcp__openclaw__")
-+              ? { phase }
-+              : {}),
-             toolInput: input,
-             cwd: typeof request.cwd === "string" ? request.cwd : undefined,
-             toolCallId: toolUseId,
-@@ -188,7 +193,10 @@ async function handleRequest(
-   signal: AbortSignal,
- ): Promise<unknown> {
-   if (request.subtype === "can_use_tool") {
--    return { ...(await authorizeTool(session, request, signal)), toolUseID: request.tool_use_id };
-+    return {
-+      ...(await authorizeTool(session, request, signal, "permission")),
-+      toolUseID: request.tool_use_id,
-+    };
-   }
-   if (request.subtype !== "hook_callback" || !isRecord(request.input)) {
-     throw new Error("Unsupported Claude CLI control request.");
-@@ -232,7 +240,7 @@ async function handleRequest(
-     ) {
-       return { continue: true };
-     }
--    // Native settings can grant tools before can_use_tool. This hook preserves host policy.
-+    // Enforce host policy without pre-approving an operation Claude may need to escalate.
-     const decision = await authorizeTool(
-       session,
-       {
-@@ -242,7 +250,18 @@ async function handleRequest(
-         tool_use_id: request.tool_use_id ?? input.tool_use_id,
-       },
-       signal,
-+      "pre-tool",
-     );
-+    if (
-+      decision.behavior === "allow" &&
-+      input.tool_name !== "AskUserQuestion" &&
-+      turn?.context.nativePermissionMode === "defer"
-+    ) {
-+      return {
-+        continue: true,
-+        hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: decision.updatedInput },
-+      };
-+    }
-     return {
-       hookSpecificOutput: {
-         hookEventName: "PreToolUse",
 diff --git a/extensions/anthropic/openclaw.plugin.json b/extensions/anthropic/openclaw.plugin.json
-index ecffb89c1..49edf822f 100644
+index c165c3030..3aeb78c93 100644
 --- a/extensions/anthropic/openclaw.plugin.json
 +++ b/extensions/anthropic/openclaw.plugin.json
-@@ -404,6 +404,36 @@
-     "type": "object",
-     "additionalProperties": false,
-     "properties": {
-+      "cliConfigDir": {
-+        "type": "string",
-+        "description": "Dedicated native Claude subscription login directory. No API credentials are forwarded for selected profiles."
-+      },
-+      "cliProfiles": {
-+        "type": "object",
-+        "additionalProperties": {
-+          "type": "object",
-+          "additionalProperties": false,
-+          "required": [
-+            "mode"
-+          ],
-+          "properties": {
-+            "mode": {
-+              "type": "string",
-+              "enum": [
-+                "workspace",
-+                "diagnostic",
-+                "restricted"
-+              ]
-+            },
-+            "protectedPaths": {
-+              "type": "array",
-+              "items": {
-+                "type": "string"
-+              }
-+            }
-+          }
-+        }
-+      },
-       "sessionCatalog": {
+@@ -418,6 +418,8 @@
+           "attestNativeLogin": { "type": "boolean", "default": false }
+         }
+       },
++      "cliConfigDir": { "type": "string", "minLength": 1, "description": "Absolute native Claude login directory for the selected agents." },
++      "cliLoginAgents": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 }, "description": "Agents using the dedicated native login and isolated child environment." },
+       "managedNativeTools": {
          "type": "object",
          "additionalProperties": false,
-diff --git a/src/agents/cli-backends.ts b/src/agents/cli-backends.ts
-index e3ccbbf31..b5c43117e 100644
---- a/src/agents/cli-backends.ts
-+++ b/src/agents/cli-backends.ts
-@@ -263,11 +263,12 @@ export function cliBackendSupportsSessionFork(provider: string, cfg?: OpenClawCo
- export function resolveCliBackendConfig(
-   provider: string,
-   cfg?: OpenClawConfig,
--  options: { agentId?: string } = {},
-+  options: { agentId?: string; workspaceDir?: string } = {},
- ): ResolvedCliBackend | null {
-   const normalized = normalizeProviderId(provider);
-   const normalizeContext: CliBackendNormalizeConfigContext = {
-     backendId: normalized,
-+    ...(options.workspaceDir ? { workspaceDir: options.workspaceDir } : {}),
-     ...(options.agentId ? { agentId: options.agentId } : {}),
-     ...(cfg ? { config: cfg } : {}),
-   };
-diff --git a/src/agents/cli-runner/cli-native-tool-approval.ts b/src/agents/cli-runner/cli-native-tool-approval.ts
-index 95164c67f..0423ed4a7 100644
---- a/src/agents/cli-runner/cli-native-tool-approval.ts
-+++ b/src/agents/cli-runner/cli-native-tool-approval.ts
-@@ -98,6 +98,7 @@ export async function requestCliNativeToolApproval(params: {
-   sessionKey?: string;
-   agentId?: string;
-   toolCallId?: string;
-+  approvalReviewerDeviceIds?: string[];
-   cwd?: string;
-   fallbackCwd?: string;
-   env?: NodeJS.ProcessEnv;
-diff --git a/src/agents/cli-runner/cli-run-settlement.test.ts b/src/agents/cli-runner/cli-run-settlement.test.ts
-index 4d3b75f06..d6945f097 100644
---- a/src/agents/cli-runner/cli-run-settlement.test.ts
-+++ b/src/agents/cli-runner/cli-run-settlement.test.ts
-@@ -177,6 +177,21 @@ describe("isCliBindingFlushed", () => {
-     expect(await result).toBe(false);
-     expect(probe).toHaveBeenCalledTimes(3);
-   });
-+
-+  it("probes the selected directory when settling a nonlive native binding", async () => {
-+    const probe = vi.fn(async () => true);
-+    vi.spyOn(cliTranscript, "claudeCliSessionTranscriptHasContent").mockImplementation(probe);
-+    expect(
-+      await isCliBindingFlushed("dedicated", "claude-cli", workspaceDir, {
-+        configDir: "/tmp/dedicated-login",
-+      }),
-+    ).toBe(true);
-+    expect(probe).toHaveBeenCalledExactlyOnceWith({
-+      sessionId: "dedicated",
-+      workspaceDir,
-+      configDir: "/tmp/dedicated-login",
-+    });
-+  });
- });
- 
- it.each(["required", "result-required", "optional"] as const)(
-diff --git a/src/agents/cli-runner/execute-plugin.policy.test.ts b/src/agents/cli-runner/execute-plugin.policy.test.ts
-index 4b17ce3a4..0907cebef 100644
---- a/src/agents/cli-runner/execute-plugin.policy.test.ts
-+++ b/src/agents/cli-runner/execute-plugin.policy.test.ts
-@@ -1,3 +1,12 @@
-+import { createOperationalRunInstanceRef } from "../admitted-run-context.js";
-+import {
-+  getPluginRuntimeGatewayRequestScope,
-+  withPluginRuntimeGatewayRequestScope,
-+} from "../../plugins/runtime/gateway-request-scope.js";
-+import {
-+  getGatewayToolCallerIdentity,
-+  withGatewayToolCallerIdentity,
-+} from "../tools/gateway-caller-context.js";
- import { AsyncLocalStorage } from "node:async_hooks";
- import { afterEach, describe, expect, it, vi } from "vitest";
- import { awaitGateBeforeSettlement, createDeferred } from "../../../test/helpers/promise.js";
-@@ -426,6 +435,205 @@ describe("plugin-owned CLI native tool policy", () => {
-     });
-     expect(mockCallGatewayTool).not.toHaveBeenCalled();
-   });
-+
-+  it.each([true, false])(
-+    "restores the current Claude turn scope instead of pooled callback authority (bound=%s)",
-+    async (bound) => {
-+      const stale = { isWebchatConnect: () => false, hasCurrentClientAuthority: () => false };
-+      const current = { isWebchatConnect: () => false, hasCurrentClientAuthority: () => true };
-+      const currentCaller = {
-+        agentId: "main",
-+        sessionKey: "agent:main:current",
-+        operationalRunInstance: createOperationalRunInstanceRef("current"),
-+        receiptAuthority: () => true,
-+      };
-+      const staleCaller = {
-+        agentId: "admin",
-+        sessionKey: "agent:admin:stale",
-+        fullPermission: true,
-+        operationalRunInstance: createOperationalRunInstanceRef("stale"),
-+        receiptAuthority: () => false,
-+      };
-+      const observed: unknown[] = [];
-+      const observe = () => {
-+        const caller = getGatewayToolCallerIdentity();
-+        observed.push({
-+          scope: getPluginRuntimeGatewayRequestScope()?.hasCurrentClientAuthority,
-+          run: caller?.operationalRunInstance,
-+          session: caller?.sessionKey,
-+          receipt: caller?.receiptAuthority?.(),
-+          fullPermission: caller?.fullPermission,
-+        });
-+      };
-+      installBeforeToolCallHook(observe);
-+      mockCallGatewayTool.mockImplementation(async () => {
-+        observe();
-+        return { id: "current-approval", decision: "allow-once" };
-+      });
-+      const { context } = await createExecution({ nativeTools: ["Write"] });
-+      context.backendResolved.config.nativePermissionMode = "defer";
-+      const invoke = () =>
-+        runPlugin(context, async function* (execution) {
-+          const result = await withGatewayToolCallerIdentity(staleCaller, () =>
-+            withPluginRuntimeGatewayRequestScope(stale, () =>
-+              execution.requestToolPermission({
-+                phase: "permission",
-+                toolName: "Write",
-+                toolCallId: "current-turn-write",
-+                toolInput: { file_path: "/outside/current.txt", content: "synthetic" },
-+              }),
-+            ),
-+          );
-+          expect(result).toMatchObject({ behavior: "allow" });
-+          const expected = {
-+            scope: bound ? current.hasCurrentClientAuthority : undefined,
-+            run: bound ? currentCaller.operationalRunInstance : undefined,
-+            session: bound ? currentCaller.sessionKey : undefined,
-+            receipt: bound ? true : undefined,
-+            fullPermission: undefined,
-+          };
-+          expect(observed).toEqual([expected, expected]);
-+          yield SUCCESS_RESULT;
-+        });
-+      await (bound
-+        ? withGatewayToolCallerIdentity(currentCaller, () =>
-+            withPluginRuntimeGatewayRequestScope(current, invoke),
-+          )
-+        : invoke());
-+    },
-+  );
-+
-+  it("keeps concurrent Claude callback identities separate across approval waits", async () => {
-+    const release: Array<() => void> = [];
-+    const observed: string[] = [];
-+    mockCallGatewayTool.mockImplementation(async () => {
-+      const caller = getGatewayToolCallerIdentity();
-+      await new Promise<void>((resolve) => {
-+        release.push(resolve);
-+        if (release.length === 2) release.forEach((done) => done());
-+      });
-+      expect(getGatewayToolCallerIdentity()?.operationalRunInstance).toBe(
-+        caller?.operationalRunInstance,
-+      );
-+      expect(getPluginRuntimeGatewayRequestScope()?.hasCurrentClientAuthority?.()).toBe(true);
-+      observed.push(caller?.sessionKey ?? "missing");
-+      return { id: caller?.sessionKey, decision: "allow-once" };
-+    });
-+    await Promise.all(
-+      ["one", "two"].map(async (id) => {
-+        const { context } = await createExecution({ nativeTools: ["Write"] });
-+        context.backendResolved.config.nativePermissionMode = "defer";
-+        const caller = {
-+          agentId: "main",
-+          sessionKey: id,
-+          operationalRunInstance: createOperationalRunInstanceRef(id),
-+          receiptAuthority: () => true,
-+        };
-+        await withGatewayToolCallerIdentity(caller, () =>
-+          withPluginRuntimeGatewayRequestScope(
-+            { isWebchatConnect: () => false, hasCurrentClientAuthority: () => true },
-+            () =>
-+              runPlugin(context, async function* (execution) {
-+                const result = await withGatewayToolCallerIdentity(
-+                  { agentId: "foreign", sessionKey: "foreign" },
-+                  () =>
-+                    withPluginRuntimeGatewayRequestScope(
-+                      { isWebchatConnect: () => false, hasCurrentClientAuthority: () => false },
-+                      () =>
-+                        execution.requestToolPermission({
-+                          phase: "permission",
-+                          toolName: "Write",
-+                          toolInput: { file_path: "/outside/" + id, content: id },
-+                        }),
-+                    ),
-+                );
-+                expect(result).toMatchObject({ behavior: "allow" });
-+                yield SUCCESS_RESULT;
-+              }),
-+          ),
-+        );
-+      }),
-+    );
-+    expect(observed.sort()).toEqual(["one", "two"]);
-+  });
-+
-+  it("denies a reused Claude callback when its turn is revoked during approval", async () => {
-+    const { context } = await createExecution({ nativeTools: ["Write"] });
-+    context.backendResolved.config.nativePermissionMode = "defer";
-+    let current = true;
-+    context.params.assertCurrent = () => {
-+      if (!current) throw new Error("revoked");
-+    };
-+    mockCallGatewayTool.mockImplementation(async () => {
-+      current = false;
-+      return { id: "late", decision: "allow-once" };
-+    });
-+    await runPlugin(context, async function* (execution) {
-+      await expect(
-+        execution.requestToolPermission({
-+          phase: "permission",
-+          toolName: "Write",
-+          toolInput: { file_path: "/outside/late", content: "fixture" },
-+        }),
-+      ).resolves.toMatchObject({ behavior: "deny" });
-+      yield SUCCESS_RESULT;
-+    });
-+  });
-+
-+  it.each([false, true])(
-+    "checks rewritten Claude input once unless the escalated input changes (changed=%s)",
-+    async (changed) => {
-+      const hook = vi.fn(async (event) => ({
-+        params: { ...event.params, path: "/outside/reviewed.txt" },
-+      }));
-+      installBeforeToolCallHook(hook);
-+      mockCallGatewayTool.mockResolvedValue({ id: "outside", decision: "allow-once" });
-+      const { context } = await createExecution({ nativeTools: ["Write"] });
-+      context.backendResolved.config.nativePermissionMode = "defer";
-+      await runPlugin(context, async function* (execution) {
-+        const base = { toolName: "Write", toolCallId: "one-write" };
-+        const checked = await execution.requestToolPermission({
-+          ...base,
-+          phase: "pre-tool",
-+          toolInput: { file_path: "/workspace/original.txt", content: "first" },
-+        });
-+        expect(checked).toMatchObject({
-+          behavior: "allow",
-+          updatedInput: { file_path: "/outside/reviewed.txt", content: "first" },
-+        });
-+        if (checked.behavior !== "allow") throw new Error("preflight denied");
-+        expect(mockCallGatewayTool).not.toHaveBeenCalled();
-+        await expect(
-+          execution.requestToolPermission({
-+            ...base,
-+            phase: "permission",
-+            toolInput: { ...checked.updatedInput, ...(changed ? { content: "changed" } : {}) },
-+          }),
-+        ).resolves.toMatchObject({ behavior: "allow" });
-+        expect(hook).toHaveBeenCalledTimes(changed ? 2 : 1);
-+        expect(mockCallGatewayTool).toHaveBeenCalledOnce();
-+        yield SUCCESS_RESULT;
-+      });
-+    },
-+  );
-+
-+  it("does not let Claude preflight continuation bypass a host veto", async () => {
-+    installBeforeToolCallHook(() => ({ block: true, blockReason: "protected state" }));
-+    const { context } = await createExecution({ nativeTools: ["Write"] });
-+    context.backendResolved.config.nativePermissionMode = "defer";
-+    await runPlugin(context, async function* (execution) {
-+      await expect(
-+        execution.requestToolPermission({
-+          phase: "pre-tool",
-+          toolName: "Write",
-+          toolCallId: "blocked",
-+          toolInput: { file_path: "/workspace/file.txt", content: "fixture" },
-+        }),
-+      ).resolves.toMatchObject({ behavior: "deny" });
-+      yield SUCCESS_RESULT;
-+    });
-+    expect(mockCallGatewayTool).not.toHaveBeenCalled();
-+  });
- });
- 
- describe("CLI MCP capture authority", () => {
-diff --git a/src/agents/cli-runner/execute-plugin.test.ts b/src/agents/cli-runner/execute-plugin.test.ts
-index 70d695606..a0bf39c57 100644
---- a/src/agents/cli-runner/execute-plugin.test.ts
-+++ b/src/agents/cli-runner/execute-plugin.test.ts
-@@ -1,3 +1,11 @@
-+import {
-+  getPluginRuntimeGatewayRequestScope,
-+  withPluginRuntimeGatewayRequestScope,
-+} from "../../plugins/runtime/gateway-request-scope.js";
-+import {
-+  getGatewayToolCallerIdentity,
-+  withGatewayToolCallerIdentity,
-+} from "../tools/gateway-caller-context.js";
- import { SYSTEM_PROMPT_CACHE_BOUNDARY } from "@openclaw/ai/internal/shared";
- import { afterEach, describe, expect, it, vi } from "vitest";
- import { createDeferred } from "../../../test/helpers/promise.js";
-@@ -307,6 +315,9 @@ describe("plugin-owned CLI execution host boundary", () => {
-         runId: "plugin-user-input",
-         nativeTools: ["AskUserQuestion"],
-       });
-+      context.backendResolved.config.nativePermissionMode = "defer";
-+      const currentScope = { isWebchatConnect: () => false, hasCurrentClientAuthority: () => true };
-+      const currentCaller = { agentId: "main", sessionKey: "current-question" };
-       context.params.sessionKey = "main";
-       const revoke = setCallerAuthority(context);
-       context.params.runtimePolicySessionKey =
-@@ -898,6 +909,134 @@ describe("plugin-owned CLI execution host boundary", () => {
-       message: { content: [{ text: "Here is the answer so far" }] },
-     });
-   });
-+
-+  it.each(["off", "always"] as const)(
-+    "defers Claude preflight and asks once on escalation under %s",
-+    async (ask) => {
-+      const { context } = await createExecution({
-+        config: { tools: { exec: { security: "full", ask } } },
-+        nativeTools: ["Write"],
-+      });
-+      context.backendResolved.config.nativePermissionMode = "defer";
-+      context.params.approvalReviewerDeviceId = "admitted-reviewer";
-+      const approvalOwners: Array<string | undefined> = [];
-+      mockCallGatewayTool.mockImplementation(async () => {
-+        approvalOwners.push(getGatewayToolCallerIdentity()?.approvalOwnerPluginId);
-+        return { id: "outside", decision: "allow-once" };
-+      });
-+      await withGatewayToolCallerIdentity(
-+        { agentId: "main", sessionKey: "agent:main:main" },
-+        () =>
-+          runPlugin(context, async function* (execution) {
-+            const request = {
-+              toolName: "Write",
-+              toolCallId: "write-1",
-+              toolInput: {
-+                file_path: "/outside/file.txt",
-+                content: "fixture",
-+                approvalReviewerDeviceIds: ["tool-selected-reviewer"],
-+              },
-+            };
-+            await expect(
-+              execution.requestToolPermission({ ...request, phase: "pre-tool" }),
-+            ).resolves.toMatchObject({ behavior: "allow" });
-+            expect(mockCallGatewayTool).not.toHaveBeenCalled();
-+            await expect(
-+              execution.requestToolPermission({ ...request, phase: "permission" }),
-+            ).resolves.toMatchObject({ behavior: "allow" });
-+            expect(mockCallGatewayTool).toHaveBeenCalledOnce();
-+            expect(mockCallGatewayTool.mock.calls[0]?.[2]).toMatchObject({
-+              allowedDecisions: ["allow-once", "deny"],
-+            });
-+            expect(mockCallGatewayTool.mock.calls[0]?.[2]).not.toHaveProperty("approvalReviewerDeviceIds");
-+            expect(approvalOwners).toEqual(["claude-cli"]);
-+            yield SUCCESS_RESULT;
-+          }),
-+      );
-+    },
-+  );
-+
-+  it("omits approval reviewers when the admitted run has none", async () => {
-+    const { context } = await createExecution({ nativeTools: ["Write"] });
-+    context.backendResolved.config.nativePermissionMode = "defer";
-+    mockCallGatewayTool.mockResolvedValue({ id: "outside", decision: "allow-once" });
-+    await runPlugin(context, async function* (execution) {
-+      await execution.requestToolPermission({
-+        toolName: "Write",
-+        toolCallId: "write-without-reviewer",
-+        toolInput: { file_path: "/outside/file.txt", content: "fixture" },
-+        phase: "permission",
-+      });
-+      expect(mockCallGatewayTool.mock.calls[0]?.[2]).not.toHaveProperty(
-+        "approvalReviewerDeviceIds",
-+      );
-+      yield SUCCESS_RESULT;
-+    });
-+  });
-+
-+  it.each(["deny", "allow-always", null, "unavailable"])(
-+    "refuses a Claude escalation without one-time approval: %s",
-+    async (decision) => {
-+      const { context } = await createExecution({ nativeTools: ["Write"] });
-+      context.backendResolved.config.nativePermissionMode = "defer";
-+      if (decision === "unavailable") mockCallGatewayTool.mockRejectedValue(new Error("offline"));
-+      else mockCallGatewayTool.mockResolvedValue({ id: "outside", decision });
-+      await runPlugin(context, async function* (execution) {
-+        const request = {
-+          toolName: "Write",
-+          toolInput: { file_path: "/outside/file.txt", content: "fixture" },
-+        };
-+        await expect(
-+          execution.requestToolPermission({ ...request, phase: "pre-tool" }),
-+        ).resolves.toMatchObject({ behavior: "allow" });
-+        await expect(
-+          execution.requestToolPermission({ ...request, phase: "permission" }),
-+        ).resolves.toMatchObject({ behavior: "deny" });
-+        yield SUCCESS_RESULT;
-+      });
-+    },
-+  );
-+
-+  it("retains security deny before both Claude phases", async () => {
-+    const { context } = await createExecution({
-+      config: { tools: { exec: { security: "deny", ask: "off" } } },
-+    });
-+    context.backendResolved.config.nativePermissionMode = "defer";
-+    await runPlugin(context, async function* (execution) {
-+      for (const phase of ["pre-tool", "permission"] as const) {
-+        await expect(
-+          execution.requestToolPermission({
-+            phase,
-+            toolName: "Write",
-+            toolInput: { file_path: "/workspace/file.txt", content: "fixture" },
-+          }),
-+        ).resolves.toMatchObject({ behavior: "deny" });
-+      }
-+      yield SUCCESS_RESULT;
-+    });
-+    expect(mockCallGatewayTool).not.toHaveBeenCalled();
-+  });
-+
-+  it("preserves ask-off allowlist denial outside the opted-in profile", async () => {
-+    const { context } = await createExecution({
-+      config: { tools: { exec: { security: "allowlist", ask: "off" } } },
-+      nativeTools: ["Write"],
-+    });
-+    await runPlugin(context, async function* (execution) {
-+      expect(execution.nativePermissionMode).toBeUndefined();
-+      for (const phase of [undefined, "pre-tool", "permission"] as const) {
-+        await expect(
-+          execution.requestToolPermission({
-+            phase,
-+            toolName: "Write",
-+            toolInput: { file_path: "/tmp/a", content: "fixture" },
-+          }),
-+        ).resolves.toMatchObject({ behavior: "deny" });
-+      }
-+      yield SUCCESS_RESULT;
-+    });
-+    expect(mockCallGatewayTool).not.toHaveBeenCalled();
-+  });
- });
- 
- describe("plugin-owned CLI ask_user timeout", () => {
-diff --git a/src/agents/cli-runner/execute-plugin.ts b/src/agents/cli-runner/execute-plugin.ts
-index c3bcb83d3..07e212933 100644
---- a/src/agents/cli-runner/execute-plugin.ts
-+++ b/src/agents/cli-runner/execute-plugin.ts
-@@ -1,4 +1,5 @@
- import { AsyncLocalStorage } from "node:async_hooks";
-+import { createHash } from "node:crypto";
- import { stripSystemPromptCacheBoundary } from "@openclaw/ai/internal/shared";
- import { clampPositiveTimerTimeoutMs } from "@openclaw/normalization-core/number-coercion";
- import { isRecord } from "@openclaw/normalization-core/record-coerce";
-@@ -68,7 +69,11 @@ async function createPluginToolPermissionHandler(params: {
-   env: NodeJS.ProcessEnv;
- }): Promise<(request: CliBackendToolPermissionRequest) => Promise<CliBackendToolPermissionResult>> {
-   const run = params.context.params;
-+  const deferNativePermission =
-+    params.context.backendResolved.id === "claude-cli" &&
-+    params.context.backendResolved.config.nativePermissionMode === "defer";
-   const permission = await resolveExecDefaultsAsync({
-+    ...(deferNativePermission ? { defaultSecurity: "full" as const } : {}),
-     cfg: run.config,
-     sessionEntry: run.sessionEntry,
-     execOverrides: run.execOverrides,
-@@ -76,6 +81,12 @@ async function createPluginToolPermissionHandler(params: {
-     sessionKey: run.runtimePolicySessionKey ?? run.sessionKey,
-   });
-   const grants = new Set<string>();
-+  // One admitted turn only. Avoid repeating approval-producing hooks for an unchanged call.
-+  const checkedCalls = new Map<string, string>();
-+  const inputKey = (name: string, input: Record<string, unknown>) =>
-+    createHash("sha256")
-+      .update(JSON.stringify([name, input]))
-+      .digest("hex");
- 
-   return async (request) => {
-     const signal = request.abortSignal
-@@ -150,35 +161,45 @@ async function createPluginToolPermissionHandler(params: {
-       ...(run.senderId ? { senderId: run.senderId } : {}),
-       ...(run.senderIsOwner !== undefined ? { senderIsOwner: run.senderIsOwner } : {}),
-     };
--    const hookResult = await runBeforeToolCallHook({
--      toolName: canonicalToolName,
--      params: policyInput,
--      ...(request.toolCallId ? { toolCallId: request.toolCallId } : {}),
--      signal,
--      ctx: {
--        ...(run.agentId ? { agentId: run.agentId } : {}),
--        ...(run.config ? { config: run.config } : {}),
--        cwd: params.context.cwd ?? params.context.workspaceDir,
--        workspaceDir: params.context.workspaceDir,
--        ...(run.sessionKey ? { sessionKey: run.sessionKey } : {}),
--        sessionId: run.sessionId,
--        runId: run.runId,
--        ...(run.trigger ? { trigger: run.trigger } : {}),
--        ...(run.approvalReviewerDeviceId
--          ? { approvalReviewerDeviceId: run.approvalReviewerDeviceId }
--          : {}),
--        ...(run.currentChannelId ? { channelId: run.currentChannelId } : {}),
--        ...(Object.keys(requester).length > 0 ? { requester } : {}),
--        turnSourceChannel: run.messageChannel ?? run.messageProvider,
--        turnSourceTo: run.chatId ?? run.currentChannelId,
--        turnSourceAccountId: run.agentAccountId,
--        turnSourceThreadId: run.currentThreadTs,
--        loopDetection: resolveToolLoopDetectionConfig({
--          cfg: run.config,
--          agentId: run.agentId,
--        }),
--      },
--    });
-+    const nativePhase = deferNativePermission ? request.phase : undefined;
-+    const alreadyChecked =
-+      nativePhase === "permission" &&
-+      request.toolCallId !== undefined &&
-+      checkedCalls.get(request.toolCallId) === inputKey(toolName, request.toolInput);
-+    if (nativePhase === "permission" && request.toolCallId) {
-+      checkedCalls.delete(request.toolCallId);
-+    }
-+    const hookResult = alreadyChecked
-+      ? { blocked: false as const, params: policyInput }
-+      : await runBeforeToolCallHook({
-+          toolName: canonicalToolName,
-+          params: policyInput,
-+          ...(request.toolCallId ? { toolCallId: request.toolCallId } : {}),
-+          signal,
-+          ctx: {
-+            ...(run.agentId ? { agentId: run.agentId } : {}),
-+            ...(run.config ? { config: run.config } : {}),
-+            cwd: params.context.cwd ?? params.context.workspaceDir,
-+            workspaceDir: params.context.workspaceDir,
-+            ...(run.sessionKey ? { sessionKey: run.sessionKey } : {}),
-+            sessionId: run.sessionId,
-+            runId: run.runId,
-+            ...(run.trigger ? { trigger: run.trigger } : {}),
-+            ...(run.approvalReviewerDeviceId
-+              ? { approvalReviewerDeviceId: run.approvalReviewerDeviceId }
-+              : {}),
-+            ...(run.currentChannelId ? { channelId: run.currentChannelId } : {}),
-+            ...(Object.keys(requester).length > 0 ? { requester } : {}),
-+            turnSourceChannel: run.messageChannel ?? run.messageProvider,
-+            turnSourceTo: run.chatId ?? run.currentChannelId,
-+            turnSourceAccountId: run.agentAccountId,
-+            turnSourceThreadId: run.currentThreadTs,
-+            loopDetection: resolveToolLoopDetectionConfig({
-+              cfg: run.config,
-+              agentId: run.agentId,
-+            }),
-+          },
-+        });
-     try {
-       assertActive();
-     } catch {
-@@ -231,13 +252,25 @@ async function createPluginToolPermissionHandler(params: {
+diff --git a/src/agents/cli-runner.ts b/src/agents/cli-runner.ts
+index 3a49d3239..c342234bd 100644
+--- a/src/agents/cli-runner.ts
++++ b/src/agents/cli-runner.ts
+@@ -103,7 +103,7 @@ export async function isCliBindingFlushed(
+   sessionId: string | undefined,
+   provider: string | undefined,
+   workspaceDir?: string,
+-  options?: { skipTranscriptProbe?: boolean },
++  options?: { skipTranscriptProbe?: boolean; configDir?: string },
+ ): Promise<boolean> {
+   if (!provider || !isClaudeCliBackend(provider)) {
+     return true;
+@@ -120,7 +120,13 @@ export async function isCliBindingFlushed(
+     if (delayMs > 0) {
+       await sleep(delayMs);
      }
- 
-     const plan = resolveCliNativeToolApprovalPlan(permission);
--    if (plan === "deny") {
-+    if (permission.security === "deny" || (!nativePhase && plan === "deny")) {
-       return denyTool(
-         `OpenClaw exec policy denied native tool use (security=${permission.security}, ask=${permission.ask}).`,
-       );
-     }
-+    if (nativePhase === "pre-tool") {
-+      assertActive();
-+      if (request.toolCallId) {
-+        checkedCalls.set(request.toolCallId, inputKey(toolName, toolInput));
-+      }
-+      recordAdjustedParamsForToolCall(request.toolCallId, toolInput, run.runId);
-+      // The Claude bridge translates this into continuation, never permissionDecision: allow.
-+      return { behavior: "allow", updatedInput: toolInput };
-+    }
-     const currentGrants = getCliLiveSessionApprovalGrants(params.context) ?? grants;
--    if (plan === "allow" || (permission.ask !== "always" && currentGrants.has(toolName))) {
+-    if (await claudeCliSessionTranscriptHasContent({ sessionId, workspaceDir })) {
 +    if (
-+      nativePhase !== "permission" &&
-+      (plan === "allow" || (permission.ask !== "always" && currentGrants.has(toolName)))
++      await claudeCliSessionTranscriptHasContent({
++        sessionId,
++        workspaceDir,
++        configDir: options?.configDir,
++      })
 +    ) {
-       assertActive();
-       recordAdjustedParamsForToolCall(request.toolCallId, toolInput, run.runId);
-       return { behavior: "allow", updatedInput: toolInput };
-@@ -253,6 +286,9 @@ async function createPluginToolPermissionHandler(params: {
-         sessionKey: run.sessionKey,
-         agentId: run.agentId,
-         toolCallId: request.toolCallId,
-+        ...(run.approvalReviewerDeviceId
-+          ? { approvalReviewerDeviceIds: [run.approvalReviewerDeviceId] }
-+          : {}),
-         cwd: request.cwd,
-         fallbackCwd: params.context.cwd ?? params.context.workspaceDir,
-         bindingEnv: params.env,
-@@ -265,7 +301,7 @@ async function createPluginToolPermissionHandler(params: {
-         },
-         assertActive,
-         abortSignal: signal,
--        ask: permission.ask,
-+        ask: nativePhase === "permission" ? "always" : permission.ask,
-       });
-     } finally {
-       params.onPendingApproval(-1);
-@@ -574,6 +610,9 @@ export async function executePluginOwnedProcess(params: {
-     const started = await runWithAgentToolSourceExecutionScope(assertCurrent, async () => {
-       assertCurrent();
-       const execution = params.execute({
-+        ...(params.context.backendResolved.config.nativePermissionMode
-+          ? { nativePermissionMode: params.context.backendResolved.config.nativePermissionMode }
-+          : {}),
-         command,
-         argv0: params.executionArgv0,
-         args: executionArgs,
-@@ -679,11 +718,13 @@ export async function executePluginOwnedProcess(params: {
-           : {}),
-         // Warm transports retain their first turn's async context across plugin refreshes.
-         requestToolPermission: AsyncLocalStorage.bind(requestToolPermission),
--        requestUserInput: createPluginUserInputHandler({
--          context: params.context,
--          abortSignal: signal,
--          onPendingInput: updatePendingApproval,
--        }),
-+        requestUserInput: AsyncLocalStorage.bind(
-+          createPluginUserInputHandler({
-+            context: params.context,
-+            abortSignal: signal,
-+            onPendingInput: updatePendingApproval,
-+          }),
-+        ),
-       });
-       const executionIterator = execution[Symbol.asyncIterator]();
-       iterator = executionIterator;
+       return true;
+     }
+   }
+@@ -358,7 +364,9 @@ async function runPreparedCliAgentOwned(
+       resolveCliSessionId(context.reusableCliSession) ||
+       sessionBindingDisabled ||
+       !isClaudeCliBackend(params.provider) ||
+-      !(await isCliBindingFlushed(sessionId, params.provider, context.cwd ?? context.workspaceDir))
++      !(await isCliBindingFlushed(sessionId, params.provider, context.cwd ?? context.workspaceDir, {
++        configDir: context.backendResolved.config.env?.CLAUDE_CONFIG_DIR,
++      }))
+     ) {
+       return;
+     }
+@@ -586,7 +594,10 @@ async function runPreparedCliAgentOwned(
+               effectiveCliSessionId,
+               params.provider,
+               context.cwd ?? context.workspaceDir,
+-              { skipTranscriptProbe: acceptsCliLiveSession(context) },
++              {
++                skipTranscriptProbe: acceptsCliLiveSession(context),
++                configDir: context.backendResolved.config.env?.CLAUDE_CONFIG_DIR,
++              },
+             );
+         const pricedUsage = await buildCliAssistantTranscriptUsage({
+           runParams: params,
 diff --git a/src/agents/cli-runner/execution-env.profile.test.ts b/src/agents/cli-runner/execution-env.profile.test.ts
 new file mode 100644
-index 000000000..cafbe9ab5
+index 000000000..b956539c9
 --- /dev/null
 +++ b/src/agents/cli-runner/execution-env.profile.test.ts
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,22 @@
 +import { afterEach, expect, it, vi } from "vitest";
 +import { resolveCliChildEnv } from "./execution-env.js";
 +
-+const preserveKey = "OPENCLAW_LIVE_CLI_BACKEND_PRESERVE_ENV";
 +afterEach(() => vi.unstubAllEnvs());
 +
-+it.each([false, true])(
-+  "applies strict profile credential clearing=%s in the actual child environment",
-+  (strict) => {
-+    vi.stubEnv("ANTHROPIC_API_KEY", "synthetic-ambient-key");
-+    vi.stubEnv("NEUTRAL_CREDENTIAL", "synthetic-ambient-neutral");
-+    vi.stubEnv(preserveKey, "ANTHROPIC_API_KEY,NEUTRAL_CREDENTIAL");
-+    const { env } = resolveCliChildEnv({
-+      backend: {
-+        command: "claude",
-+        clearEnv: ["ANTHROPIC_API_KEY", "NEUTRAL_CREDENTIAL"],
-+        ...(strict ? { strictClearEnv: true as const } : {}),
-+      },
-+    });
-+    expect(env.ANTHROPIC_API_KEY).toBe(strict ? undefined : "synthetic-ambient-key");
-+    expect(env.NEUTRAL_CREDENTIAL).toBe(strict ? undefined : "synthetic-ambient-neutral");
-+  },
-+);
-+
-+it("retains explicit backend overrides after strict clearing but strips them for native-login-only runs", () => {
-+  vi.stubEnv("ANTHROPIC_API_KEY", "synthetic-ambient-key");
-+  vi.stubEnv(preserveKey, "ANTHROPIC_API_KEY");
-+  const prepared = {
-+    backend: {
-+      command: "claude",
-+      strictClearEnv: true as const,
-+      clearEnv: ["ANTHROPIC_API_KEY"],
-+      env: { ANTHROPIC_API_KEY: "synthetic-selected-key" },
-+    },
++it("keeps the dedicated login and OS plumbing while excluding unrelated service values", () => {
++  vi.stubEnv("FIXTURE_SERVICE_VALUE", "synthetic");
++  vi.stubEnv("OPENCLAW_CLI_BACKEND_PRESERVE_ENV", "FIXTURE_SERVICE_VALUE");
++  const backend = {
++    command: "claude",
++    cleanHostEnvironment: true as const,
++    env: { CLAUDE_CONFIG_DIR: "/fixture/login", DISABLE_UPDATES: "1" },
 +  };
-+  expect(resolveCliChildEnv(prepared).env.ANTHROPIC_API_KEY).toBe("synthetic-selected-key");
-+  expect(
-+    resolveCliChildEnv(prepared, { nativeAuthOnly: true }).env.ANTHROPIC_API_KEY,
-+  ).toBeUndefined();
-+});
-+
-+it("keeps selected-auth clearing authoritative without the strict profile option", () => {
-+  vi.stubEnv("ANTHROPIC_API_KEY", "synthetic-ambient-key");
-+  vi.stubEnv(preserveKey, "ANTHROPIC_API_KEY");
-+  const { env } = resolveCliChildEnv({
-+    backend: { command: "claude", clearEnv: ["ANTHROPIC_API_KEY"] },
-+    env: { CLAUDE_CODE_OAUTH_TOKEN: "synthetic-selected-token" },
-+  });
-+  expect(env.ANTHROPIC_API_KEY).toBeUndefined();
-+  expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe("synthetic-selected-token");
++  const { env } = resolveCliChildEnv({ backend }, { nativeAuthOnly: true });
++  expect(env.DISABLE_UPDATES).toBe("1");
++  expect(env.HOME).toBe(process.env.HOME);
++  expect(env.CLAUDE_CONFIG_DIR).toBe("/fixture/login");
++  expect(env.FIXTURE_SERVICE_VALUE).toBeUndefined();
++  expect(resolveCliChildEnv({ backend: { command: "other" } }).env.FIXTURE_SERVICE_VALUE).toBe(
++    "synthetic",
++  );
 +});
 diff --git a/src/agents/cli-runner/execution-env.ts b/src/agents/cli-runner/execution-env.ts
-index 013fe3a6b..db0651be3 100644
+index 84646aa85..55e262875 100644
 --- a/src/agents/cli-runner/execution-env.ts
 +++ b/src/agents/cli-runner/execution-env.ts
-@@ -77,7 +77,7 @@ export function resolveCliChildEnv(
-   const env = sanitizeHostExecEnv({ baseEnv: process.env, blockPathOverrides: true });
-   const preservedEnv = parseCliBackendPreserveEnv(process.env[CLI_BACKEND_PRESERVE_ENV]);
-   for (const key of clearEnv) {
--    if (!preservedEnv.has(key) || selectedClaudeClearEnv?.has(key)) {
-+    if (backend.strictClearEnv || !preservedEnv.has(key) || selectedClaudeClearEnv?.has(key)) {
-       delete env[key];
-     }
-   }
-diff --git a/src/agents/cli-runner/prepare.test.ts b/src/agents/cli-runner/prepare.test.ts
-index 45e9a4382..82d5fc39d 100644
---- a/src/agents/cli-runner/prepare.test.ts
-+++ b/src/agents/cli-runner/prepare.test.ts
-@@ -121,6 +121,7 @@ import {
- } from "../cli-session.js";
- import { readCodeModeSkill } from "../code-mode-skills.js";
- import { resetContextWindowCacheForTest } from "../context.test-support.js";
-+import { applyEmbeddedAttemptToolsAllow } from "../embedded-agent-runner/run/attempt-tool-construction-plan.js";
- import { createContextEngineLogicalTurnLease } from "../harness/context-engine-logical-turn.js";
- import { claimPendingAgentQuestionAnswerFromCaller } from "../harness/gateway-question.js";
- import { withQuestionGateway } from "../harness/gateway-question.test-support.js";
-@@ -136,6 +137,7 @@ import {
-   captureRoutingDecisionWork,
-   createModelRoutingTestAdmission,
- } from "../test-helpers/model-routing-decision-e2e-fixtures.js";
-+import { attachToolAllowlistIntersection } from "../tool-policy.js";
- import type { SystemAgentToolOptions } from "../tools/system-agent-tool.js";
- import { prepareCliBundleMcpCaptureAttempt, prepareCliBundleMcpConfig } from "./bundle-mcp.js";
- import { prepareClaudeCliSkillsPlugin } from "./claude-skills-plugin.js";
-@@ -4623,5 +4625,103 @@ describe("prepareCliRunContext", () => {
-       }
-     });
+@@ -75,8 +75,13 @@ export function resolveCliChildEnv(
+     Object.entries(backend.env ?? {}).filter(([key]) => !selectedClaudeClearEnv?.has(key)),
+   );
+   const backendEnv = { ...configuredBackendEnv, ...preparedBackendEnv };
++  const inherited = { ...process.env, ...defaults };
++  const hostPlumbing =
++    /^(?:PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|TMP|TEMP|LANG|LC_[A-Z_]+|TZ|TERM|COLORTERM|__CF_USER_TEXT_ENCODING)$/u;
+   const env = sanitizeHostExecEnv({
+-    baseEnv: { ...process.env, ...defaults },
++    baseEnv: backend.cleanHostEnvironment
++      ? Object.fromEntries(Object.entries(inherited).filter(([key]) => hostPlumbing.test(key)))
++      : inherited,
+     blockPathOverrides: true,
    });
-+
-+  it("carries the session-key-derived workspace owner into prepared params", async () => {
-+    const { dir } = fixture.session;
-+    const arthurWorkspace = path.join(dir, "workspace-arthur");
-+    const normalizeConfig = vi.fn((config: CliBackendPlugin["config"]) => config);
-+    setRawCliBackendForPrepareTest({ ...defaultTestCliBackend, normalizeConfig });
-+    const config = {
-+      agents: {
-+        ownership: "explicit",
-+        entries: {
-+          main: { workspace: path.join(dir, "workspace-main") },
-+          arthur: { workspace: arthurWorkspace },
-+        },
-+      },
-+    } satisfies OpenClawConfig;
-+    const context = await fixture.prepare({
-+      sessionKey: "agent:arthur:main",
-+      workspaceDir: arthurWorkspace,
-+      config,
-+    });
-+
-+    expect(normalizeConfig).toHaveBeenCalledWith(expect.any(Object), {
-+      backendId: "test-cli",
-+      agentId: "arthur",
-+      workspaceDir: arthurWorkspace,
-+      config,
-+    });
-+    expect(context.params.agentId).toBe("arthur");
-+    expect(context.workspaceDir).toBe(arthurWorkspace);
-+  });
-+
-+  it.each([
-+    { cap: undefined, expected: ["read", "write"] },
-+    {
-+      cap: undefined,
-+      availability: { native: ["Write"], openClaw: ["read", "exec"] },
-+      expected: ["read"],
-+    },
-+    { cap: ["*"], expected: ["read", "write"] },
-+    { cap: attachToolAllowlistIntersection(["*"], [["read"]]), expected: ["read"] },
-+    { cap: attachToolAllowlistIntersection(["*"], [[]]), expected: [] },
-+    {
-+      cap: undefined,
-+      availability: {
-+        native: ["Write"],
-+        openClaw: attachToolAllowlistIntersection(["read", "write"], [["read"]]),
-+      },
-+      expected: ["read"],
-+    },
-+    {
-+      cap: undefined,
-+      availability: {
-+        native: ["Write"],
-+        openClaw: attachToolAllowlistIntersection(["read", "write"], [[]]),
-+      },
-+      expected: [],
-+    },
-+    { cap: [], expected: [] },
-+    { cap: ["read"], expected: ["read"] },
-+    { cap: ["read", "exec"], expected: ["read"] },
-+  ])(
-+    "applies agent backend restrictions without widening caller cap $cap",
-+    async ({ cap, expected, ...testCase }) => {
-+      const resolveExecutionArgs = vi.fn((context: { baseArgs: readonly string[] }) => [
-+        ...context.baseArgs,
-+      ]);
-+      const project = vi.fn((scope: McpProjectionParams) => ({
-+        agentId: "main",
-+        tools: applyEmbeddedAttemptToolsAllow(
-+          ["read", "write", "exec"].map((name) => ({ name })),
-+          scope.context.toolsAllow,
-+        ),
-+      }));
-+      setRawCliBackendForPrepareTest({
-+        id: "selectable-cli",
-+        pluginId: "selectable-plugin",
-+        bundleMcp: false,
-+        nativeToolMode: "selectable",
-+        toolAvailabilityEnforcement: "execution-args",
-+        resolveExecutionArgs,
-+        config: {
-+          ...createJsonlStdinBackendConfig("selectable-cli"),
-+          toolsAllow: ["read", "write"],
-+        },
-+      });
-+      setCliRunnerPrepareTestDeps({
-+        resolveMcpLoopbackPolicyTools: project,
-+        resolveMcpLoopbackScopedTools: project,
-+      });
-+      const context = await fixture.prepare({
-+        provider: "selectable-cli",
-+        sessionKey: "agent:main:main",
-+        toolsAllow: cap,
-+        ...("availability" in testCase ? { cliToolAvailability: testCase.availability } : {}),
-+      });
-+      expect(context.params.cliToolAvailability).toEqual({ native: [], openClaw: expected });
-+    },
-+  );
- });
- /* oxlint-disable max-lines -- TODO: split this grandfathered oversized file. */
+   const preservedEnv = parseCliBackendPreserveEnv(process.env[CLI_BACKEND_PRESERVE_ENV]);
 diff --git a/src/agents/cli-runner/prepare.ts b/src/agents/cli-runner/prepare.ts
-index 74195c508..1c8ff5462 100644
+index cedf871dc..a0c8a9698 100644
 --- a/src/agents/cli-runner/prepare.ts
 +++ b/src/agents/cli-runner/prepare.ts
-@@ -1,3 +1,4 @@
-+import { intersectSessionEventToolsAllow } from "../../auto-reply/reply/session-event-target.js";
- import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
- import { uniqueStrings } from "@openclaw/normalization-core/string-normalization";
- import { messageToolOwnsVisibleReply } from "../../auto-reply/source-reply-delivery-mode.js";
-@@ -297,6 +298,7 @@ async function prepareCliRunContextWithinReadFence(
-   // config and managed process reuse must key from the resolved session owner.
-   const backendResolved = resolveCliBackendConfig(params.provider, params.config, {
-     agentId: workspaceResolution.agentId,
-+    workspaceDir,
-   });
-   if (!backendResolved) {
-     throw new Error(`Unknown CLI backend: ${params.provider}`);
-@@ -319,6 +321,26 @@ async function prepareCliRunContextWithinReadFence(
-     );
-     return prepared;
-   };
-+  // Retain every original caller restriction, including intersections carried on a wildcard.
-+  // Keep this policy through catalog construction, which can normalize its candidate names.
-+  const backendToolsAllow =
-+    backendResolved.config.toolsAllow === undefined
-+      ? undefined
-+      : intersectSessionEventToolsAllow(
-+          backendResolved.config.toolsAllow,
-+          params.toolsAllow,
-+          params.cliToolAvailability?.openClaw,
-+        );
-+  if (backendResolved.config.toolsAllow !== undefined) {
-+    if (!canEnforceExactToolAvailability) {
-+      throw new Error(`CLI backend ${backendResolved.id} cannot enforce its agent tool cap`);
-+    }
-+    if (params.cliToolAvailability !== undefined) {
-+      params = { ...params, cliToolAvailability: { ...params.cliToolAvailability, native: [] } };
-+    } else {
-+      params = { ...params, toolsAllow: backendToolsAllow };
-+    }
-+  }
-   const toolPolicy = await resolveCliRuntimeToolPolicy({
-     params,
-     policySessionKey,
-@@ -762,7 +784,9 @@ async function prepareCliRunContextWithinReadFence(
-       skipPreparation: skipsTurnPreparation,
-     });
-   const shouldMaterializeRuntimePolicy =
--    runtimeToolsAllowPolicy !== undefined && canUseGatewayTools && params.disableTools !== true;
-+    (runtimeToolsAllowPolicy !== undefined || backendResolved.config.toolsAllow !== undefined) &&
-+    canUseGatewayTools &&
-+    params.disableTools !== true;
-   const skillLibraryAuthoring: RunCliAgentParams["skillLibraryAuthoring"] =
-     resolveStableCliSkillAuthoring(
-       params.sessionKey,
-@@ -879,7 +903,7 @@ async function prepareCliRunContextWithinReadFence(
-   params = mcpProjection.params;
-   params.assertCurrent?.();
-   const hookFilteredProjectedTools = applyEmbeddedAttemptToolsAllow(
--    mcpProjection.tools,
-+    applyEmbeddedAttemptToolsAllow(mcpProjection.tools, backendToolsAllow),
-     promptBuildToolsAllow,
-   );
-   if (
-@@ -936,7 +960,7 @@ async function prepareCliRunContextWithinReadFence(
-   const codeModeEnabled = codeModePreview?.enabled === true;
-   const codeModePromptTools = codeModeEnabled ? codeModePreview.tools : projectedTools;
-   codeModePreview?.cleanup();
--  if (codeModeEnabled && params.cliToolAvailability) {
-+  if ((codeModeEnabled || backendToolsAllow !== undefined) && params.cliToolAvailability) {
-     params = {
-       ...params,
-       cliToolAvailability: {
-@@ -1236,6 +1260,7 @@ async function prepareCliRunContextWithinReadFence(
+@@ -1064,6 +1064,7 @@ async function prepareCliRunContextWithinReadFence(
      );
      cleanupPreparedResources = cleanupPreparedBackend;
      const prepareExecutionContext = {
@@ -1592,203 +233,175 @@ index 74195c508..1c8ff5462 100644
        config: params.config,
        workspaceDir,
        agentDir,
-diff --git a/src/agents/cli-runner/prepare.web-search.test.ts b/src/agents/cli-runner/prepare.web-search.test.ts
-index 53348a536..f03bf4d95 100644
---- a/src/agents/cli-runner/prepare.web-search.test.ts
-+++ b/src/agents/cli-runner/prepare.web-search.test.ts
-@@ -10,7 +10,7 @@ import {
- import type { CliBackendPlugin } from "../../plugins/cli-backend.types.js";
- import { loadBundledPluginFacade } from "../../test-utils/bundled-plugin-public-surface.js";
- import { resolveExecTarget } from "../bash-tools.exec-target.js";
--import { execSchema } from "../bash-tools.schemas.js";
-+import { createExecSchema } from "../bash-tools.schemas.js";
- import { testing as cliBackendsTesting } from "../cli-backends.test-support.js";
- import { createCliRunnerPrepareFixture } from "../cli-runner.test-helpers.js";
- import { mockCliMcpPreparation } from "./prepare-mcp.test-support.js";
-@@ -18,7 +18,9 @@ import { prepareCliRunContext } from "./prepare.js";
- import { resetCliRunnerPrepareTestDeps } from "./prepare.test-support.js";
- 
- const { buildAnthropicCliBackend } = await loadBundledPluginFacade<{
--  buildAnthropicCliBackend: () => CliBackendPlugin;
-+  buildAnthropicCliBackend: (options?: {
-+    resolveVersion?: () => Promise<string>;
-+  }) => CliBackendPlugin;
- }>({ pluginId: "anthropic", artifactBasename: "api.js" });
- 
- const searchTool = {
-@@ -36,20 +38,17 @@ function execTool(defaults: ExecTarget = {}) {
-   return {
-     ...searchTool,
-     name: "exec",
--    parameters: execSchema,
-+    parameters: createExecSchema(defaults),
-     execute: async (_id: string, params: unknown) => {
--      if (defaults.host !== "node") {
--        throw new Error("Gateway-local execution is forbidden in this node-only proof");
--      }
--      // Keep the real exec target policy while recording the final node dispatch.
--      resolveExecTarget({
-+      // Keep the real target policy while recording the selected dispatch.
-+      const target = resolveExecTarget({
-         configuredTarget: defaults.host,
-         requestedTarget: (params as { host?: "gateway" | "node" | "sandbox" }).host,
-         sandboxAvailable: false,
-         elevatedRequested: false,
-       });
-       nodeExecution(defaults, params);
--      return { content: [{ type: "text", text: "node execution" }] };
-+      return { content: [{ type: "text", text: `${target.effectiveHost} execution` }] };
-     },
-   };
- }
-@@ -86,7 +85,12 @@ beforeEach(() => {
-   nodeConnected = true;
-   cliBackendsTesting.setDepsForTest({
-     resolvePluginSetupCliBackend: () => undefined,
--    resolveRuntimeCliBackends: () => [{ ...buildAnthropicCliBackend(), pluginId: "anthropic" }],
-+    resolveRuntimeCliBackends: () => [
-+      {
-+        ...buildAnthropicCliBackend({ resolveVersion: async () => "2.1.301" }),
-+        pluginId: "anthropic",
-+      },
-+    ],
-   });
-   ({ mint: mintGrant } = mockCliMcpPreparation({
-     activateMcpLoopbackClientGrantCapture: () => ({ captureNativeToolAuthority: nativeAuthority }),
+@@ -1282,6 +1283,7 @@ async function prepareCliRunContextWithinReadFence(
+       !(await claudeCliSessionTranscriptHasContent({
+         sessionId: candidateClaudeCliSessionId,
+         workspaceDir: cwd,
++        configDir: backendResolved.config.env?.CLAUDE_CONFIG_DIR,
+       }));
+     const managedClaudeLiveSessionGeneration =
+       claudeCliTranscriptMissing &&
+@@ -1303,6 +1305,7 @@ async function prepareCliRunContextWithinReadFence(
+       (await claudeCliSessionTranscriptHasOrphanedToolUse({
+         sessionId: candidateClaudeCliSessionId,
+         workspaceDir: cwd,
++        configDir: backendResolved.config.env?.CLAUDE_CONFIG_DIR,
+       }));
+     const claudeCliInvalidatedReason: "missing-transcript" | "orphaned-tool-use" | undefined =
+       claudeCliTranscriptMissing && !hasManagedClaudeLiveSession
 diff --git a/src/agents/command/attempt-execution.helpers.ts b/src/agents/command/attempt-execution.helpers.ts
-index 605f4e071..663c19319 100644
+index ac9d286d9..9ea0ce2fc 100644
 --- a/src/agents/command/attempt-execution.helpers.ts
 +++ b/src/agents/command/attempt-execution.helpers.ts
-@@ -348,6 +348,7 @@ function formatFallbackTurns(
- export async function buildClaudeCliFallbackContextPrelude(params: {
-   cliSessionId: string | undefined;
+@@ -138,6 +138,7 @@ function claudeCliSessionTranscriptPath(params: {
+   sessionId: string | undefined;
+   workspaceDir: string | undefined;
    homeDir?: string;
 +  configDir?: string;
+ }): string | null {
+   const sessionId = normalizeClaudeCliSessionId(params.sessionId);
+   if (!sessionId) {
+@@ -151,6 +152,7 @@ function claudeCliSessionTranscriptPath(params: {
+     resolveClaudeCliProjectDirForWorkspace({
+       workspaceDir,
+       homeDir: params.homeDir,
++      configDir: params.configDir,
+     }),
+     `${sessionId}.jsonl`,
+   );
+@@ -350,12 +352,16 @@ function formatFallbackTurns(
+ /** Prefer the harvested summary, then retain recent turns within the fallback prompt budget. */
+ export async function buildClaudeCliFallbackContextPrelude(params: {
+   cliSessionId: string | undefined;
++  projectsDir?: string;
  }): Promise<string> {
    const sessionId = params.cliSessionId?.trim();
    if (!sessionId) {
-@@ -356,6 +357,7 @@ export async function buildClaudeCliFallbackContextPrelude(params: {
-   const seed = await readClaudeCliFallbackSeed({
-     cliSessionId: sessionId,
-     homeDir: params.homeDir,
-+    configDir: params.configDir,
-   });
+     return "";
+   }
+-  const seed = await readClaudeCliFallbackSeed({ cliSessionId: sessionId });
++  const seed = await readClaudeCliFallbackSeed({
++    cliSessionId: sessionId,
++    projectsDir: params.projectsDir,
++  });
    if (!seed) {
      return "";
+   }
+diff --git a/src/agents/command/attempt-execution.test.ts b/src/agents/command/attempt-execution.test.ts
+index e716c01f7..a114ce589 100644
+--- a/src/agents/command/attempt-execution.test.ts
++++ b/src/agents/command/attempt-execution.test.ts
+@@ -228,6 +228,21 @@ describe("Claude CLI transcript probes", () => {
+     expect(await probe("summary-fork")).toBe(true);
+   });
+ 
++  it("does not borrow a matching native session from another config directory", async () => {
++    const sessionId = "shared-session";
++    await writeJsonlSession(sessionId, [message("assistant", "other login")]);
++    const configDir = path.join(tmpDir, "dedicated");
++    const params = { sessionId, workspaceDir, homeDir: tmpDir, configDir };
++    expect(await claudeCliSessionTranscriptHasContent(params)).toBe(false);
++    const project = resolveClaudeCliProjectDirForWorkspace(params);
++    await fs.mkdir(project, { recursive: true });
++    await fs.writeFile(
++      path.join(project, sessionId + ".jsonl"),
++      JSON.stringify(message("assistant", "own login")) + "\n",
++    );
++    expect(await claudeCliSessionTranscriptHasContent(params)).toBe(true);
++  });
++
+   const GRACE_MS = 250;
+ 
+   it("returns false when workspaceDir is missing (path cannot be computed)", async () => {
 diff --git a/src/agents/command/attempt-execution.ts b/src/agents/command/attempt-execution.ts
-index 5af0f2c75..f2b980a4d 100644
+index 356860955..c50f38c88 100644
 --- a/src/agents/command/attempt-execution.ts
 +++ b/src/agents/command/attempt-execution.ts
-@@ -1,3 +1,4 @@
-+import { resolveConfiguredClaudeCliConfigDir } from "./claude-cli-project-dir.js";
- import { sanitizeForLog } from "../../../packages/terminal-core/src/ansi.js";
- import {
-   readChannelSourceTurnId,
-@@ -168,6 +169,7 @@ export async function runAgentAttempt(params: AgentAttemptParams) {
+@@ -79,6 +79,10 @@ import type { AgentAttemptParams } from "./attempt-execution.types.js";
+ import { buildCommonCommandRunParams, publishCliStartOnExecution } from "./attempt-run-params.js";
+ import { assertSandboxedDelegatedChildNotCli } from "./attempt-sandbox-cli-admission.js";
+ import { buildCommandAttemptToolContext } from "./attempt-tool-context.js";
++import {
++  resolveClaudeCliOwnerConfigDir,
++  resolveClaudeCliOwnerProjectsDir,
++} from "./claude-cli-owner-directory.js";
+ 
+ const log = createSubsystemLogger("agents/agent-command");
+ 
+@@ -167,6 +171,7 @@ export async function runAgentAttempt(params: AgentAttemptParams) {
+     isClaudeCliProvider(params.originalProvider) &&
      !isClaudeCliProvider(params.providerOverride)
        ? await buildClaudeCliFallbackContextPrelude({
++          projectsDir: resolveClaudeCliOwnerProjectsDir(params.cfg, params.sessionAgentId),
            cliSessionId: getCliSessionBinding(params.sessionEntry, "claude-cli")?.sessionId,
-+          configDir: resolveConfiguredClaudeCliConfigDir(params.cfg, params.sessionAgentId),
          })
        : "";
-   const resolvedPrompt = resolveFallbackRetryPrompt({
-@@ -430,6 +432,7 @@ export async function runAgentAttempt(params: AgentAttemptParams) {
+@@ -442,6 +447,7 @@ export async function runAgentAttempt(params: AgentAttemptParams) {
              (await claudeCliSessionTranscriptHasContent({
                sessionId: cliSessionBinding.sessionId,
                workspaceDir: cliProcessCwd,
-+              configDir: resolveConfiguredClaudeCliConfigDir(params.cfg, params.sessionAgentId),
++              configDir: resolveClaudeCliOwnerConfigDir(params.cfg, params.sessionAgentId),
              }))
            ) {
              return;
-diff --git a/src/agents/command/claude-cli-project-dir.test.ts b/src/agents/command/claude-cli-project-dir.test.ts
-index 8fd99f3d5..39fdb21e8 100644
---- a/src/agents/command/claude-cli-project-dir.test.ts
-+++ b/src/agents/command/claude-cli-project-dir.test.ts
-@@ -6,7 +6,10 @@ import {
-   claudeCliSessionTranscriptHasContent,
-   claudeCliSessionTranscriptHasOrphanedToolUse,
- } from "./attempt-execution.helpers.js";
--import { resolveClaudeCliProjectDirForWorkspace } from "./claude-cli-project-dir.js";
-+import {
-+  resolveClaudeCliProjectDirForWorkspace,
-+  resolveClaudeCliProjectsDir,
-+} from "./claude-cli-project-dir.js";
- 
- let root: string;
- beforeEach(async () => {
-@@ -31,7 +34,7 @@ it.each(["environment", "backend"])(
-       workspaceDir = root;
-     if (binding === "environment") vi.stubEnv("CLAUDE_CONFIG_DIR", configDir);
-     else vi.stubEnv("CLAUDE_CONFIG_DIR", path.join(root, "other-account"));
--    const params = { workspaceDir, homeDir: root, ...(binding === "backend" ? { configDir } : {}) };
-+    const params = { workspaceDir, ...(binding === "backend" ? { homeDir: root, configDir } : {}) };
-     const canonical = await fs.realpath(workspaceDir);
-     const project = path.join(
-       configDir,
-@@ -97,3 +100,21 @@ it.each([
-     path.join(root, "projects", key),
-   );
- });
+diff --git a/src/agents/command/claude-cli-owner-directory.ts b/src/agents/command/claude-cli-owner-directory.ts
+new file mode 100644
+index 000000000..a51dbeaf6
+--- /dev/null
++++ b/src/agents/command/claude-cli-owner-directory.ts
+@@ -0,0 +1,29 @@
++import { getCliSessionBinding } from "../../config/sessions/cli-session-binding.js";
++import type { OpenClawConfig } from "../../config/types.js";
++import { resolveCliBackendConfig } from "../cli-backends.js";
++import { resolveClaudeCliProjectsDir } from "./claude-cli-project-dir.js";
 +
-+it("scopes offline reads to the explicit home instead of an ambient account", () => {
-+  vi.stubEnv("CLAUDE_CONFIG_DIR", path.join(root, "ambient-account"));
-+  expect(resolveClaudeCliProjectsDir(root)).toBe(path.join(root, ".claude", "projects"));
-+  expect(resolveClaudeCliProjectsDir(root, path.join(root, "selected-account"))).toBe(
-+    path.join(root, "selected-account", "projects"),
-+  );
-+});
-+
-+it("normalizes explicit account and offline-home paths to NFC", () => {
-+  const decomposed = path.join(root, "caf" + "e\u0301");
-+  expect(resolveClaudeCliProjectsDir(decomposed)).toBe(
-+    path.join(decomposed.normalize("NFC"), ".claude", "projects"),
-+  );
-+  expect(resolveClaudeCliProjectsDir(root, decomposed)).toBe(
-+    path.join(decomposed.normalize("NFC"), "projects"),
-+  );
-+});
-diff --git a/src/agents/command/claude-cli-project-dir.ts b/src/agents/command/claude-cli-project-dir.ts
-index 0a8f256ba..e3137f028 100644
---- a/src/agents/command/claude-cli-project-dir.ts
-+++ b/src/agents/command/claude-cli-project-dir.ts
-@@ -3,11 +3,34 @@ import os from "node:os";
- import path from "node:path";
- import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
- 
-+import type { OpenClawConfig } from "../../config/types.openclaw.js";
-+
-+/** Match the opt-in profile's native login directory; other backends keep defaults. */
-+export function resolveConfiguredClaudeCliConfigDir(
-+  cfg: OpenClawConfig,
-+  agentId: string,
-+): string | undefined {
-+  const settings = cfg.plugins?.entries?.anthropic?.config;
-+  const profiles = settings?.cliProfiles;
-+  if (!profiles || typeof profiles !== "object" || !Object.hasOwn(profiles, agentId)) {
-+    return undefined;
-+  }
-+  const value = settings?.cliConfigDir;
-+  if (typeof value !== "string" || !value) return undefined;
-+  const expanded = value.startsWith("~/") ? path.join(os.homedir(), value.slice(2)) : value;
-+  if (!path.isAbsolute(expanded)) {
-+    throw new Error("Claude profile config directory must be absolute");
-+  }
-+  return path.resolve(expanded);
++/** Resolve history against the same backend configuration as the session owner’s CLI. */
++export function resolveClaudeCliOwnerConfigDir(
++  config: OpenClawConfig,
++  agentId: string | undefined,
++) {
++  return resolveCliBackendConfig("claude-cli", config, { agentId })?.config.env?.CLAUDE_CONFIG_DIR;
 +}
 +
++export function resolveClaudeCliOwnerProjectsDir(
++  config: OpenClawConfig,
++  agentId: string | undefined,
++) {
++  return resolveClaudeCliProjectsDir(undefined, resolveClaudeCliOwnerConfigDir(config, agentId));
++}
++
++export function resolveBoundClaudeCliProjectsDir(
++  config: OpenClawConfig,
++  agentId: string | undefined,
++  entry: Parameters<typeof getCliSessionBinding>[0],
++) {
++  return getCliSessionBinding(entry, "claude-cli")?.sessionId
++    ? resolveClaudeCliOwnerProjectsDir(config, agentId)
++    : undefined;
++}
+diff --git a/src/agents/command/claude-cli-project-dir.ts b/src/agents/command/claude-cli-project-dir.ts
+index 9854fd4ce..fc304b377 100644
+--- a/src/agents/command/claude-cli-project-dir.ts
++++ b/src/agents/command/claude-cli-project-dir.ts
+@@ -5,9 +5,11 @@ import { normalizeOptionalString } from "@openclaw/normalization-core/string-coe
+ 
  const MAX_SANITIZED_PROJECT_LENGTH = 200;
  
 -export function resolveClaudeCliProjectsDir(homeDir?: string): string {
-+export function resolveClaudeCliProjectsDir(homeDir?: string, explicitConfigDir?: string): string {
++export function resolveClaudeCliProjectsDir(homeDir?: string, configDirOverride?: string): string {
    // An explicit home scopes offline reads; ordinary runs share Claude's selected config root.
 -  const configuredDir = homeDir === undefined ? process.env.CLAUDE_CONFIG_DIR?.trim() : undefined;
 +  const configuredDir =
-+    explicitConfigDir?.trim() ??
++    configDirOverride ??
 +    (homeDir === undefined ? process.env.CLAUDE_CONFIG_DIR?.trim() : undefined);
    const configDir = configuredDir
      ? path.resolve(configuredDir)
      : path.join(normalizeOptionalString(homeDir) || process.env.HOME || os.homedir(), ".claude");
-@@ -51,7 +74,7 @@ export function resolveClaudeCliProjectDirForWorkspace(params: {
+@@ -46,10 +48,11 @@ function canonicalizeWorkspaceDir(workspaceDir: string): string {
+ export function resolveClaudeCliProjectDirForWorkspace(params: {
+   workspaceDir: string;
+   homeDir?: string;
++  configDir?: string;
  }): string {
    const canonicalWorkspaceDir = canonicalizeWorkspaceDir(params.workspaceDir);
    return path.join(
@@ -1797,372 +410,119 @@ index 0a8f256ba..e3137f028 100644
      sanitizeClaudeCliProjectKey(canonicalWorkspaceDir),
    );
  }
-diff --git a/src/agents/exec-defaults.test.ts b/src/agents/exec-defaults.test.ts
-index beb51452b..4d82a7edf 100644
---- a/src/agents/exec-defaults.test.ts
-+++ b/src/agents/exec-defaults.test.ts
-@@ -247,4 +247,27 @@ describe("resolveExecDefaults", () => {
-       }),
-     ).toEqual({ canExec: false });
-   });
+diff --git a/src/agents/tools/embedded-gateway-stub.runtime.ts b/src/agents/tools/embedded-gateway-stub.runtime.ts
+index b0aa73585..904fad3b2 100644
+--- a/src/agents/tools/embedded-gateway-stub.runtime.ts
++++ b/src/agents/tools/embedded-gateway-stub.runtime.ts
+@@ -24,3 +24,5 @@ export { resolveRequestedSessionAgentId } from "../../gateway/session-request-ag
+ export { withReadySessionRows } from "../../gateway/session-row-prepared-read.js";
+ export { prepareProjectedSessionPresentation } from "../../gateway/session-row-presentation.js";
+ export type { SessionsListResult } from "../../gateway/session-utils.types.js";
 +
-+  it("lets native permission evaluation set a baseline without changing sandbox exec defaults", () => {
-+    const cfg = withDefaultAgent({ tools: { exec: { host: "auto" } } });
-+    const params = { cfg, sandboxAvailable: true };
-+    expect(resolveExecDefaults(params).security).toBe("deny");
-+    expect(resolveExecDefaults({ ...params, defaultSecurity: "full" }).security).toBe("full");
-+    for (const policy of [
-+      { ...cfg, tools: { exec: { security: "deny" as const } } },
-+      { ...cfg, agents: { entries: { main: { tools: { exec: { security: "deny" as const } } } } } },
-+    ]) {
-+      expect(
-+        resolveExecDefaults({ ...params, cfg: policy, agentId: "main", defaultSecurity: "full" })
-+          .security,
-+      ).toBe("deny");
-+    }
-+    expect(
-+      resolveExecDefaults({
-+        ...params,
-+        defaultSecurity: "full",
-+        execOverrides: { security: "deny" },
-+      }).security,
-+    ).toBe("deny");
-+  });
- });
-diff --git a/src/agents/exec-defaults.ts b/src/agents/exec-defaults.ts
-index 69d033810..c5c53795e 100644
---- a/src/agents/exec-defaults.ts
-+++ b/src/agents/exec-defaults.ts
-@@ -117,6 +117,8 @@ export type ResolveExecDefaultsParams = {
-   /** Resolve agents.defaults/tools.exec without applying any roster entry override. */
-   scope?: { kind: "defaults" };
-   sandboxAvailable?: boolean;
-+  /** Native harness permission checks can supply a baseline without overriding policy. */
-+  defaultSecurity?: ExecSecurity;
-   elevatedRequested?: boolean;
- };
- 
-@@ -168,7 +170,8 @@ export function prepareExecDefaults(
-     sandboxAvailable,
-     sandboxRequired,
-   });
--  const defaultSecurity = resolved.effectiveHost === "sandbox" ? "deny" : "full";
-+  const defaultSecurity =
-+    params.defaultSecurity ?? (resolved.effectiveHost === "sandbox" ? "deny" : "full");
-   const sessionPermissionPolicy = params.sessionEntry?.permissionMode
-     ? resolveSessionPermissionExecPolicy(
-         { mode: params.sessionEntry.permissionMode },
++export { resolveBoundClaudeCliProjectsDir } from "../command/claude-cli-owner-directory.js";
 diff --git a/src/agents/tools/embedded-gateway-stub.ts b/src/agents/tools/embedded-gateway-stub.ts
-index e3917da53..40ed3fd28 100644
+index 54f7d5bc3..bdd149821 100644
 --- a/src/agents/tools/embedded-gateway-stub.ts
 +++ b/src/agents/tools/embedded-gateway-stub.ts
-@@ -7,6 +7,7 @@ import type { CallGatewayOptions } from "../../gateway/call.js";
- import type { SessionRowProjection } from "../../gateway/session-row-projection.js";
- import { parseAgentSessionKey, scopeLegacySessionKeyToAgent } from "../../routing/session-key.js";
- import { createLazyPromise } from "../../shared/lazy-promise.js";
-+import { resolveConfiguredClaudeCliConfigDir } from "../command/claude-cli-project-dir.js";
- import {
-   readNonNegativeIntegerParam,
-   readPositiveIntegerParam,
-@@ -219,6 +220,9 @@ async function handleChatHistory(params: Record<string, unknown>) {
-   const effectiveMaxChars = rt.resolveEffectiveChatHistoryMaxChars();
+@@ -270,6 +270,7 @@ async function handleChatHistory(params: Record<string, unknown>) {
+   );
    const pageParams = {
      entry: historyEntry,
-+    ...(resolveConfiguredClaudeCliConfigDir(cfg, sessionAgentId)
-+      ? { claudeConfigDir: resolveConfiguredClaudeCliConfigDir(cfg, sessionAgentId) }
-+      : {}),
-     provider: resolvedSessionModel.provider,
++    cliHistoryProjectsDir: rt.resolveBoundClaudeCliProjectsDir(cfg, sessionAgentId, historyEntry),
+     provider: resolvedSessionModel?.provider,
      sessionId,
      storePath,
 diff --git a/src/commands/doctor-claude-cli.ts b/src/commands/doctor-claude-cli.ts
-index 947c2e59d..bf1c6df8c 100644
+index 947c2e59d..12436546f 100644
 --- a/src/commands/doctor-claude-cli.ts
 +++ b/src/commands/doctor-claude-cli.ts
-@@ -13,6 +13,7 @@ import {
-   tryResolveDefaultAgentId,
- } from "../agents/agent-scope-config.js";
- import { resolveCliBackendConfig } from "../agents/cli-backends.js";
-+import { resolveConfiguredClaudeCliConfigDir } from "../agents/command/claude-cli-project-dir.js";
- import { resolveClaudeCliProjectDirForWorkspace } from "../agents/command/claude-cli-project-dir.js";
- import { formatCliCommand } from "../cli/command-format.js";
- import type { OpenClawConfig } from "../config/types.openclaw.js";
-@@ -116,6 +117,7 @@ export function noteClaudeCliHealth(
+@@ -116,6 +116,8 @@ export function noteClaudeCliHealth(
          : resolveAgentWorkspaceDir(cfg, agentId, env);
      const projectDir = resolveClaudeCliProjectDirForWorkspace({
        workspaceDir,
-+      configDir: resolveConfiguredClaudeCliConfigDir(cfg, agentId),
++      configDir: resolveCliBackendConfig(CLAUDE_CLI_PROVIDER, cfg, { agentId })?.config.env
++        ?.CLAUDE_CONFIG_DIR,
      });
      return {
        agentId,
-diff --git a/src/config/sessions/session-history-types.ts b/src/config/sessions/session-history-types.ts
-index dffada263..6887c1856 100644
---- a/src/config/sessions/session-history-types.ts
-+++ b/src/config/sessions/session-history-types.ts
-@@ -114,6 +114,7 @@ export type ChatHistoryPageParams = {
-   pageCursor?: ChatHistoryPageCursor;
-   ignoreCliSessionImports?: boolean;
-   cliHistoryHomeDir?: string;
-+  claudeConfigDir?: string;
- };
- 
- type SessionHistoryTranscriptMeta = {
-diff --git a/src/gateway/cli-session-history.claude-snapshot.ts b/src/gateway/cli-session-history.claude-snapshot.ts
-index 4765a2756..ba35a8721 100644
---- a/src/gateway/cli-session-history.claude-snapshot.ts
-+++ b/src/gateway/cli-session-history.claude-snapshot.ts
-@@ -22,6 +22,7 @@ type Message = Record<string, unknown>;
- export type ClaudeCliHistoryParams = {
-   cliSessionId: string;
-   homeDir?: string;
-+  configDir?: string;
-   localSessionId?: string;
-   reseedReceipt?: CliSessionReseedReceipt;
- };
-diff --git a/src/gateway/cli-session-history.claude.ts b/src/gateway/cli-session-history.claude.ts
-index 429044fc4..5461485d4 100644
---- a/src/gateway/cli-session-history.claude.ts
-+++ b/src/gateway/cli-session-history.claude.ts
-@@ -457,12 +457,13 @@ export function parseClaudeCliHistoryEntry(
- export async function resolveClaudeCliSessionFilePathAsync(params: {
-   cliSessionId: string;
-   homeDir?: string;
-+  configDir?: string;
- }): Promise<string | undefined> {
-   const sessionId = normalizeClaudeCliSessionId(params.cliSessionId);
-   if (!sessionId) {
-     return undefined;
-   }
--  const projectsDir = resolveClaudeCliProjectsDir(params.homeDir);
-+  const projectsDir = resolveClaudeCliProjectsDir(params.homeDir, params.configDir);
-   let projectEntries: fs.Dirent[];
-   try {
-     projectEntries = await fs.promises.readdir(projectsDir, { withFileTypes: true });
-@@ -509,6 +510,7 @@ export type ClaudeCliFallbackSeed = {
- export async function readClaudeCliFallbackSeed(params: {
-   cliSessionId: string;
-   homeDir?: string;
-+  configDir?: string;
- }): Promise<ClaudeCliFallbackSeed | undefined> {
-   const filePath = await resolveClaudeCliSessionFilePathAsync(params);
-   if (!filePath) {
-diff --git a/src/gateway/cli-session-history.profile-dir.test.ts b/src/gateway/cli-session-history.profile-dir.test.ts
-new file mode 100644
-index 000000000..43f24ddff
---- /dev/null
-+++ b/src/gateway/cli-session-history.profile-dir.test.ts
-@@ -0,0 +1,154 @@
-+import fs from "node:fs/promises";
-+import os from "node:os";
-+import path from "node:path";
-+import { afterEach, beforeEach, describe, expect, it } from "vitest";
-+import { claudeCliSessionTranscriptHasContent } from "../agents/command/attempt-execution.helpers.js";
-+import {
-+  resolveClaudeCliProjectDirForWorkspace,
-+  resolveConfiguredClaudeCliConfigDir,
-+} from "../agents/command/claude-cli-project-dir.js";
-+import {
-+  resolveClaudeCliHistorySource,
-+  visitClaudeCliSessionMessages,
-+} from "./cli-session-history.claude-snapshot.js";
-+import type { ClaudeCliHistoryParams } from "./cli-session-history.claude-snapshot.js";
-+async function readProfileHistory(params: ClaudeCliHistoryParams) {
-+  const source = await resolveClaudeCliHistorySource(params);
-+  const messages: Record<string, unknown>[] = [];
-+  if (source)
-+    await visitClaudeCliSessionMessages(
-+      source[0],
-+      params,
-+      (message) => messages.push(message),
-+      source[2],
-+    );
-+  return messages;
-+}
-+import { readClaudeCliFallbackSeed } from "./cli-session-history.claude.js";
-+
-+describe("dedicated Claude profile transcript directory", () => {
-+  let homeDir: string, configDir: string, workspaceDir: string;
-+  const cliSessionId = "synthetic-profile-session";
-+  beforeEach(async () => {
-+    homeDir = await fs.mkdtemp(path.join(os.tmpdir(), "claude-profile-history-"));
-+    configDir = path.join(homeDir, "dedicated");
-+    workspaceDir = path.join(homeDir, "workspace");
-+    await fs.mkdir(workspaceDir);
-+  });
-+  afterEach(async () => {
-+    await fs.rm(homeDir, { recursive: true, force: true });
-+  });
-+  async function write(marker: string, directory?: string) {
-+    const root = resolveClaudeCliProjectDirForWorkspace({
-+      workspaceDir,
-+      homeDir,
-+      configDir: directory,
-+    });
-+    await fs.mkdir(root, { recursive: true });
-+    const events = [
-+      { type: "user", uuid: "user-1", message: { role: "user", content: marker } },
-+      {
-+        type: "assistant",
-+        uuid: "assistant-1",
-+        message: {
-+          role: "assistant",
-+          model: "synthetic-model",
-+          content: [
-+            {
-+              type: "tool_use",
-+              id: "write-1",
-+              name: "Write",
-+              input: { file_path: "/synthetic/file", content: marker },
-+            },
-+          ],
-+        },
-+      },
-+      {
-+        type: "user",
-+        uuid: "result-1",
-+        message: {
-+          role: "user",
-+          content: [
-+            { type: "tool_result", tool_use_id: "write-1", content: "Created synthetic file" },
-+          ],
-+        },
-+      },
-+      {
-+        type: "assistant",
-+        uuid: "assistant-2",
-+        message: {
-+          role: "assistant",
-+          model: "synthetic-model",
-+          content: [{ type: "text", text: marker }],
-+        },
-+      },
-+    ];
-+    await fs.writeFile(
-+      path.join(root, cliSessionId + ".jsonl"),
-+      events.map((e) => JSON.stringify(e)).join("\n"),
-+    );
-+  }
-+  it("keeps default and dedicated histories separate even when session ids collide", async () => {
-+    await write("DEFAULT_HISTORY");
-+    await write("DEDICATED_HISTORY", configDir);
-+    const params = { cliSessionId, homeDir, configDir };
-+    for (const messages of [await readProfileHistory(params)]) {
-+      expect(JSON.stringify(messages)).toContain("DEDICATED_HISTORY");
-+      expect(JSON.stringify(messages)).not.toContain("DEFAULT_HISTORY");
-+      expect(JSON.stringify(messages)).toContain('"name":"Write"');
-+      expect(JSON.stringify(messages)).toContain("Created synthetic file");
-+    }
-+    expect(JSON.stringify(await readProfileHistory({ cliSessionId, homeDir }))).toContain(
-+      "DEFAULT_HISTORY",
-+    );
-+    expect(JSON.stringify(await readClaudeCliFallbackSeed(params))).toContain("DEDICATED_HISTORY");
-+    expect(JSON.stringify(await readClaudeCliFallbackSeed(params))).not.toContain(
-+      "DEFAULT_HISTORY",
-+    );
-+  });
-+  it("cold-resume probe finds the dedicated transcript without searching another account directory", async () => {
-+    await write("DEDICATED_HISTORY", configDir);
-+    expect(
-+      await claudeCliSessionTranscriptHasContent({
-+        sessionId: cliSessionId,
-+        workspaceDir,
-+        homeDir,
-+        configDir,
-+      }),
-+    ).toBe(true);
-+    expect(
-+      await claudeCliSessionTranscriptHasContent({
-+        sessionId: cliSessionId,
-+        workspaceDir,
-+        homeDir,
-+      }),
-+    ).toBe(false);
-+    expect(
-+      await readProfileHistory({
-+        cliSessionId,
-+        homeDir,
-+        configDir: path.join(homeDir, "other-account"),
-+      }),
-+    ).toEqual([]);
-+    expect(await readProfileHistory({ cliSessionId: "other-session", homeDir, configDir })).toEqual(
-+      [],
-+    );
-+    expect(
-+      await readProfileHistory({ cliSessionId: "../" + cliSessionId, homeDir, configDir }),
-+    ).toEqual([]);
-+  });
-+  it("only opted-in agents resolve the dedicated profile directory", () => {
-+    const config = {
-+      plugins: {
-+        entries: {
-+          anthropic: {
-+            config: { cliConfigDir: configDir, cliProfiles: { main: { mode: "workspace" } } },
-+          },
-+        },
-+      },
-+    };
-+    expect(resolveConfiguredClaudeCliConfigDir(config, "main")).toBe(configDir);
-+    expect(resolveConfiguredClaudeCliConfigDir(config, "other")).toBeUndefined();
-+    expect(resolveConfiguredClaudeCliConfigDir({}, "main")).toBeUndefined();
-+  });
-+});
-diff --git a/src/gateway/cli-session-history.ts b/src/gateway/cli-session-history.ts
-index e975beb67..bf65a1192 100644
---- a/src/gateway/cli-session-history.ts
-+++ b/src/gateway/cli-session-history.ts
-@@ -117,6 +117,7 @@ export async function prepareCliSessionHistoryReader(
-   const native = {
-     cliSessionId: binding.sessionId,
-     homeDir: params.cliHistoryHomeDir,
-+    configDir: params.claudeConfigDir,
-     localSessionId: params.sessionId,
-     reseedReceipt: binding.reseedReceipt,
-   };
 diff --git a/src/gateway/server-methods/chat-history-handler.ts b/src/gateway/server-methods/chat-history-handler.ts
-index 955152008..16c233732 100644
+index 793e22254..fd977f12c 100644
 --- a/src/gateway/server-methods/chat-history-handler.ts
 +++ b/src/gateway/server-methods/chat-history-handler.ts
 @@ -11,6 +11,7 @@ import {
  import type { ChatHistoryParams } from "../../../packages/gateway-protocol/src/schema/logs-chat.js";
  import { readAcpSessionMetaForEntries } from "../../acp/runtime/session-meta-readonly.js";
  import { resolveAgentConfig, resolveAgentVerboseDefault } from "../../agents/agent-scope.js";
-+import { resolveConfiguredClaudeCliConfigDir } from "../../agents/command/claude-cli-project-dir.js";
- import { findModelCatalogEntry } from "../../agents/model-catalog.js";
++import { resolveBoundClaudeCliProjectsDir } from "../../agents/command/claude-cli-owner-directory.js";
+ import { findModelCatalogEntry } from "../../agents/model-catalog-lookup.js";
  import { resolveConfiguredThinkingDefault } from "../../agents/model-thinking-default.js";
  import {
-@@ -254,6 +255,7 @@ export async function handleChatHistoryRequest({
+@@ -251,6 +252,11 @@ export async function handleChatHistoryRequest({
                      deflateResponse,
                      includePluginSteering,
                      entry: historyEntry,
-+                    claudeConfigDir: resolveConfiguredClaudeCliConfigDir(cfg, sessionAgentId),
-                     provider: resolvedSessionModel.provider,
++                    cliHistoryProjectsDir: resolveBoundClaudeCliProjectsDir(
++                      cfg,
++                      sessionAgentId,
++                      historyEntry,
++                    ),
+                     provider: resolvedSessionModel?.provider,
                      sessionId,
                      storePath,
+diff --git a/src/gateway/server-methods/chat-history-pages.ts b/src/gateway/server-methods/chat-history-pages.ts
+index 5be974914..8772fc6f2 100644
+--- a/src/gateway/server-methods/chat-history-pages.ts
++++ b/src/gateway/server-methods/chat-history-pages.ts
+@@ -23,7 +23,10 @@ import * as sessionTranscriptReaders from "../session-transcript-readers.js";
+ // projects root (including CLAUDE_CONFIG_DIR) here.
+ function prepareChatHistoryParams<Params extends ChatHistoryPageParams>(input: Params): Params {
+   return getCliSessionBinding(input.entry, "claude-cli")?.sessionId
+-    ? { ...input, cliHistoryProjectsDir: resolveClaudeCliProjectsDir() }
++    ? {
++        ...input,
++        cliHistoryProjectsDir: input.cliHistoryProjectsDir ?? resolveClaudeCliProjectsDir(),
++      }
+     : input;
+ }
+ 
+diff --git a/src/gateway/server-methods/chat-message-get-handler.ts b/src/gateway/server-methods/chat-message-get-handler.ts
+index 64136b50b..2f48a7413 100644
+--- a/src/gateway/server-methods/chat-message-get-handler.ts
++++ b/src/gateway/server-methods/chat-message-get-handler.ts
+@@ -3,6 +3,7 @@ import { normalizeOptionalString } from "@openclaw/normalization-core/string-coe
+ import { isControlUiClient } from "../../../packages/gateway-protocol/src/client-info.js";
+ import { validateChatMessageGetParams } from "../../../packages/gateway-protocol/src/index.js";
+ import { CHAT_PENDING_INPUT_MESSAGE_PREFIX } from "../../../packages/gateway-protocol/src/schema/chat-history-constants.js";
++import { resolveBoundClaudeCliProjectsDir } from "../../agents/command/claude-cli-owner-directory.js";
+ import { getCliSessionBinding } from "../../config/sessions/cli-session-binding.js";
+ import { readSessionPendingInput } from "../../config/sessions/session-accessor.js";
+ import { jsonUtf8Bytes } from "../../infra/json-utf8-bytes.js";
+@@ -121,6 +122,11 @@ export const chatMessageGetHandlers: GatewayRequestHandlers = {
+         const resolved = await readChatHistoryMessageById({
+           includePluginSteering,
+           entry: historyEntry,
++          cliHistoryProjectsDir: resolveBoundClaudeCliProjectsDir(
++            cfg,
++            sessionAgentId,
++            historyEntry,
++          ),
+           provider: getCliSessionBinding(historyEntry, "claude-cli")?.sessionId
+             ? resolveSessionModelRef(cfg, historyEntry, sessionAgentId, {
+                 allowPluginNormalization: false,
 diff --git a/src/plugins/cli-backend.types.ts b/src/plugins/cli-backend.types.ts
-index 1de6e736c..cc8ba7286 100644
+index 322ad82ef..194bdda11 100644
 --- a/src/plugins/cli-backend.types.ts
 +++ b/src/plugins/cli-backend.types.ts
-@@ -15,6 +15,10 @@ type CliBackendNoOutputWatchdog = {
- export type CliBackendConfig = {
-   /** CLI command to execute (absolute path or on PATH). */
-   command: string;
-+  /** Opt in to native permission evaluation followed by one-time host escalation. */
-+  nativePermissionMode?: "defer";
-+  /** Agent-scoped MCP cap; selects the existing exact-tool path. */
-+  toolsAllow?: string[];
-   /** Base args applied to every invocation. */
-   args?: string[];
-   /** Output parsing mode (default: json). */
-@@ -29,6 +33,9 @@ export type CliBackendConfig = {
+@@ -29,6 +29,8 @@ export type CliBackendConfig = {
    maxPromptArgChars?: number;
    env?: Record<string, string>;
    clearEnv?: string[];
-+  /** Do not let diagnostic preserve-env overrides retain cleared inherited values. */
-+  strictClearEnv?: true;
-+  /** Flag used to pass model id (e.g. --model). */
++  /** Start this backend with OS plumbing only. Explicit backend and per-run variables still apply. */
++  cleanHostEnvironment?: true;
    modelArg?: string;
    /** Model aliases mapping (OpenClaw model id → CLI model id). */
    modelAliases?: Record<string, string>;
-@@ -89,6 +96,7 @@ export type CliBundleMcpMode =
+@@ -89,6 +91,7 @@ export type CliBundleMcpMode =
    | "gemini-system-settings";
  
  export type CliBackendPrepareExecutionContext = {
@@ -2170,84 +530,23 @@ index 1de6e736c..cc8ba7286 100644
    config?: OpenClawConfig;
    workspaceDir: string;
    agentDir?: string;
-@@ -138,6 +146,8 @@ export type CliBackendToolAvailability = {
- 
- /** Native action a plugin-owned runtime asks the admitted host run to authorize. */
- export type CliBackendToolPermissionRequest = {
-+  /** Claude policy checks precede native permission evaluation; escalation asks the owner. */
-+  phase?: "pre-tool" | "permission";
-   /** Actual working directory reported by the native permission hook. */
-   cwd?: string;
-   toolName: string;
-@@ -235,6 +245,7 @@ export type CliBackendPromptContext = {
- 
- /** Exact prepared local process facts consumed by a plugin-owned execution transport. */
- export type CliBackendExecuteContext = {
-+  nativePermissionMode?: "defer";
-   command: string;
-   /** Preserve a verified invocation name when command resolves through a PATH shim. */
-   argv0?: string;
-@@ -379,6 +390,8 @@ type CliBackendExactToolAvailabilityVersionPolicy = Readonly<{
- }>;
- 
- export type CliBackendNormalizeConfigContext = {
-+  /** Actual admitted workspace, when resolving an execution. */
-+  workspaceDir?: string;
-   config?: OpenClawConfig;
-   backendId: string;
-   agentId?: string;
-diff --git a/src/tui/embedded-backend.test.ts b/src/tui/embedded-backend.test.ts
-index 0037488c1..db6724abb 100644
---- a/src/tui/embedded-backend.test.ts
-+++ b/src/tui/embedded-backend.test.ts
-@@ -3090,5 +3090,31 @@ describe("EmbeddedTuiBackend", () => {
-     btwRun.resolve({ text: "still running" });
-     await flushMicrotasks();
-   });
-+
-+  it("passes the owning agent dedicated directory into embedded native history", async () => {
-+    const cfg = {
-+      plugins: {
-+        entries: {
-+          anthropic: {
-+            config: {
-+              cliConfigDir: "/tmp/synthetic-login",
-+              cliProfiles: { main: { mode: "workspace" } },
-+            },
-+          },
-+        },
-+      },
-+    };
-+    loadSessionEntryMock.mockReturnValue({
-+      cfg,
-+      agentId: "main",
-+      canonicalKey: "agent:main:main",
-+      storePath: "/tmp/openclaw-sessions.json",
-+      entry: { sessionId: "sess-main" },
-+    });
-+    await new EmbeddedTuiBackend().loadHistory({ sessionKey: "agent:main:main" });
-+    expect(readChatHistoryPageMock).toHaveBeenCalledWith(
-+      expect.objectContaining({ claudeConfigDir: "/tmp/synthetic-login", sessionAgentId: "main" }),
-+    );
-+  });
- });
- /* oxlint-disable max-lines -- TODO: split this grandfathered oversized file. */
 diff --git a/src/tui/embedded-backend.ts b/src/tui/embedded-backend.ts
-index 237d7bf7b..36d4320ed 100644
+index fdb3980b0..8acfde433 100644
 --- a/src/tui/embedded-backend.ts
 +++ b/src/tui/embedded-backend.ts
-@@ -1,3 +1,4 @@
-+import { resolveConfiguredClaudeCliConfigDir } from "../agents/command/claude-cli-project-dir.js";
- import { randomUUID } from "node:crypto";
- import type {
-   ErrorShape,
-@@ -459,6 +460,9 @@ export class EmbeddedTuiBackend implements TuiBackend {
+@@ -17,6 +17,7 @@ import {
+ } from "../agents/agent-run-terminal-outcome.js";
+ import { resolveAgentVerboseDefault, resolveDefaultAgentId } from "../agents/agent-scope-config.js";
+ import { resolveAgentDir, resolveSessionAgentId } from "../agents/agent-scope.js";
++import { resolveBoundClaudeCliProjectsDir } from "../agents/command/claude-cli-owner-directory.js";
+ import { ensureContextWindowCacheLoaded } from "../agents/context.js";
+ import { claimPendingEmbeddedAgentQuestionAnswer } from "../agents/embedded-agent-runner/runs.js";
+ import { NO_MODEL_CONFIGURED_MESSAGE, resolveThinkingDefault } from "../agents/model-selection.js";
+@@ -452,6 +453,7 @@ export class EmbeddedTuiBackend implements TuiBackend {
      const effectiveMaxChars = resolveEffectiveChatHistoryMaxChars();
-     const historyPage = await readChatHistoryPage({
+     const { messages, activity } = await readEmbeddedHistoryMessages({
        entry,
-+      ...(resolveConfiguredClaudeCliConfigDir(cfg, sessionAgentId)
-+        ? { claudeConfigDir: resolveConfiguredClaudeCliConfigDir(cfg, sessionAgentId) }
-+        : {}),
-       provider: resolvedSessionModel.provider,
++      cliHistoryProjectsDir: resolveBoundClaudeCliProjectsDir(cfg, sessionAgentId, entry),
+       provider: resolvedSessionModel?.provider,
        sessionId,
        storePath,

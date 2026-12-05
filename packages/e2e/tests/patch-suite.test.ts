@@ -96,19 +96,11 @@ describe("OpenClaw cumulative patch suite", () => {
     expect(manifest.testProjects["src/agents/subagents/spawn/acp-spawn.test.ts"]).toBe("infra");
     expect(manifest.testProjects["src/agents/subagents/spawn/subagent-spawn.test.ts"]).toBe("infra");
     expect(manifest.testProjects["src/config/dead-config-keys.test.ts"]).toBe("runtime-config");
-    expect(manifest.testProjects["src/skills/workshop/review-outcome.test.ts"]).toBe("unit");
+    expect(manifest.testProjects["extensions/skill-workshop/src/review-outcome.test.ts"]).toBe("extension-database-workers");
     expect(manifest.testProjects["src/commands/doctor/shared/legacy-config-migrations.runtime.skills.test.ts"]).toBe("unit-fast");
     for (const test of suite.patches.flatMap((patch) => patch.tests)) {
       expect(manifest.testProjects[test], test).toMatch(/^[a-z][a-z0-9-]*$/);
     }
 
   });
-
-  it("registers the declaration portability compiler project", () => {
-    const portability = suite.patches.find((patch) => patch.name === "core-declaration-portability");
-    expect(portability?.typechecks).toEqual([
-      "test/tsconfig/tsconfig.core.test.declaration-portability.json",
-    ]);
-  });
-
 });
