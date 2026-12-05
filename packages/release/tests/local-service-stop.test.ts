@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:net";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -76,6 +77,42 @@ describe("installed local service stop entrypoint", () => {
       }
     },
   );
+
+  it.runIf(process.platform === "darwin")("refuses a foreign listener and matches only the configured router after gateway loss", async () => {
+    const f = fixture({ identityHelper: false, joinHelper: false });
+    const dir = join(f.runtime, "tools/llama.cpp");
+    mkdirSync(join(dir, "runtime"), { recursive: true });
+    const command = join(dir, "runtime/llama-server"), preset = join(dir, "models.ini");
+    writeFileSync(command, "test fixture");
+    writeFileSync(preset, "");
+    const other = createServer();
+    other.listen(0, "127.0.0.1");
+    await once(other, "listening");
+    try {
+      const address = other.address();
+      if (!address || typeof address === "string") throw new Error("Missing fixture port");
+      const args = ["--host", "127.0.0.1", "--port", String(address.port), "--models-preset", preset];
+      writeFileSync(join(f.runtime, "openclaw.json"), JSON.stringify({ models: { providers: { "llama-cpp": {
+        localService: { command, args, cwd: f.runtime, healthUrl: `http://127.0.0.1:${address.port}/health` },
+      } } } }));
+      writeFileSync(join(f.runtime, "api.mjs"), `
+        import assert from "node:assert/strict";
+        export async function reapOrphanedProcesses({command, cwd, matchesArguments}) {
+          const args = ${JSON.stringify(args)};
+          assert.equal(cwd, ${JSON.stringify(f.runtime)});
+          assert.equal(matchesArguments([command, ...args]), true);
+          assert.equal(matchesArguments([command, ...args.slice(0,-1), "/other/models.ini"]), false);
+        }
+      `);
+      const result = f.run("join", f.runtime, f.runtime, "null");
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("EADDRINUSE");
+      expect(other.listening).toBe(true);
+    } finally { await new Promise<void>(done => other.close(() => done())); }
+    rmSync(command); rmSync(preset);
+    const stopped = f.run("join", f.runtime, f.runtime, "null");
+    expect(stopped.status, stopped.stderr).toBe(0);
+  });
 
   it("refuses an incomplete installed lifecycle API before shutdown", () => {
     const f = fixture({ identityHelper: true, joinHelper: false });
