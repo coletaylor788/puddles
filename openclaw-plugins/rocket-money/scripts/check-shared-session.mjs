@@ -20,11 +20,17 @@ try {
  // the host's own SDK export from its package root when explicitly supplied.
  const hostRequire = createRequire(runtimeArg ? join(resolve(runtimeArg), 'package.json') : entry);
  const dist = dirname(dirname(hostRequire.resolve('openclaw/plugin-sdk/core')));
- const chunk = (await readdir(dist)).find(name=>/^plugin-setup-module-.*\.mjs$/.test(name));
- assert.ok(chunk, 'Pinned native plugin loader required');
- const native = await import(pathToFileURL(join(dist,chunk)).href);
- const Instance = Object.values(native).find(value=>value?.name === 'PluginInstance');
- assert.ok(Instance, 'Native instance scope required');
+ // The host may also emit a facade with the same chunk prefix.
+ const chunks = (await readdir(dist)).filter(name => /^plugin-setup-module-.*\.mjs$/.test(name));
+ const owners = new Set();
+ for (const chunk of chunks) {
+  const native = await import(pathToFileURL(join(dist, chunk)).href);
+  for (const value of Object.values(native)) {
+   if (typeof value === 'function' && value.name === 'PluginInstance') owners.add(value);
+  }
+ }
+ assert.equal(owners.size, 1, 'Expected one native PluginInstance implementation');
+ const [Instance] = owners;
  let connections = 0;
  const invocations = [];
  for (let index=0;index<2;index++) {
