@@ -13,7 +13,7 @@ function fixture() {
   const args = browserRunArgs(spec, '/protected/vercel/browser.env');
   const labels = Object.fromEntries(args.flatMap((arg, i) => arg === '--label' ? [args[i + 1].split('=')] : []));
   const record = { id, image: spec.image, running: true, labels, ports: {}, mounts: [
-    { Type: 'bind', Source: spec.profile, Destination: '/profile', RW: true },
+    { Type: 'bind', Source: spec.profile, Destination: '/tmp/openclaw-home/.chrome', RW: true },
     { Type: 'bind', Source: spec.downloads, Destination: '/downloads', RW: true },
   ] };
   let present = true;
@@ -33,7 +33,7 @@ test('container launch keeps host secrets out of mounts and command arguments', 
   assert.equal(args[args.indexOf('--security-opt') + 1], 'no-new-privileges');
   assert.ok(!args.includes('--privileged') && !args.includes('--network=host'));
   const mounts = args.flatMap((arg, i) => arg === '--volume' ? [args[i + 1]] : []);
-  assert.deepEqual(mounts, [spec.profile + ':/profile:rw', spec.downloads + ':/downloads:rw']);
+  assert.deepEqual(mounts, [spec.profile + ':/tmp/openclaw-home/.chrome:rw', spec.downloads + ':/downloads:rw']);
   assert.ok(!args.includes('--mount'));
   assert.ok(mounts.every(mount => !mount.includes(spec.stateDir) && !mount.includes('docker.sock')));
   for (const [i, arg] of args.entries()) if (arg === '--publish') assert.match(args[i + 1], /^127\.0\.0\.1::/);
@@ -91,7 +91,7 @@ async function startupFixture(t, run) {
       labels: Object.fromEntries(args.flatMap((arg, i) => arg === '--label' ? [args[i + 1].split('=')] : [])),
       ports: { '9222/tcp': [{ HostIp: '127.0.0.1', HostPort: String(server.address().port) }],
         '6080/tcp': [{ HostIp: '127.0.0.1', HostPort: '12345' }] },
-      mounts: [{ Type: 'bind', Source: local.profile, Destination: '/profile', RW: true },
+      mounts: [{ Type: 'bind', Source: local.profile, Destination: '/tmp/openclaw-home/.chrome', RW: true },
         { Type: 'bind', Source: local.downloads, Destination: '/downloads', RW: true }] };
     run(++attempts, local, overrides => { record = { ...created, ...overrides }; });
     record = created;
@@ -147,4 +147,16 @@ test('failed startup reuses only a running owned container and never removes res
     else await assert.rejects(ensureBrowser(f.local, f.execute), error => error === failure);
     assert.equal(f.attempts(), 1);
   }
+});
+
+test('stop waits for Docker automatic removal after the process exits', () => {
+  const { execute } = fixture();
+  let stopped = false;
+  let listedAfterStop = 0;
+  stopBrowser(spec, (binding, args) => {
+    if (args[0] === 'stop') stopped = true;
+    if (stopped && args[0] === 'ps') return ++listedAfterStop === 1 ? id : '';
+    return execute(binding, args);
+  });
+  assert.equal(listedAfterStop, 2);
 });

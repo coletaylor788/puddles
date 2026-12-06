@@ -14,25 +14,9 @@ esac
 
 # Public patch order remains visible to the cumulative manifest regression.
 PATCHES=(
-  managed-local-service-lifecycle
-  gateway-memory-warmup
-  file-lock-stale-reclaim-guard
-  subagent-cross-agent-spawn-fix
-  skill-workshop-sandbox-fix
-  imessage-message-part-coalescing
-  browser-userdata-dir-fix
   stopped-state-migration-sdk
-  core-declaration-portability
-  talk-native-agent-command
-  facetime-talk-client
-  harness-tool-work-owner
-  wiki-get-mutation-metadata
   untrusted-agent-results
-  code-mode-additive-surface
-  claude-code-mode-mcp
-  compaction-memory-idle
   claude-native-agent-profiles
-  claude-configured-mcp
   cli-sandbox-handoff
 )
 

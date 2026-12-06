@@ -19,15 +19,19 @@ export function configureAgentBrowser(before, { command, args, env, protectedPat
   browserAgent = 'browser-agent' }) {
   if (typeof command !== 'string' || !isAbsolute(command) || !Array.isArray(args)
     || args.some(arg => typeof arg !== 'string')) throw new Error('Explicit browser MCP command required');
-  if (!Array.isArray(protectedPaths) || protectedPaths.length === 0
-    || protectedPaths.some(path => typeof path !== 'string' || !isAbsolute(path))) {
-    throw new Error('Absolute protected browser state paths required');
-  }
   const config = structuredClone(before);
   const entries = config.agents?.entries;
   if (!entries?.[browserAgent]) throw new Error('Browser agent must already exist');
   const profiles = config.plugins?.entries?.anthropic?.config?.cliProfiles;
-  if (!profiles?.[browserAgent]) throw new Error('Explicit Claude browser profile required');
+  if (profiles) {
+    if (!profiles[browserAgent]) throw new Error('Explicit Claude browser profile required');
+    if (!Array.isArray(protectedPaths) || protectedPaths.length === 0 ||
+        protectedPaths.some(path => typeof path !== 'string' || !isAbsolute(path))) {
+      throw new Error('Absolute protected browser state paths required');
+    }
+  } else if (!config.plugins?.entries?.anthropic?.config?.cliLoginAgents?.includes(browserAgent)) {
+    throw new Error('Explicit Claude browser login required');
+  }
   if (config.mcp?.servers?.[namespace]) throw new Error('Direct browser MCP is already configured');
   if (config.plugins.entries[pluginId]) throw new Error('Browser plugin is already configured');
   config.plugins.entries[pluginId] = { enabled: true,
@@ -53,7 +57,7 @@ export function configureAgentBrowser(before, { command, args, env, protectedPat
     agent.sandbox ??= {}; agent.sandbox.browser ??= {};
     agent.sandbox.browser.enabled = false;
   }
-  profiles[browserAgent] = { ...profiles[browserAgent], mode: 'workspace',
+  if (profiles) profiles[browserAgent] = { ...profiles[browserAgent], mode: 'workspace',
     protectedPaths: add(profiles[browserAgent].protectedPaths, protectedPaths) };
   return config;
 }

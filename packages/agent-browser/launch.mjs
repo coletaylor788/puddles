@@ -50,20 +50,23 @@ export function inspectBrowser(spec, execute = dockerCommand) {
     || result.labels?.['puddles.browser.profile'] !== spec.profile
     || result.labels?.['openclaw.sandbox'] !== '1') throw new Error('Browser container ownership or configuration differs');
   const mounts = result.mounts.filter(m => m.Type === 'bind');
-  if (mounts.length !== 2 || !mounts.some(m => m.Source === spec.profile && m.Destination === '/profile' && m.RW)
+  if (mounts.length !== 2 || !mounts.some(m => m.Source === spec.profile && m.Destination === '/tmp/openclaw-home/.chrome' && m.RW)
     || !mounts.some(m => m.Source === spec.downloads && m.Destination === '/downloads' && m.RW)) throw new Error('Unexpected browser host mount');
   return result;
 }
 export function browserRunArgs(spec, envFile) {
   return ['run', '--detach', '--rm', '--pull', 'never', '--name', containerName(spec),
+    '--hostname', containerName(spec),
     '--label', 'openclaw.sandbox=1', '--label', 'puddles.browser.spec=' + digest(spec),
     '--label', 'puddles.browser.profile=' + spec.profile,
     '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
     '--pids-limit', '512', '--memory', '2g', '--cpus', '2',
-    '--tmpfs', '/tmp:rw,nosuid,size=1g', '--tmpfs', '/run:rw,nosuid,size=16m',
+    '--tmpfs', '/tmp:rw,nosuid,size=1g',
+    '--tmpfs', '/tmp/openclaw-home:rw,nosuid,size=128m,mode=0700,uid=1000,gid=1000',
+    '--tmpfs', '/run:rw,nosuid,size=16m',
     '--shm-size', '256m', '--publish', '127.0.0.1::9222',
     ...(spec.headless ? [] : ['--publish', '127.0.0.1::6080']),
-    '--volume', spec.profile + ':/profile:rw',
+    '--volume', spec.profile + ':/tmp/openclaw-home/.chrome:rw',
     '--volume', spec.downloads + ':/downloads:rw',
     ...(spec.timezone ? ['--env', 'TZ=' + spec.timezone] : []),
     '--env-file', envFile, spec.image];
@@ -89,7 +92,7 @@ export async function ensureBrowser(spec, execute = dockerCommand) {
   const envFile = join(spec.stateDir, 'browser.env');
   protectedFile(envFile, [
     'OPENCLAW_BROWSER_CDP_PORT=9222', 'OPENCLAW_BROWSER_NO_SANDBOX=1',
-    'OPENCLAW_BROWSER_USER_DATA_DIR=/profile', 'OPENCLAW_BROWSER_ENABLE_NOVNC=' + (spec.headless ? '0' : '1'),
+    'OPENCLAW_BROWSER_ENABLE_NOVNC=' + (spec.headless ? '0' : '1'),
     'OPENCLAW_BROWSER_HEADLESS=' + (spec.headless ? '1' : '0'),
     'OPENCLAW_BROWSER_CDP_AUTH_TOKEN=' + randomBytes(32).toString('hex'),
     'OPENCLAW_BROWSER_NOVNC_PASSWORD=' + randomBytes(4).toString('hex'), '',
@@ -132,7 +135,16 @@ export function stopBrowser(spec, execute = dockerCommand) {
   validateSpec(spec);
   const record = inspectBrowser(spec, execute);
   if (record?.running) execute(spec, ['stop', '--time', '10', record.id]);
-  if (inspectBrowser(spec, execute)) throw new Error('Browser container remains after stop');
+  // Docker stop can return while --rm is still removing the container.
+  const list = ['ps', '-aq', '--no-trunc', '--filter', 'name=^/' + containerName(spec) + '$'];
+  for (const deadline = Date.now() + 5000; ; ) {
+    const current = execute(spec, list);
+    if (!current) return;
+    if (current !== record?.id || !record.running || Date.now() >= deadline) {
+      throw new Error('Browser container remains after stop');
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
 }
 // The native daemon outlives individual MCP clients. Close it before Docker
 // shutdown so backup and rollback see neither browser nor controller writers.
@@ -144,8 +156,8 @@ export function stopService(spec, execute = execFileSync) {
     const config = join(spec.stateDir, 'agent-browser.json');
     if (!existsSync(cli) || !existsSync(config)) throw new Error('Configured browser requires its native shutdown runtime');
     execute(process.execPath, [cli, '--config', config, 'close', '--all'], {
-      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: join(spec.stateDir, 'home'), AGENT_BROWSER_SOCKET_DIR: sockets },
-      timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'],
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: join(spec.stateDir, 'home'), AGENT_BROWSER_SOCKET_DIR: 'sockets' },
+      cwd: spec.stateDir, timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'],
     });
   }
   stopBrowser(spec);
@@ -165,11 +177,13 @@ export async function launch(specPath) {
   const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home,
     AGENT_BROWSER_CDP: String(browser.cdpPort),
     AGENT_BROWSER_CDP_HEADERS: JSON.stringify({ Authorization: 'Bearer ' + browser.token }),
-    AGENT_BROWSER_SOCKET_DIR: sockets,
+    AGENT_BROWSER_SOCKET_DIR: 'sockets',
     AGENT_BROWSER_SCREENSHOT_DIR: spec.downloads,
     AGENT_BROWSER_CONTENT_BOUNDARIES: '1', AGENT_BROWSER_MAX_OUTPUT: '50000',
   };
   if (!existsSync(cli)) throw new Error('Packaged stock agent-browser CLI missing');
+  // Relative socket names keep long slot paths within the Unix address limit.
+  process.chdir(spec.stateDir);
   process.execve(process.execPath, [process.execPath, cli, 'mcp', '--tools', 'core,state,tabs,mobile', '--config', nativeConfig], env);
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {

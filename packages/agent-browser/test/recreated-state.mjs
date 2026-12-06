@@ -20,7 +20,7 @@ export async function qualifyRecreatedState(spec, scratch) {
       }
       await ensureBrowser(probe);
       assert.equal(dockerCommand(probe, ['exec', containerName(probe), 'cat',
-        '/profile/host-marker.txt', '/downloads/host-marker.txt']), markers.join('\n'),
+        '/tmp/openclaw-home/.chrome/host-marker.txt', '/downloads/host-marker.txt']), markers.join('\n'),
       'Recreated browser binds must expose the current host files');
       stopBrowser(probe);
       rmSync(state, { recursive: true });

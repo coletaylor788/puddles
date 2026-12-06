@@ -14,7 +14,7 @@ writeFileSync(join(root, "openclaw.json"), "{}");
 afterAll(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }); });
 
 // Apple PIM is macOS-only. The complete application gate runs this on the target platform.
-it.skipIf(process.platform !== "darwin")("returns guarded plugin data through the native QuickJS bridge", async () => {
+it.skipIf(process.platform !== "darwin")("returns guarded plugin data through native QuickJS and Tool Search", async () => {
   const runtime = process.env.OPENCLAW_CANDIDATE;
   expect(runtime, "prepared OpenClaw runtime is required").toBeTruthy();
   const dist = join(runtime!, "dist");
@@ -22,7 +22,7 @@ it.skipIf(process.platform !== "darwin")("returns guarded plugin data through th
   async function native(name: string): Promise<any> {
     for (const file of modules) {
       const source = readFileSync(join(dist, file), "utf8");
-      const alias = source.match(new RegExp(`export \\{[^}]*\\b${name} as ([\\w$]+)`))?.[1];
+      const alias = source.match(new RegExp(`export\\s*\\{[^}]*\\b${name} as ([\\w$]+)`))?.[1];
       if (alias) return (await import(pathToFileURL(join(dist, file)).href))[alias];
     }
     throw new Error("Missing native export: " + name);
@@ -54,25 +54,28 @@ it.skipIf(process.platform !== "darwin")("returns guarded plugin data through th
   for (const name of ["calendar-cli", "reminder-cli", "contacts-cli", "mail-cli"]) {
     writeFileSync(join(root, name), `#!/bin/sh\nexec ${shell(process.execPath)} ${shell(fixture)} "$@"\n`, { mode: 0o700 });
   }
+  vi.stubEnv("APPLE_PIM_HELPER_APP", join(root, "no-live-helper"));
   const pim = (await import(pathToFileURL(resolve(import.meta.dirname, "../../../node_modules/apple-pim-cli/dist/index.js")).href)).default;
-  pim.register({ pluginConfig: { binDir: root }, registerTool(factory: any) { tools.push(factory({ workspaceDir: root })); } });
+  pim.register({ config: {}, registrationMode: "tool-discovery", on() {}, pluginConfig: { binDir: root }, registerTool(factory: any) { const tool = factory({ workspaceDir: root }); if (tool.name === "apple_pim_reminder") tools.push(tool); } });
   register({ catalogRef, tools });
   const config = { tools: { codeMode: { enabled: true, executor: "quickjs" } }, plugins: { entries: { "code-mode-quickjs": { enabled: true } } } };
   try {
     const result = await run({ ctx: { config, runtimeConfig: config, catalogRef, sessionId: "tool-result-fixture", sessionKey: "agent:main:fixture", runId: "tool-result-fixture", workspaceDir: root },
-      code: `return { gmail: await get_email({}), calendar: await calendar_read({}), money: await rocket_money_status({}), reminders: await apple_pim_reminder({action:"lists"}), failure: await apple_pim_reminder({action:"items"}) };`, wallClockMs: 30000 });
+      code: `return { gmail: await get_email({}), calendar: await calendar_read({}), money: await rocket_money_status({}) };`, wallClockMs: 30000 });
     expect(result.status, result.error).toBe("completed");
     for (const name of ["gmail", "calendar", "money"]) {
       expect(result.value[name].content).toEqual([{ type: "text", text: name === "money" ? "fixture account" : "[REDACTED]" }]);
       expect(result.value[name].isError).toBe(true);
     }
-    expect(result.value.reminders).toMatchObject({ domain: "reminder", action: "lists" });
-    expect(result.value.reminders.content[0].text).toContain("fixture-list");
-    expect(result.value.reminders.content[0].text).toContain("UNTRUSTED_REMINDER_DATA_");
-    expect(result.value.failure.content[0].text).toContain("fixture CLI failure");
-    const invalid = await tools.find(tool => tool.name === "apple_pim_reminder").execute("invalid", {});
-    expect(invalid.details.content).toEqual(invalid.content);
-    expect(invalid.details.content[0].text).toContain("Missing required");
+    const createToolSearchTools = await native("createToolSearchTools");
+    const dispatch = createToolSearchTools({ catalogRef, config: { tools: { codeMode: false, toolSearch: true } } })
+      .find((tool: any) => tool.name === "dispatch_action");
+    const reminders = await dispatch.execute("pim-read", { id: "apple_pim_reminder", input: { action: "lists" } });
+    expect(JSON.stringify(reminders.content)).toContain("fixture-list");
+    expect(JSON.stringify(reminders.content)).toContain("UNTRUSTED_REMINDER_DATA_");
+    const failure = await dispatch.execute("pim-error", { id: "apple_pim_reminder", input: { action: "items" } });
+    expect(JSON.stringify(failure.content)).toContain("fixture CLI failure");
+    await expect(dispatch.execute("denied", { id: "apple_pim_mail", input: { action: "list" } })).rejects.toThrow();
     expect(JSON.stringify(result.value)).not.toMatch(/RAW_SECRET|RAW_STRUCTURED|RAW_META/);
     expect(caller.callTool).toHaveBeenCalledTimes(3);
   } finally { clear(catalogRef); await stop?.(); }

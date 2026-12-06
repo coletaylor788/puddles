@@ -13,7 +13,7 @@ if(mode!=='--child') {
   writeFileSync(join(root,'openclaw.json'),'{}');
   const result=spawnSync(process.execPath,[fileURLToPath(import.meta.url),runtime,root,'--child'],{
    cwd:root,encoding:'utf8',timeout:60000,
-   env:{PATH:process.env.PATH,HOME:root,TMPDIR:root,OPENCLAW_STATE_DIR:root,OPENCLAW_CONFIG_PATH:join(root,'openclaw.json')},
+   env:{PATH:process.env.PATH,HOME:root,TMPDIR:root,OPENCLAW_STATE_DIR:root,APPLE_PIM_HELPER_APP:join(root,"no-live-helper"),OPENCLAW_CONFIG_PATH:join(root,'openclaw.json')},
   });
   assert.equal(result.status,0,result.error?.message??result.stderr);
   process.stdout.write(result.stdout);
@@ -26,7 +26,7 @@ if(mode!=='--child') {
  async function native(name){
   for(const file of modules){
    const text=readFileSync(join(dist,file),'utf8');
-   const alias=text.match(new RegExp(`export \\{[^}]*\\b${name} as ([\\w$]+)`))?.[1];
+   const alias=text.match(new RegExp(`export\\s*\\{[^}]*\\b${name} as ([\\w$]+)`))?.[1];
    if(alias)return (await import(pathToFileURL(join(dist,file))))[alias];
   }
   throw new Error('Missing native export: '+name);
@@ -44,7 +44,7 @@ if(mode!=='--child') {
   process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:q.id,result})+'\\n');
  }`);
  const ctx={agentId:'main',sessionKey:'agent:main:fixture',workspaceDir:root};
- function api(config,pluginConfig){return {config,pluginConfig,
+ function api(config,pluginConfig){return {config,pluginConfig,registrationMode:"tool-discovery",
   logger:{info(){},warn(){},error(message){throw new Error(message);},debug(){}},
   registerTool(factory){const value=typeof factory==='function'?factory({...ctx,config}):factory;if(value)tools.push(...(Array.isArray(value)?value:[value]));},
   registerService(service){cleanup.push(service.stop);},on(name,fn){if(name==='session_end')cleanup.push(fn);},
@@ -67,11 +67,16 @@ if(mode!=='--child') {
   assert.equal(ref.current.entries.length,4);
   const config={tools:{codeMode:{enabled:true,executor:'quickjs'}},plugins:{entries:{'code-mode-quickjs':{enabled:true}}}};
   const result=await run({ctx:{...ctx,config,runtimeConfig:config,catalogRef:ref,sessionId:'fixture',runId:'fixture'},
-   code:'return {gmail:await list_emails({max_results:1}),calendar:await calendar_read({action:"list"}),money:await rocket_money_status({}),reminders:await apple_pim_reminder({action:"lists"})};',wallClockMs:45000});
+   code:'return {gmail:await list_emails({max_results:1}),calendar:await calendar_read({action:"list"}),money:await rocket_money_status({})};',wallClockMs:45000});
   assert.equal(result.status,'completed',result.error);
   for(const [name,value] of [['gmail','list_emails'],['calendar','calendar'],['money','money']])assert.deepEqual(JSON.parse(result.value[name].content[0].text),{fixture:value});
-  assert.ok(result.value.reminders.content[0].text.includes('fixture-list'));
-  assert.ok(result.value.reminders.content[0].text.includes('UNTRUSTED_REMINDER_DATA_'));
+  const createToolSearchTools=await native('createToolSearchTools');
+  const dispatch=createToolSearchTools({catalogRef:ref,config:{tools:{codeMode:false,toolSearch:true}}})
+    .find(tool=>tool.name==='dispatch_action');
+  const reminders=await dispatch.execute('pim-read',{id:'apple_pim_reminder',input:{action:'lists'}});
+  assert.ok(JSON.stringify(reminders.content).includes('fixture-list'));
+  assert.ok(JSON.stringify(reminders.content).includes('UNTRUSTED_REMINDER_DATA_'));
+  await assert.rejects(dispatch.execute('denied',{id:'apple_pim_mail',input:{action:'list'}}));
   assert.ok(!JSON.stringify(result.value).includes('RAW_STRUCTURED'));
   console.log(JSON.stringify({status:'passed',executor:'quickjs',tools:4,externalWrites:0}));
  }finally{clear(ref);for(const close of cleanup)await close?.();}
