@@ -27,8 +27,9 @@ The browser agent does not need Docker or package-manager access to use it.
 ## Credentials and owner access
 
 The owner saves entries with the packaged upstream `auth save` command. Use the
-same isolated `HOME` as the service (`stateDir/home`) and a separate
-`AGENT_BROWSER_SOCKET_DIR` for owner commands (`stateDir/owner-sockets`). Supply
+same isolated `HOME` as the service (`stateDir/home`). Run from `stateDir` with
+`AGENT_BROWSER_SOCKET_DIR=owner-sockets` so even a deeply nested state directory
+can hold the owner’s Unix sockets. Supply
 passwords through `--password-stdin` from an owner-controlled secret source. Never put passwords in command arguments, chat,
 repository files, or logs. Close the owner CLI session after administration.
 

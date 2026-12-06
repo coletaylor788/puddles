@@ -36,8 +36,8 @@ try {
  const browser=await ensureBrowser(spec);console.log('Docker CDP ready');
  const home=join(spec.stateDir,'home');mkdirSync(home,{recursive:true});
  cli=join(runtime,'upstream/bin/agent-browser.js');
- env={PATH:process.env.PATH,HOME:home,AGENT_BROWSER_SOCKET_DIR:join(spec.stateDir,'owner-sockets')};
- execFileSync(process.execPath,[cli,'--json','auth','save','fixture','--url',url,'--username','fixture','--password-stdin'],{env,input:password+'\n',timeout:15000});
+ env={PATH:process.env.PATH,HOME:home,AGENT_BROWSER_SOCKET_DIR:'owner-sockets'};
+ execFileSync(process.execPath,[cli,'--json','auth','save','fixture','--url',url,'--username','fixture','--password-stdin'],{cwd:spec.stateDir,env,input:password+'\n',timeout:15000});
  mcp=await connect(join(runtime,'launch.mjs'),{PATH:process.env.PATH,HOME:process.env.HOME},[specPath]);
  for(const [name,args] of [['agent_browser_auth_login',{name:'fixture'}],['agent_browser_eval',{script:'document.querySelector("#welcome")?.textContent'}],['agent_browser_snapshot',{}],['agent_browser_screenshot',{}]]) {
   const r=await mcp.call(name,args);assert.ok(!r.error&&!r.result?.isError,JSON.stringify(r));assert.ok(!JSON.stringify(r).includes(password));console.log(name,JSON.stringify(r).length,'bytes');if(name==='agent_browser_eval')assert.match(JSON.stringify(r),/Signed in to fixture/);
@@ -115,7 +115,7 @@ try {
 } finally {
  const failures=[];
  try {await mcp?.close();} catch(error){failures.push(error);}
- if(cli&&env)try{execFileSync(process.execPath,[cli,'close','--all'],{env,timeout:15000,stdio:'pipe'});}catch(error){failures.push(error);}
+ if(cli&&env)try{execFileSync(process.execPath,[cli,'close','--all'],{cwd:spec.stateDir,env,timeout:15000,stdio:'pipe'});}catch(error){failures.push(error);}
  try {
   if(existsSync(join(spec.stateDir,'agent-browser.json')))execFileSync(process.execPath,[join(runtime,'launch.mjs'),'stop',specPathInput],{timeout:30000,stdio:'pipe'});
   else stopBrowser(spec);

@@ -156,8 +156,8 @@ export function stopService(spec, execute = execFileSync) {
     const config = join(spec.stateDir, 'agent-browser.json');
     if (!existsSync(cli) || !existsSync(config)) throw new Error('Configured browser requires its native shutdown runtime');
     execute(process.execPath, [cli, '--config', config, 'close', '--all'], {
-      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: join(spec.stateDir, 'home'), AGENT_BROWSER_SOCKET_DIR: sockets },
-      timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'],
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: join(spec.stateDir, 'home'), AGENT_BROWSER_SOCKET_DIR: 'sockets' },
+      cwd: spec.stateDir, timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'],
     });
   }
   stopBrowser(spec);
@@ -177,11 +177,13 @@ export async function launch(specPath) {
   const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home,
     AGENT_BROWSER_CDP: String(browser.cdpPort),
     AGENT_BROWSER_CDP_HEADERS: JSON.stringify({ Authorization: 'Bearer ' + browser.token }),
-    AGENT_BROWSER_SOCKET_DIR: sockets,
+    AGENT_BROWSER_SOCKET_DIR: 'sockets',
     AGENT_BROWSER_SCREENSHOT_DIR: spec.downloads,
     AGENT_BROWSER_CONTENT_BOUNDARIES: '1', AGENT_BROWSER_MAX_OUTPUT: '50000',
   };
   if (!existsSync(cli)) throw new Error('Packaged stock agent-browser CLI missing');
+  // Relative socket names keep long slot paths within the Unix address limit.
+  process.chdir(spec.stateDir);
   process.execve(process.execPath, [process.execPath, cli, 'mcp', '--tools', 'core,state,tabs,mobile', '--config', nativeConfig], env);
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
