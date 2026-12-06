@@ -18,6 +18,7 @@ PATCHES=(
   untrusted-agent-results
   claude-native-agent-profiles
   cli-sandbox-handoff
+  subagent-cross-agent-spawn-fix
 )
 
 if [ -n "${MINI_HOST:-}" ]; then

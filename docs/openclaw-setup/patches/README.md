@@ -29,6 +29,7 @@ patch inventory and application commands do not authorize a new or changed patch
 | `untrusted-agent-results.patch` | Enclose configured source agent findings at model-facing boundaries |
 | `claude-native-agent-profiles.patch` | Isolate dedicated Claude login, launch environment and session history for enrolled agents |
 | [`cli-sandbox-handoff.patch`](cli-sandbox-handoff.md) | Bind native sandbox ownership and mutation authority to managed CLI coding tools |
+| [`subagent-cross-agent-spawn-fix.patch`](subagent-cross-agent-spawn-fix.md) | Allow an explicitly named specialist to use its configured tools in its own sandbox |
 
 Each patch has a neighboring document explaining its behavior and history.
 Register new patches and every applicable test in the cumulative manifest at

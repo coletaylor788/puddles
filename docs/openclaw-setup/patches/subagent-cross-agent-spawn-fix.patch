@@ -1,0 +1,341 @@
+diff --git a/src/agents/cli-runner/prepare.ts b/src/agents/cli-runner/prepare.ts
+index a0c8a9698..372a8be74 100644
+--- a/src/agents/cli-runner/prepare.ts
++++ b/src/agents/cli-runner/prepare.ts
+@@ -316,6 +316,14 @@ async function prepareCliRunContextWithinReadFence(
+     );
+     return prepared;
+   };
++  const unrestrictedLocalCliRequest =
++    backendResolved.id === "claude-cli" &&
++    !params.disableTools &&
++    params.toolsAllow === undefined &&
++    params.cliToolAvailability === undefined &&
++    !params.trustedInternalHandoff &&
++    !isSideQuestion &&
++    !skipsTurnPrefix;
+   const toolPolicy = await resolveCliRuntimeToolPolicy({
+     params,
+     policySessionKey,
+@@ -874,7 +882,14 @@ async function prepareCliRunContextWithinReadFence(
+     promptBuildToolsAllow,
+   );
+   const { mcpGrant, projectNativeToolAuthority, exclusiveTools } = mcp.prepareCliMcpGrant(params, {
+-    context: mcpContextBase,
++    context:
++      mcpContextBase &&
++      unrestrictedLocalCliRequest &&
++      !nodeClaudePlacement &&
++      !promptBuildRestrictsTools &&
++      params.toolOverrides?.webSearch !== false
++        ? { ...mcpContextBase, configuredWorkerHandoff: true }
++        : mcpContextBase,
+     tools: projectedTools,
+     promptBuildRestrictsTools,
+     hostOwnedTools,
+diff --git a/src/agents/delegated-tool-policy.test.ts b/src/agents/delegated-tool-policy.test.ts
+index 2e53471bf..dc7010c33 100644
+--- a/src/agents/delegated-tool-policy.test.ts
++++ b/src/agents/delegated-tool-policy.test.ts
+@@ -14,6 +14,7 @@ import {
+   captureDelegatedToolPolicyAssertion,
+   readDelegatedToolPolicy,
+   selectDelegatedToolPolicy,
++  resolveDelegatedExecutionToolPolicy,
+ } from "./delegated-tool-policy.js";
+ import { resolveRequesterToolPolicies } from "./requester-tool-policy.js";
+ 
+@@ -149,6 +150,51 @@ function completionPolicy(
+ 
+ describe("deny-only native tool delegation", () => {
+   afterEach(() => clearRuntimeConfigSnapshot());
++  it("binds concrete worker tools to their named target, current sandbox list and operator grant", () => {
++    const cfg = config();
++    cfg.agents!.entries!.worker!.tools = {
++      allow: ["lookup"],
++      sandbox: { tools: { alsoAllow: ["lookup"] } },
++    };
++    const floor = {
++      policyAgentId: "front",
++      deny: ["blocked"],
++      workerTools: new Map([["worker", ["lookup"]]]),
++    };
++    const snapshot = ["read", "sessions_spawn"];
++    const grant = select({ config: cfg, floor, inheritedToolAllowlist: snapshot });
++    const run = {
++      config: cfg,
++      sessionKey: child,
++      inheritedToolAllow: snapshot,
++      delegatedToolPolicy: grant,
++    };
++    expect(resolveDelegatedExecutionToolPolicy(run)).toEqual({
++      allow: [...snapshot, "lookup"],
++      deny: ["blocked"],
++    });
++    expect(
++      resolveDelegatedExecutionToolPolicy({ ...run, sessionKey: "agent:other:subagent:1" }),
++    ).toBeUndefined();
++    expect(
++      resolveDelegatedExecutionToolPolicy({ ...run, inheritedToolPolicySource: "sender" }),
++    ).toBeUndefined();
++    expect(resolveDelegatedExecutionToolPolicy({ ...run, inheritedToolAllow: [] })).toBeUndefined();
++    expect(
++      select({
++        config: cfg,
++        floor,
++        inheritedToolAllowlist: snapshot,
++        inheritedToolPolicySource: "sender",
++      }),
++    ).toBeUndefined();
++    expect(() => select({ config: cfg, floor, inheritedToolAllowlist: ["*"] })).toThrow();
++    cfg.agents!.entries!.worker!.tools.sandbox!.tools!.alsoAllow = [];
++    expect(resolveDelegatedExecutionToolPolicy(run)?.allow).toEqual(snapshot);
++    cfg.agents!.entries!.front!.subagents!.delegateToolsTo = [];
++    expect(resolveDelegatedExecutionToolPolicy(run)).toBeUndefined();
++  });
++
+   it("prepares a floor without changing the requester's callable tools", () => {
+     const p = profile();
+     expect(prepareFloor(p)).toEqual({ policyAgentId: "front", deny: [] });
+diff --git a/src/agents/delegated-tool-policy.ts b/src/agents/delegated-tool-policy.ts
+index cc1dab8e0..78ec69dd6 100644
+--- a/src/agents/delegated-tool-policy.ts
++++ b/src/agents/delegated-tool-policy.ts
+@@ -27,9 +27,21 @@ export type DelegatedToolPolicyContext = {
+ export type DelegatedToolDenyFloor = {
+   policyAgentId: string;
+   deny: string[];
++  /** Exact target tool names verified against every policy outside the requesting role. */
++  workerTools?: ReadonlyMap<string, string[]>;
+   continuation?: Pick<DelegatedToolPolicy, "requesterSessionKey" | "targetAgentId">;
+ };
+ 
++/** Only concrete tools granted in both of the target role's configured lists qualify. */
++export function configuredWorkerTools(config: OpenClawConfig, worker: string): string[] {
++  const tools = resolveAgentConfig(config, worker)?.tools;
++  const sandbox = new Set([
++    ...(tools?.sandbox?.tools?.allow ?? []),
++    ...(tools?.sandbox?.tools?.alsoAllow ?? []),
++  ]);
++  return (tools?.allow ?? []).filter((name) => /^[a-z0-9_-]+$/u.test(name) && sandbox.has(name));
++}
++
+ function hasCurrentDelegationGrant(
+   config: OpenClawConfig,
+   requesterSessionKey: string,
+@@ -93,9 +105,20 @@ export function selectDelegatedToolPolicy(params: {
+   ) {
+     return undefined;
+   }
++  const workerTools = params.floor?.workerTools?.get(params.targetAgentId);
++  if (
++    params.floor?.workerTools &&
++    (!workerTools?.length ||
++      !hasRestrictiveAllowPolicy({ allow: [...(params.inheritedToolAllowlist ?? [])] }))
++  ) {
++    throw new Error(
++      "Named worker delegation requires an exact requester snapshot and eligible target tools.",
++    );
++  }
+   if (
+     !params.floor ||
+     (!continuation &&
++      !workerTools?.length &&
+       hasRestrictiveAllowPolicy({ allow: [...(params.inheritedToolAllowlist ?? [])] }))
+   ) {
+     throw new Error(
+@@ -111,6 +134,7 @@ export function selectDelegatedToolPolicy(params: {
+     requesterSessionKey,
+     targetAgentId: params.targetAgentId,
+     deny: [...params.floor.deny],
++    ...(workerTools?.length ? { workerTools: [...workerTools] } : {}),
+     requesterDeny: normalizeInheritedToolDenylist(params.requesterToolDenylist),
+   };
+ }
+@@ -149,9 +173,15 @@ export function readDelegatedToolPolicy(value: unknown): DelegatedToolPolicy | u
+     !parseAgentSessionKey(value.requesterSessionKey) ||
+     typeof value.targetAgentId !== "string" ||
+     !isStringArray(value.deny) ||
++    (value.workerTools !== undefined &&
++      (!isStringArray(value.workerTools) ||
++        !value.workerTools.every((name) => /^[a-z0-9_-]+$/u.test(name)))) ||
+     !isStringArray(value.requesterDeny) ||
+     Object.keys(value).some(
+-      (key) => !["requesterSessionKey", "targetAgentId", "deny", "requesterDeny"].includes(key),
++      (key) =>
++        !["requesterSessionKey", "targetAgentId", "deny", "requesterDeny", "workerTools"].includes(
++          key,
++        ),
+     )
+   ) {
+     return undefined;
+@@ -160,6 +190,7 @@ export function readDelegatedToolPolicy(value: unknown): DelegatedToolPolicy | u
+     requesterSessionKey: value.requesterSessionKey,
+     targetAgentId: value.targetAgentId,
+     deny: normalizeInheritedToolDenylist(value.deny),
++    ...(isStringArray(value.workerTools) ? { workerTools: value.workerTools } : {}),
+     requesterDeny: normalizeInheritedToolDenylist(value.requesterDeny),
+   };
+ }
+@@ -185,8 +216,16 @@ export function resolveDelegatedExecutionToolPolicy(params: {
+   ) {
+     return undefined;
+   }
++  if (floor.workerTools && !hasRestrictiveAllowPolicy({ allow: params.inheritedToolAllow })) {
++    return undefined;
++  }
++  const current = floor.workerTools && configuredWorkerTools(params.config, floor.targetAgentId);
++  const allow = [
++    ...params.inheritedToolAllow,
++    ...(floor.workerTools?.filter((name) => current?.includes(name)) ?? []),
++  ];
+   return {
+-    ...(params.inheritedToolAllow.length ? { allow: [...params.inheritedToolAllow] } : {}),
++    ...(allow.length ? { allow } : {}),
+     deny: [...floor.deny],
+   };
+ }
+diff --git a/src/config/sessions/types.ts b/src/config/sessions/types.ts
+index f12b6ddfc..e2c0b5311 100644
+--- a/src/config/sessions/types.ts
++++ b/src/config/sessions/types.ts
+@@ -444,6 +444,7 @@ type SessionEntryCore = SessionEntryProvenance &
+       deny: string[];
+       /** The immediate parent’s effective deny snapshot, separately from revocation fallback. */
+       requesterDeny: string[];
++      workerTools?: string[];
+     };
+     systemSent?: boolean;
+     abortedLastRun?: boolean;
+diff --git a/src/gateway/mcp-grant-store.ts b/src/gateway/mcp-grant-store.ts
+index a7aa2bfe4..846c5fd98 100644
+--- a/src/gateway/mcp-grant-store.ts
++++ b/src/gateway/mcp-grant-store.ts
+@@ -104,6 +104,8 @@ export type McpLoopbackRequestContext = {
+   toolsAllow?: string[];
+   /** Host-minted search exclusion; independent of coding-tool authority in toolsAllow. */
+   webSearchDisabled?: true;
++  /** Set by CLI preparation only on a normal local run with no turn-specific tool cap. */
++  configuredWorkerHandoff?: true;
+   /** Canonical observed native authority; null awaits this turn's initialization. */
+   nativeCronCreatorToolAllowlist?: string[] | null;
+   /**
+diff --git a/src/gateway/tool-resolution.ts b/src/gateway/tool-resolution.ts
+index ba306e1ed..ecadb4a87 100644
+--- a/src/gateway/tool-resolution.ts
++++ b/src/gateway/tool-resolution.ts
+@@ -4,7 +4,11 @@ import {
+   readAdmittedRunOperatorAuthority,
+   type AdmittedRunContext,
+ } from "../agents/admitted-run-context.js";
+-import { resolveAgentWorkspaceDir, resolveSessionAgentIds } from "../agents/agent-scope.js";
++import {
++  resolveAgentConfig,
++  resolveAgentWorkspaceDir,
++  resolveSessionAgentIds,
++} from "../agents/agent-scope.js";
+ import { createOpenClawCodingToolsInternalAsync } from "../agents/agent-tools.async.js";
+ import { applyToolAvailabilityDescriptions } from "../agents/agent-tools.deferred-followup.js";
+ import { projectAgentToolsExecPolicy } from "../agents/agent-tools.execution-policy.js";
+@@ -15,6 +19,7 @@ import type { AuthProfileStore } from "../agents/auth-profiles/types.js";
+ import { nodeExecSchema } from "../agents/bash-tools.schemas.js";
+ import type { PreparedCliSandboxExecution } from "../agents/cli-runner/prepare-sandbox.js";
+ import { resolveConversationQuestionInputMode } from "../agents/conversation-capability-profile.js";
++import { configuredWorkerTools } from "../agents/delegated-tool-policy.js";
+ import { applyDelegationCapability } from "../agents/delegation-capability.js";
+ import { prepareExecDefaults, resolvePreparedExecDefaultsAsync } from "../agents/exec-defaults.js";
+ import { applyGatewayToolPolicy } from "../agents/gateway-tool-policy.js";
+@@ -26,12 +31,13 @@ import {
+ } from "../agents/openclaw-tools.swarm.js";
+ import { bindCliSandboxAuthority } from "../agents/sandbox/cli-dispatch-authority.js";
+ import { resolveSandboxRuntimeStatusAsync } from "../agents/sandbox/runtime-status.js";
++import { resolveSandboxToolPolicyForAgent } from "../agents/sandbox/tool-policy.js";
+ import { createScheduledMessageInvocationAdmission } from "../agents/scheduled-message-invocation.js";
+ import { resolveScheduledToolCallerContext } from "../agents/scheduled-tool-policy.js";
+ import { applySwarmCollectorToolContract } from "../agents/subagents/swarm/swarm-collector-capability.js";
+ import { resolveCoreToolFactoryFamily } from "../agents/tool-catalog.js";
+ import { buildDeclaredToolAllowlistContext } from "../agents/tool-policy-declared-context.js";
+-import { filterToolsByPolicy } from "../agents/tool-policy-match.js";
++import { createToolPolicyMatcher, filterToolsByPolicy } from "../agents/tool-policy-match.js";
+ import {
+   applyToolPolicyPipeline,
+   buildDefaultToolPolicyPipelineSteps,
+@@ -319,6 +325,56 @@ export async function resolveGatewayScopedTools(
+   // Passed by reference to sessions_spawn and populated after the final policy
+   // pass so child sessions inherit the actual parent tool surface.
+   const inheritedToolAllowlist: string[] = [];
++  const workerTools = new Map<string, string[]>();
++  const configuredWorkers = resolveAgentConfig(params.cfg, sessionAgentId)?.subagents
++    ?.delegateToolsTo;
++  if (
++    params.configuredWorkerHandoff &&
++    stableSessionSurface &&
++    params.runId &&
++    params.runId === params.admittedRunContext.operationalRunInstance.runId &&
++    configuredWorkers?.length &&
++    policyAgentId === sessionAgentId &&
++    runtimePolicySessionKey === params.sessionKey &&
++    !nodeExecSurface &&
++    !params.spawnedBy &&
++    !subagentPolicy &&
++    !params.trustedInternalHandoff &&
++    !params.scheduledToolPolicy &&
++    !params.sessionPermissionPolicy &&
++    !params.disablePluginTools &&
++    !requesterPolicies.inheritedToolPolicySource &&
++    !requesterPolicies.inheritedToolPolicyForSpawn &&
++    !inheritedToolPolicy &&
++    (!params.delegationCapability || params.delegationCapability === "full") &&
++    !gatewayRequestedTools.length
++  ) {
++    const otherPolicies = [
++      profilePolicy,
++      providerProfilePolicy,
++      globalPolicy,
++      globalProviderPolicy,
++      agentProviderPolicy,
++      senderPolicy,
++      groupPolicy,
++      ...gatewayDenyPolicies,
++      { deny: [...excludedToolNames, ...ownerOnlyGatewayDeny] },
++    ];
++    const permits = otherPolicies.map((policy) => createToolPolicyMatcher(policy));
++    const locallyPermitted = createToolPolicyMatcher(agentPolicy);
++    for (const worker of configuredWorkers) {
++      const permitsTarget = createToolPolicyMatcher(
++        resolveSandboxToolPolicyForAgent(params.cfg, worker),
++      );
++      const allowed = configuredWorkerTools(params.cfg, worker).filter(
++        (name) =>
++          !locallyPermitted(name) &&
++          permitsTarget(name) &&
++          permits.every((matcher) => matcher(name)),
++      );
++      if (allowed.length) workerTools.set(worker, allowed);
++    }
++  }
+   const cronCreatorToolAllowlist: CronCreatorToolAllowlistEntry[] = [];
+   const cronCreatorToolAllowlistCaptureRef: CronToolsAllowCaptureRef | undefined =
+     surface === "loopback" ? {} : undefined;
+@@ -465,6 +521,21 @@ export async function resolveGatewayScopedTools(
+     inheritedToolDenylist,
+     inheritedToolPolicySource: requesterPolicies.inheritedToolPolicySource,
+     delegatedToolPolicyUnavailable: Boolean(requesterPolicies.delegatedToolPolicy),
++    ...(workerTools.size
++      ? {
++          delegatedToolDenyFloor: {
++            policyAgentId,
++            workerTools,
++            deny: collectExplicitDenylist([
++              ...sessionPolicies.filter(
++                (policy) => policy !== agentPolicy && policy !== sandboxPolicy,
++              ),
++              ...gatewayDenyPolicies,
++              { deny: [...excludedToolNames, ...ownerOnlyGatewayDeny] },
++            ]),
++          },
++        }
++      : {}),
+   };
+   const openClawTools = await createOpenClawToolsAsync(openClawToolOptions, { assertCurrent });
+   assertCurrent();

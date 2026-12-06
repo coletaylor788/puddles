@@ -235,7 +235,8 @@
     "src/agents/tools/sessions-send-tool.admission.test.ts": "agents-tools",
     "src/process/spawn-broker/execa.test.ts": "process",
     "extensions/anthropic/cli-backend.managed-native-tools.test.ts": "extension-providers",
-    "src/gateway/session-history-worker.integration.test.ts": "gateway-database-workers"
+    "src/gateway/session-history-worker.integration.test.ts": "gateway-database-workers",
+    "src/agents/delegated-tool-policy.test.ts": "unit-fast"
   },
   "patches": [
     {
@@ -315,6 +316,14 @@
         "src/cron/isolated-agent/run.sandbox-admission.test.ts",
         "src/agents/bash-tools.exec-background-followup.test.ts",
         "src/process/spawn-broker/execa.test.ts"
+      ]
+    },
+    {
+      "name": "subagent-cross-agent-spawn-fix",
+      "tests": [
+        "src/agents/delegated-tool-policy.test.ts",
+        "src/agents/cli-runner/prepare.test.ts",
+        "src/gateway/tool-resolution.test.ts"
       ]
     }
   ],
@@ -511,7 +520,8 @@
     "src/talk/agent-consult-tool.test.ts",
     "src/talk/agent-run-control.test.ts",
     "src/test-utils/ports.test.ts",
-    "test/scripts/protocol-schema-artifact.test.ts"
+    "test/scripts/protocol-schema-artifact.test.ts",
+    "src/agents/delegated-tool-policy.test.ts"
   ],
   "candidateTests": [
     "tests/candidate.gmail-approval.test.ts",
