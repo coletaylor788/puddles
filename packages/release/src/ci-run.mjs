@@ -23,7 +23,6 @@ const terminal = new Set(['passed', 'failed', 'cancelled', 'needs-refresh']);
 function requestIdentity(config, { id, candidate, mode, githubRun, owner }) {
   validateCI(config); identifier(id); identifier(candidate);
   if (!['dev', 'prod'].includes(mode) || !/^[0-9]+:[0-9]+$/.test(githubRun ?? '') || typeof owner !== 'string' || !owner) throw new Error('CI request requires mode, workflow identity, and owner');
-  if (config.development) resolveDevelopment(config, loadCandidate(config.registry, candidate, { metadataOnly: true }).manifest, { registration: true, owner });
   return { version: 1, id, candidate, mode, githubRun, owner, configDigest: digest(config) };
 }
 export async function requestCI(config, value, admission = {}) {
@@ -34,9 +33,12 @@ export async function requestCI(config, value, admission = {}) {
   const unlock = await admissionLock(join(config.runs, '.requests.lock'), admission);
   try {
     const path = join(config.runs, id + '.json');
-    if (existsSync(path)) {
-      const existing = readJson(path);
-      if (existing.requestDigest !== digest(request)) throw new Error('CI request identity was reused');
+    const existing = existsSync(path) ? readJson(path) : undefined;
+    if (existing && existing.requestDigest !== digest(request)) throw new Error('CI request identity was reused');
+    // A workflow may be cancelled before its candidate reaches the target.
+    if (existing?.status === 'cancelled') return existing;
+    if (config.development) resolveDevelopment(config, loadCandidate(config.registry, candidate, { metadataOnly: true }).manifest, { registration: true, owner: request.owner });
+    if (existing) {
       if (existing.status === 'registering') {
         await pinCandidate(config.registry, candidate, id, admission);
         atomicJson(path, { ...existing, status: 'admitted' });
