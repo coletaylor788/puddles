@@ -94,6 +94,20 @@ test('workflow cancellation before admission prevents a late submit and binds th
   assert.equal(existsSync(join(f.config.registry, f.manifest.id, 'consumers/late.json')), false);
 });
 
+test('session DEV can cancel before transfer while ordinary admission requires its manifest', async t => {
+  const f = await fixture(t);
+  f.config.development = { roots: [f.root], registrations: join(f.root, 'registrations'), templateRoot: f.config.dev.runtime };
+  const request = { id: 'before-transfer', candidate: 'f'.repeat(64), mode: 'dev', githubRun: '2:1', owner: 'fixture-task' };
+  await assert.rejects(requestCI(f.config, request), { code: 'ENOENT' });
+  const cancelled = await cancelRequestCI(f.config, request);
+  assert.equal(cancelled.status, 'cancelled');
+  assert.deepEqual(await cancelRequestCI(f.config, request), cancelled);
+  assert.deepEqual(await requestCI(f.config, request), cancelled);
+  await assert.rejects(requestCI(f.config, { ...request, owner: 'other' }), /identity was reused/);
+  await assert.rejects(cancelRequestCI(f.config, { ...request, candidate: f.manifest.id }), /does not match/);
+  assert.equal(existsSync(join(f.config.registry, request.candidate)), false);
+});
+
 test('failed PROD tests restore and cleanup without merging', async t => {
   const f = await fixture(t); await f.request('fail', 'prod');
   const result = await executeCI(f.config, 'fail', async (cmd, env) => { if (cmd.env.ACTION === 'prod-tests') throw new Error('acceptance failed'); await f.execute(cmd, env); });
