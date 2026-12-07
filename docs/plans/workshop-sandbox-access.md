@@ -4,46 +4,46 @@
 
 ### Design
 
-OpenClaw 2026.11.5 checks whether a sandboxed run has personal library authority before constructing Workshop. A normal channel turn has no such authority. During the upgrade we retired our previous fix when this check moved out of the factory. As a result, a sandboxed agent explicitly granted Workshop cannot discover or call it.
+The December upgrade removed direct skill authoring from ordinary sandboxed chats. The main agent can draft instructions but cannot save them as a learned skill. Restore the explicit sandbox grant for the agent's own library.
 
-Honor the configured sandbox tool policy for the agent's own learned skills. Keep ordinary tool filtering and deny rules in effect. The native Workshop owns agent selection, versioned saves, undo, and review guards. Personal library operations continue to use their existing human-run authority.
+The Gateway builds the tool catalog for each chat turn. Use the host's sandbox policy and agent identity when deciding whether to expose the native Workshop. Explicit denies still apply. The native tool owns file validation, version history and undo. Preserve restrictions on delegated turns and personal authoring.
 
 ### Status
 
-**Approval:** Production approved. The requester approved reworking and shipping the existing sandbox Workshop patch on December 1, 2026. Scope is the agent's native Workshop on authorized sandboxed runs. The production release gate is pending.
+**Production approved.** On December 7, 2026 the requester approved porting the sandbox Workshop patch to 2026.12.2 and testing direct creation and readback through the CLI bridge. This covers that patch and its regression.
 
 ## Agent section
 
 ### State
 
-The patch runs on the pinned 2026.11.5 source. The native CLI bridge regression passed for an ordinary DM, including when a previous turn used personal authoring on the same session.
+The pinned version is 2026.12.2. The installed plugin returns no tool for every sandboxed run. The ordinary tool list and the sandbox list already grant Workshop in the affected installation.
 
 ### Scope and acceptance criteria
 
-An allowlisted sandboxed channel run can discover Workshop, create a synthetic skill and read it back. A sandbox without the grant cannot call the tool. Existing restricted and personal-library runs keep their authority checks.
+A granted sandboxed chat discovers Workshop, saves a fixture skill and reads its content through the native CLI MCP bridge. An ungranted agent cannot discover or call it. Cover denied access and keep the existing completion and personal-authority checks.
 
 ### Architecture and decisions
 
-Change the shared Workshop construction check on the pinned 2026.11.5 source. Tool policy remains the authorization boundary. The native config lacks an equivalent opt-in. The latest stable 2026.11.13 still blocks sandboxed runs in its bundled plugin. See [upstream request 91676](https://github.com/openclaw/openclaw/issues/91676) and the [stable implementation](https://github.com/openclaw/openclaw/blob/v2026.11.13/extensions/skill-workshop/src/tool-availability.ts).
+The bundled plugin owns construction. Its unconditional sandbox check precedes the normal grant. The [2026.12.4 release notes](https://github.com/openclaw/openclaw/releases/tag/v2026.12.4) list no Workshop change. The [2026.12.4 source](https://github.com/openclaw/openclaw/blob/v2026.12.4/extensions/skill-workshop/src/tool-availability.ts) retains this check. The supported owner CLI can manage skills outside chat. Neither configuration nor that CLI supplies the requested in-chat operation. Port the agent-scoped behavior of the [earlier fix](https://github.com/coletaylor788/puddles/pull/388) to the current plugin.
 
 ### Implementation
 
-Port the maintained skill-workshop-sandbox-fix patch. Register the bridge regression in the public suite and refresh companion compatibility pins.
+Update the native Workshop construction decision and its policy diagnostic. Register the bridge regression in the cumulative suite. Refresh companion compatibility metadata.
 
 ### Validation
 
-Use isolated synthetic agent state and the actual CLI MCP catalog and call handlers. Run focused tests, independent review, full CI, and installed acceptance.
+Use isolated agent state. Exercise the real bridge catalog and call handlers, run the focused permission tests, then the full application suite and installed checks.
 
 ### Rollout and rollback
 
-Use the installed build, DEV and PROD submission commands. CI rehearses TEST and owns the production backup, acceptance and rollback.
+Use the installed CI build and DEV submission followed by TEST rehearsal and production promotion. CI owns rollback.
 
 ### Review log
 
-Independent review found a cached personal tool shape that blocked the next ordinary DM. The revised patch resolves that case and retains the expired capability check for internal turns. The reviewer cleared the complete revision. All 12 native bridge tests passed.
+Independent review found two gaps. A previously used personal library could hide the agent library on the next chat turn. A sandbox group grant could also be mistaken for an explicit Workshop grant. The revised patch covers both. The reviewer cleared the complete revision. Both focused files passed all 28 cases. The public suite registration passed five checks.
 
 ### Checklist
 
 - [x] Port and validate the patch.
-- [ ] Close independent review and DEV qualification.
+- [ ] Complete independent review and DEV qualification.
 - [ ] Confirm production acceptance, merge and eligible cleanup.

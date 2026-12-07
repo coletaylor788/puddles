@@ -327,6 +327,13 @@
         "src/gateway/tool-resolution.test.ts",
         "src/auto-reply/reply/followup-turn-execution.test.ts"
       ]
+    },
+    {
+      "name": "skill-workshop-sandbox-fix",
+      "tests": [
+        "src/gateway/mcp-http.configured-mcp-authority.test.ts",
+        "extensions/skill-workshop/src/tool-policy-diagnostic.test.ts"
+      ]
     }
   ],
   "tests": [
