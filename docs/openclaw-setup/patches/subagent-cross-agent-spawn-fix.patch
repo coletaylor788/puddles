@@ -1,768 +1,459 @@
+diff --git a/src/agents/agent-tools.assembly.ts b/src/agents/agent-tools.assembly.ts
+index 22f719c77..0f491cfd3 100644
+--- a/src/agents/agent-tools.assembly.ts
++++ b/src/agents/agent-tools.assembly.ts
+@@ -524,6 +524,17 @@ export function* assembleOpenClawCodingTools(
+             inheritedToolAllowlist,
+             inheritedToolDenylist,
+             delegatedToolDenyFloor,
++            childExecutionDeny:
++              executionAgentId === capabilityProfile.policy.agentId &&
++              (!capabilityProfile.policy.runtimeToolPolicyForInheritance ||
++                options?.scheduledToolPolicy) &&
++              (!capabilityProfile.policy.inheritedToolPolicy ||
++                capabilityProfile.policy.delegatedToolPolicy?.agentTools)
++                ? [
++                    ...ownerOnlyCoreToolDenylist,
++                    ...(capabilityProfile.policy.delegatedToolPolicy?.deny ?? []),
++                  ]
++                : undefined,
+             requesterToolDenylist,
+             readDelegationConfig:
+               options?.readDelegationConfig ??
+diff --git a/src/agents/cli-runner/mcp-grant-context.ts b/src/agents/cli-runner/mcp-grant-context.ts
+index 7902e9d38..6f64960a6 100644
+--- a/src/agents/cli-runner/mcp-grant-context.ts
++++ b/src/agents/cli-runner/mcp-grant-context.ts
+@@ -129,6 +129,7 @@ function buildCliMcpChannelContext(
+ 
+ export function buildCliMcpGrantContext(params: {
+   run: RunCliAgentParams;
++  agentRoleSpawn?: boolean;
+   config: OpenClawConfig;
+   requireExplicitMessageTarget: boolean;
+   agentId: string;
+@@ -180,6 +181,7 @@ export function buildCliMcpGrantContext(params: {
+     grantedToolsAllow[0] === "message";
+   return {
+     sessionKey,
++    ...(params.agentRoleSpawn ? { agentRoleSpawn: true } : {}),
+     ...(Object.keys(requester).length > 0 ? { requester } : {}),
+     requesterOrigin: captureRequesterOrigin({ ...params.run, sessionKey }),
+     operatorProfileId: params.run.operatorProfileId,
+diff --git a/src/agents/cli-runner/prepare.test.ts b/src/agents/cli-runner/prepare.test.ts
+index 5547ba1cb..bd83578f3 100644
+--- a/src/agents/cli-runner/prepare.test.ts
++++ b/src/agents/cli-runner/prepare.test.ts
+@@ -2675,6 +2675,9 @@ describe("prepareCliRunContext", () => {
+     expect(resolveMcpLoopbackPolicyTools).toHaveBeenCalledWith(
+       expect.objectContaining({ context: expect.objectContaining({ toolsAllow: ["write"] }) }),
+     );
++    expect(resolveMcpLoopbackPolicyTools.mock.calls[0]?.[0].context).not.toHaveProperty(
++      "agentRoleSpawn",
++    );
+   });
+ 
+   it.each([
 diff --git a/src/agents/cli-runner/prepare.ts b/src/agents/cli-runner/prepare.ts
-index a0c8a9698..372a8be74 100644
+index a0c8a9698..1dfd31ed2 100644
 --- a/src/agents/cli-runner/prepare.ts
 +++ b/src/agents/cli-runner/prepare.ts
-@@ -316,6 +316,14 @@ async function prepareCliRunContextWithinReadFence(
-     );
-     return prepared;
-   };
-+  const unrestrictedLocalCliRequest =
-+    backendResolved.id === "claude-cli" &&
-+    !params.disableTools &&
-+    params.toolsAllow === undefined &&
-+    params.cliToolAvailability === undefined &&
-+    !params.trustedInternalHandoff &&
-+    !isSideQuestion &&
-+    !skipsTurnPrefix;
-   const toolPolicy = await resolveCliRuntimeToolPolicy({
-     params,
-     policySessionKey,
-@@ -874,7 +882,14 @@ async function prepareCliRunContextWithinReadFence(
-     promptBuildToolsAllow,
-   );
-   const { mcpGrant, projectNativeToolAuthority, exclusiveTools } = mcp.prepareCliMcpGrant(params, {
--    context: mcpContextBase,
-+    context:
-+      mcpContextBase &&
-+      unrestrictedLocalCliRequest &&
-+      !nodeClaudePlacement &&
-+      !promptBuildRestrictsTools &&
-+      params.toolOverrides?.webSearch !== false
-+        ? { ...mcpContextBase, configuredWorkerHandoff: true }
-+        : mcpContextBase,
-     tools: projectedTools,
-     promptBuildRestrictsTools,
-     hostOwnedTools,
+@@ -669,6 +669,12 @@ async function prepareCliRunContextWithinReadFence(
+     mcpLoopbackRuntime || shouldMaterializeRuntimePolicy || nodeWorkshopEnabled
+       ? buildCliMcpGrantContext({
+           run: { ...params, workspaceDir },
++          agentRoleSpawn:
++            !promptBuildRestrictsTools &&
++            !inputParams.cliToolAvailability &&
++            (!inputParams.toolsAllow ||
++              inputParams.toolsAllow.some((name) => normalizeToolPolicyName(name) === "*") ||
++              Boolean(inputParams.scheduledToolPolicy)),
+           config: runConfig,
+           requireExplicitMessageTarget,
+           agentId: sessionAgentId,
 diff --git a/src/agents/delegated-tool-policy.test.ts b/src/agents/delegated-tool-policy.test.ts
-index 2e53471bf..49fceba00 100644
+index 2e53471bf..96cbc2690 100644
 --- a/src/agents/delegated-tool-policy.test.ts
 +++ b/src/agents/delegated-tool-policy.test.ts
-@@ -1,4 +1,10 @@
- import { afterEach, describe, expect, it } from "vitest";
-+import {
-+  admitOwnerWorkerRoute,
-+  bindOwnerWorkerRoute,
-+  matchesOwnerWorkerRoute,
-+} from "../auto-reply/reply/owner-worker-route.js";
-+import type { MsgContext } from "../auto-reply/templating.js";
+@@ -12,6 +12,7 @@ import {
+ import { projectConversationToolNames } from "./conversation-tool-policy-pipeline.js";
  import {
-   clearRuntimeConfigSnapshot,
-   setRuntimeConfigSnapshot,
-@@ -14,7 +20,9 @@ import {
    captureDelegatedToolPolicyAssertion,
++  prepareNativeDelegatedToolPolicy,
    readDelegatedToolPolicy,
    selectDelegatedToolPolicy,
-+  resolveDelegatedExecutionToolPolicy,
  } from "./delegated-tool-policy.js";
-+import { createOperationalRunInstanceRef } from "./operational-run-instance.js";
- import { resolveRequesterToolPolicies } from "./requester-tool-policy.js";
- 
- const requester = "agent:front:main";
-@@ -149,6 +157,51 @@ function completionPolicy(
- 
- describe("deny-only native tool delegation", () => {
-   afterEach(() => clearRuntimeConfigSnapshot());
-+  it("binds concrete worker tools to their named target, current sandbox list and operator grant", () => {
-+    const cfg = config();
-+    cfg.agents!.entries!.worker!.tools = {
-+      allow: ["lookup"],
-+      sandbox: { tools: { alsoAllow: ["lookup"] } },
-+    };
-+    const floor = {
-+      policyAgentId: "front",
-+      deny: ["blocked"],
-+      workerTools: new Map([["worker", ["lookup"]]]),
-+    };
-+    const snapshot = ["read", "sessions_spawn"];
-+    const grant = select({ config: cfg, floor, inheritedToolAllowlist: snapshot });
-+    const run = {
-+      config: cfg,
-+      sessionKey: child,
-+      inheritedToolAllow: snapshot,
-+      delegatedToolPolicy: grant,
-+    };
-+    expect(resolveDelegatedExecutionToolPolicy(run)).toEqual({
-+      allow: [...snapshot, "lookup"],
-+      deny: ["blocked"],
-+    });
-+    expect(
-+      resolveDelegatedExecutionToolPolicy({ ...run, sessionKey: "agent:other:subagent:1" }),
-+    ).toBeUndefined();
-+    expect(
-+      resolveDelegatedExecutionToolPolicy({ ...run, inheritedToolPolicySource: "sender" }),
-+    ).toBeUndefined();
-+    expect(resolveDelegatedExecutionToolPolicy({ ...run, inheritedToolAllow: [] })).toBeUndefined();
-+    expect(
-+      select({
-+        config: cfg,
-+        floor,
-+        inheritedToolAllowlist: snapshot,
-+        inheritedToolPolicySource: "sender",
-+      }),
-+    ).toBeUndefined();
-+    expect(() => select({ config: cfg, floor, inheritedToolAllowlist: ["*"] })).toThrow();
-+    cfg.agents!.entries!.worker!.tools.sandbox!.tools!.alsoAllow = [];
-+    expect(resolveDelegatedExecutionToolPolicy(run)?.allow).toEqual(snapshot);
-+    cfg.agents!.entries!.front!.subagents!.delegateToolsTo = [];
-+    expect(resolveDelegatedExecutionToolPolicy(run)).toBeUndefined();
-+  });
-+
-   it("prepares a floor without changing the requester's callable tools", () => {
-     const p = profile();
-     expect(prepareFloor(p)).toEqual({ policyAgentId: "front", deny: [] });
-@@ -362,3 +415,58 @@ describe("deny-only native tool delegation", () => {
+@@ -362,3 +363,63 @@ describe("deny-only native tool delegation", () => {
      expect(assertCurrent).toThrow("authorization changed");
    });
  });
 +
-+describe("named worker on an owner direct message", () => {
-+  const sessionKey = "agent:main:main";
-+  const policyKey = "agent:main:imessage:default:direct:alice";
-+  function incoming(): MsgContext {
-+    return {
-+      SessionKey: sessionKey,
-+      SenderId: "alice",
-+      AccountId: "default",
-+      MessageSid: "message-1",
-+      ChatType: "direct",
-+      OriginatingChannel: "imessage",
-+      InboundEventKind: "user_request",
++describe("native agent tool selection", () => {
++  it("uses the child's role after admission and the parent's snapshot on completion", () => {
++    const cfg = config();
++    delete cfg.agents!.entries!.front!.subagents!.delegateToolsTo;
++    const select = () =>
++      prepareNativeDelegatedToolPolicy({
++        config: cfg,
++        requesterSessionKey: requester,
++        requesterAgentId: "front",
++        targetAgentId: "worker",
++        context: {
++          childExecutionDeny: ["portal"],
++          inheritedToolAllowlist: ["sessions_spawn"],
++          inheritedToolDenylist: ["lookup"],
++        },
++        childDeny: ["write"],
++      });
++    const { policy, assertCurrent } = select();
++    expect(policy?.agentTools).toBe(true);
++    const store = {
++      [child]: { ...entry(), inheritedToolAllow: ["sessions_spawn"], delegatedToolPolicy: policy },
 +    };
-+  }
-+  it("binds one verified message to its own live run", () => {
-+    const ctx = incoming();
-+    let current = true;
-+    bindOwnerWorkerRoute(ctx, {}, "main", () => current);
-+    const run = createOperationalRunInstanceRef("1");
-+    const anotherRun = createOperationalRunInstanceRef("1");
-+    admitOwnerWorkerRoute({ ...ctx }, run, sessionKey, policyKey);
-+    admitOwnerWorkerRoute(ctx, anotherRun, sessionKey, policyKey);
-+    const matches = (instance: typeof run) =>
-+      matchesOwnerWorkerRoute(instance, sessionKey, policyKey, "imessage", "default", "alice");
-+    expect(matches(run)).toBe(true);
-+    expect(matches(anotherRun)).toBe(false);
 +    expect(
-+      matchesOwnerWorkerRoute(run, sessionKey, policyKey, "imessage", "elsewhere", "alice"),
-+    ).toBe(false);
-+    expect(matchesOwnerWorkerRoute(run, sessionKey, policyKey, "imessage", "default", "bob")).toBe(
-+      false,
-+    );
-+    current = false;
-+    expect(matches(run)).toBe(false);
++      resolveRequesterToolPolicies({
++        config: cfg,
++        agentId: "worker",
++        sessionKey: child,
++        preparedSessionCapabilityStore: store,
++      }).inheritedToolPolicy,
++    ).toEqual({ deny: ["portal", "write"] });
++    expect(completionPolicy(cfg, child, requester, "front-id", store).inheritedToolPolicy).toEqual({
++      allow: ["sessions_spawn"],
++      deny: ["lookup"],
++    });
++    cfg.agents!.entries!.front!.subagents!.allowAgents = [];
++    expect(assertCurrent).toThrow(/authorization changed/);
 +  });
-+  it.each<Partial<MsgContext>>([
-+    { SenderId: "bob" },
-+    { AccountId: "other" },
-+    { ChatType: "group" },
-+    { RuntimePolicySessionKey: policyKey },
-+    { CommandTargetSessionKey: sessionKey },
-+    { MessageSid: "message-2" },
-+    { SessionKey: "agent:main:another" },
-+    { InboundEventKind: "room_event" },
-+  ])("rejects replaced ingress facts %j", (change) => {
-+    const ctx = incoming();
-+    bindOwnerWorkerRoute(ctx, {}, "main", () => true);
-+    const run = createOperationalRunInstanceRef("1");
-+    admitOwnerWorkerRoute({ ...ctx, ...change }, run, sessionKey, policyKey);
-+    expect(
-+      matchesOwnerWorkerRoute(run, sessionKey, policyKey, "imessage", "default", "alice"),
-+    ).toBe(false);
++
++  it("uses the original grant for an older session with recorded tool names", () => {
++    const cfg = config();
++    cfg.agents!.entries!.worker!.tools = {
++      allow: ["lookup", "other"],
++      sandbox: { tools: { allow: ["lookup"] } },
++    };
++    const delegatedToolPolicy = readDelegatedToolPolicy({
++      ...entry().delegatedToolPolicy,
++      workerTools: ["lookup", "other"],
++    });
++    const result = resolveRequesterToolPolicies({
++      config: cfg,
++      agentId: "worker",
++      sessionKey: child,
++      preparedSessionCapabilityStore: {
++        [child]: { ...entry(), inheritedToolAllow: ["read"], delegatedToolPolicy },
++      },
++    });
++    expect(result.inheritedToolPolicy).toEqual({ allow: ["read", "lookup"], deny: ["browser"] });
 +  });
 +});
 diff --git a/src/agents/delegated-tool-policy.ts b/src/agents/delegated-tool-policy.ts
-index cc1dab8e0..78ec69dd6 100644
+index cc1dab8e0..f6cda76ef 100644
 --- a/src/agents/delegated-tool-policy.ts
 +++ b/src/agents/delegated-tool-policy.ts
-@@ -27,9 +27,21 @@ export type DelegatedToolPolicyContext = {
- export type DelegatedToolDenyFloor = {
-   policyAgentId: string;
-   deny: string[];
-+  /** Exact target tool names verified against every policy outside the requesting role. */
-+  workerTools?: ReadonlyMap<string, string[]>;
-   continuation?: Pick<DelegatedToolPolicy, "requesterSessionKey" | "targetAgentId">;
- };
- 
-+/** Only concrete tools granted in both of the target role's configured lists qualify. */
-+export function configuredWorkerTools(config: OpenClawConfig, worker: string): string[] {
-+  const tools = resolveAgentConfig(config, worker)?.tools;
-+  const sandbox = new Set([
-+    ...(tools?.sandbox?.tools?.allow ?? []),
-+    ...(tools?.sandbox?.tools?.alsoAllow ?? []),
-+  ]);
-+  return (tools?.allow ?? []).filter((name) => /^[a-z0-9_-]+$/u.test(name) && sandbox.has(name));
-+}
-+
- function hasCurrentDelegationGrant(
+@@ -14,6 +14,8 @@ export type DelegatedToolPolicyContext = {
+   inheritedToolDenylist?: string[];
+   /** Prepared by the host before policy flattening; never accepted from tool arguments. */
+   delegatedToolDenyFloor?: DelegatedToolDenyFloor;
++  /** Non-role restrictions supplied by the host for an admitted native agent turn. */
++  childExecutionDeny?: string[];
+   /** Immediate requester execution snapshot; ordinary inherited denies retain revocation fallback. */
+   requesterToolDenylist?: string[];
+   /** Bound at tool construction so an awaited spawn cannot pin a superseded runtime config. */
+@@ -34,21 +36,22 @@ function hasCurrentDelegationGrant(
    config: OpenClawConfig,
    requesterSessionKey: string,
-@@ -93,9 +105,20 @@ export function selectDelegatedToolPolicy(params: {
-   ) {
-     return undefined;
+   targetAgentId: string,
++  agentTools = false,
+ ): boolean {
+   const requesterAgentId = parseAgentSessionKey(requesterSessionKey)?.agentId;
+-  if (!requesterAgentId || requesterAgentId === targetAgentId) {
++  if (!requesterAgentId || (!agentTools && requesterAgentId === targetAgentId)) {
+     return false;
    }
-+  const workerTools = params.floor?.workerTools?.get(params.targetAgentId);
-+  if (
-+    params.floor?.workerTools &&
-+    (!workerTools?.length ||
-+      !hasRestrictiveAllowPolicy({ allow: [...(params.inheritedToolAllowlist ?? [])] }))
-+  ) {
-+    throw new Error(
-+      "Named worker delegation requires an exact requester snapshot and eligible target tools.",
-+    );
-+  }
-   if (
-     !params.floor ||
-     (!continuation &&
-+      !workerTools?.length &&
-       hasRestrictiveAllowPolicy({ allow: [...(params.inheritedToolAllowlist ?? [])] }))
-   ) {
-     throw new Error(
-@@ -111,6 +134,7 @@ export function selectDelegatedToolPolicy(params: {
-     requesterSessionKey,
-     targetAgentId: params.targetAgentId,
-     deny: [...params.floor.deny],
-+    ...(workerTools?.length ? { workerTools: [...workerTools] } : {}),
-     requesterDeny: normalizeInheritedToolDenylist(params.requesterToolDenylist),
-   };
+   const requester = resolveAgentConfig(config, requesterAgentId)?.subagents;
+   // This exact per-agent grant has no wildcard or global-default fallback.
+-  if (!requester?.delegateToolsTo?.includes(targetAgentId)) {
++  if (!agentTools && !requester?.delegateToolsTo?.includes(targetAgentId)) {
+     return false;
+   }
+   return resolveSubagentTargetPolicy({
+     requesterAgentId,
+     targetAgentId,
+     requestedAgentId: targetAgentId,
+-    allowAgents: requester.allowAgents ?? config.agents?.defaults?.subagents?.allowAgents,
++    allowAgents: requester?.allowAgents ?? config.agents?.defaults?.subagents?.allowAgents,
+     configuredAgentIds: listAgentIds(config),
+   }).ok;
  }
-@@ -149,9 +173,15 @@ export function readDelegatedToolPolicy(value: unknown): DelegatedToolPolicy | u
-     !parseAgentSessionKey(value.requesterSessionKey) ||
+@@ -64,7 +67,12 @@ export function captureDelegatedToolPolicyAssertion(
+   }
+   return () => {
+     if (
+-      !hasCurrentDelegationGrant(readConfig(), policy.requesterSessionKey, policy.targetAgentId)
++      !hasCurrentDelegationGrant(
++        readConfig(),
++        policy.requesterSessionKey,
++        policy.targetAgentId,
++        policy.agentTools,
++      )
+     ) {
+       throw new Error("Delegated tool target authorization changed.");
+     }
+@@ -122,15 +130,43 @@ export function prepareNativeDelegatedToolPolicy(params: {
+   requesterAgentId: string;
+   targetAgentId: string;
+   context?: DelegatedToolPolicyContext;
++  childDeny?: readonly string[];
++  remotePlacement?: boolean;
+ }) {
+   const context = params.context;
+-  const policy = selectDelegatedToolPolicy({
+-    ...params,
+-    floor: context?.delegatedToolDenyFloor,
+-    requesterToolDenylist: context?.requesterToolDenylist ?? context?.inheritedToolDenylist,
+-    inheritedToolAllowlist: context?.inheritedToolAllowlist,
+-    inheritedToolPolicySource: context?.inheritedToolPolicySource,
+-  });
++  // Local native admission already checked the target. Preserve the parent snapshot
++  // for completion and attach only the restrictions imposed on this child.
++  const agentTools =
++    context?.childExecutionDeny !== undefined &&
++    !params.remotePlacement &&
++    !context?.inheritedToolPolicySource &&
++    params.requesterAgentId === parseAgentSessionKey(params.requesterSessionKey)?.agentId &&
++    hasCurrentDelegationGrant(
++      params.config,
++      params.requesterSessionKey,
++      params.targetAgentId,
++      true,
++    );
++  const policy: DelegatedToolPolicy | undefined = agentTools
++    ? {
++        agentTools: true,
++        requesterSessionKey: params.requesterSessionKey,
++        targetAgentId: params.targetAgentId,
++        deny: normalizeInheritedToolDenylist([
++          ...(context?.childExecutionDeny ?? []),
++          ...(params.childDeny ?? []),
++        ]),
++        requesterDeny: normalizeInheritedToolDenylist(
++          context?.requesterToolDenylist ?? context?.inheritedToolDenylist,
++        ),
++      }
++    : selectDelegatedToolPolicy({
++        ...params,
++        floor: context?.delegatedToolDenyFloor,
++        requesterToolDenylist: context?.requesterToolDenylist ?? context?.inheritedToolDenylist,
++        inheritedToolAllowlist: context?.inheritedToolAllowlist,
++        inheritedToolPolicySource: context?.inheritedToolPolicySource,
++      });
+   return {
+     policy,
+     assertCurrent: captureDelegatedToolPolicyAssertion(
+@@ -150,8 +186,21 @@ export function readDelegatedToolPolicy(value: unknown): DelegatedToolPolicy | u
      typeof value.targetAgentId !== "string" ||
      !isStringArray(value.deny) ||
-+    (value.workerTools !== undefined &&
-+      (!isStringArray(value.workerTools) ||
-+        !value.workerTools.every((name) => /^[a-z0-9_-]+$/u.test(name)))) ||
      !isStringArray(value.requesterDeny) ||
++    (value.agentTools !== undefined && value.agentTools !== true) ||
++    (value.workerTools !== undefined &&
++      (value.agentTools ||
++        !isStringArray(value.workerTools) ||
++        !value.workerTools.every((name) => /^[a-z0-9_-]+$/u.test(name)))) ||
      Object.keys(value).some(
 -      (key) => !["requesterSessionKey", "targetAgentId", "deny", "requesterDeny"].includes(key),
 +      (key) =>
-+        !["requesterSessionKey", "targetAgentId", "deny", "requesterDeny", "workerTools"].includes(
-+          key,
-+        ),
++        ![
++          "requesterSessionKey",
++          "targetAgentId",
++          "deny",
++          "requesterDeny",
++          "agentTools",
++          "workerTools",
++        ].includes(key),
      )
    ) {
      return undefined;
-@@ -160,6 +190,7 @@ export function readDelegatedToolPolicy(value: unknown): DelegatedToolPolicy | u
-     requesterSessionKey: value.requesterSessionKey,
+@@ -161,6 +210,8 @@ export function readDelegatedToolPolicy(value: unknown): DelegatedToolPolicy | u
      targetAgentId: value.targetAgentId,
      deny: normalizeInheritedToolDenylist(value.deny),
-+    ...(isStringArray(value.workerTools) ? { workerTools: value.workerTools } : {}),
      requesterDeny: normalizeInheritedToolDenylist(value.requesterDeny),
++    ...(isStringArray(value.workerTools) ? { workerTools: value.workerTools } : {}),
++    ...(value.agentTools === true ? { agentTools: true } : {}),
    };
  }
-@@ -185,8 +216,16 @@ export function resolveDelegatedExecutionToolPolicy(params: {
+ 
+@@ -181,12 +232,31 @@ export function resolveDelegatedExecutionToolPolicy(params: {
+     !child ||
+     !(child.rest.startsWith("subagent:") || child.rest.startsWith("dashboard:")) ||
+     child.agentId !== floor.targetAgentId ||
+-    !hasCurrentDelegationGrant(params.config, floor.requesterSessionKey, floor.targetAgentId)
++    !hasCurrentDelegationGrant(
++      params.config,
++      floor.requesterSessionKey,
++      floor.targetAgentId,
++      floor.agentTools,
++    )
    ) {
      return undefined;
    }
-+  if (floor.workerTools && !hasRestrictiveAllowPolicy({ allow: params.inheritedToolAllow })) {
-+    return undefined;
++  if (floor.workerTools) {
++    if (!hasRestrictiveAllowPolicy({ allow: params.inheritedToolAllow })) return undefined;
++    const tools = resolveAgentConfig(params.config, floor.targetAgentId)?.tools;
++    const sandbox = new Set([
++      ...(tools?.sandbox?.tools?.allow ?? []),
++      ...(tools?.sandbox?.tools?.alsoAllow ?? []),
++    ]);
++    const current = floor.workerTools.filter(
++      (name) => tools?.allow?.includes(name) && sandbox.has(name),
++    );
++    return { allow: [...params.inheritedToolAllow, ...current], deny: [...floor.deny] };
 +  }
-+  const current = floor.workerTools && configuredWorkerTools(params.config, floor.targetAgentId);
-+  const allow = [
-+    ...params.inheritedToolAllow,
-+    ...(floor.workerTools?.filter((name) => current?.includes(name)) ?? []),
-+  ];
    return {
 -    ...(params.inheritedToolAllow.length ? { allow: [...params.inheritedToolAllow] } : {}),
-+    ...(allow.length ? { allow } : {}),
++    ...(!floor.agentTools && params.inheritedToolAllow.length
++      ? { allow: [...params.inheritedToolAllow] }
++      : {}),
      deny: [...floor.deny],
    };
  }
-diff --git a/src/auto-reply/reply/agent-runner-admission.ts b/src/auto-reply/reply/agent-runner-admission.ts
-index 77bf7173d..95272a3ba 100644
---- a/src/auto-reply/reply/agent-runner-admission.ts
-+++ b/src/auto-reply/reply/agent-runner-admission.ts
-@@ -20,6 +20,7 @@ import {
- import type { AgentTurnParams } from "./agent-runner-execution.types.js";
- import { resolveReplyScheduledToolPolicy } from "./agent-runner-run-params.js";
- import { prepareChannelRunAdmission } from "./channel-run-admission.js";
-+import { admitOwnerWorkerRoute } from "./owner-worker-route.js";
- import { resolveFollowupAbortSignal } from "./queue/types.js";
- 
- /** Owns reply admission and closes its delivery grant after deferred and terminal writes settle. */
-@@ -44,6 +45,19 @@ export async function prepareReplyTurnExecution(params: AgentTurnParams, runId:
-     throw new Error("A scheduled session turn requires its admitted session key");
-   }
-   const onAdmitted = (context: AdmittedRunContext) => {
-+    if (
-+      !automation &&
-+      !params.followupRun.run.internalEventExecution &&
-+      !params.followupRun.run.sessionEventOrigin &&
-+      !params.followupRun.gatewayLocalUserIngress
-+    ) {
-+      admitOwnerWorkerRoute(
-+        params.sessionCtx,
-+        context.operationalRunInstance,
-+        sessionKey,
-+        params.runtimePolicySessionKey,
-+      );
-+    }
-     bindGatewayContextResolver(context, gatewayContextResolver);
-     admittedRunContext.current = context;
-     params.followupRun.run.skillLibraryAuthoring?.bind(context);
-diff --git a/src/auto-reply/reply/followup-turn-execution.test.ts b/src/auto-reply/reply/followup-turn-execution.test.ts
-index 6468bafcc..f4ae87a9a 100644
---- a/src/auto-reply/reply/followup-turn-execution.test.ts
-+++ b/src/auto-reply/reply/followup-turn-execution.test.ts
-@@ -1,8 +1,10 @@
- import { beforeEach, describe, expect, it, vi } from "vitest";
- import { awaitGateBeforeSettlement, createDeferred } from "../../../test/helpers/promise.js";
-+import { createOperationalRunInstanceRef } from "../../agents/operational-run-instance.js";
- import { createAgentRunRestartAbortError } from "../../agents/run-termination.js";
- import { markReplyOperationExecutionStarted } from "../../sessions/session-controller.state.js";
- import { expectNoCalls } from "../../test-utils/mock-call-assertions.js";
-+import type { MsgContext } from "../templating.js";
- import type { GetReplyOptions, ReplyPayload } from "../types.js";
- import type { AgentTurnExecutionResult, AgentTurnParams } from "./agent-runner-execution.types.js";
- import {
-@@ -11,6 +13,12 @@ import {
-   getFollowupTurnTestState,
-   resetFollowupTurnTestState,
- } from "./followup-turn-execution.test-support.js";
-+import {
-+  admitOwnerWorkerRoute,
-+  bindOwnerWorkerRoute,
-+  carryOwnerWorkerRoute,
-+  matchesOwnerWorkerRoute,
-+} from "./owner-worker-route.js";
- import type { AdmittedFollowupTurn } from "./reply-agent-turn-preparation.js";
- import {
-   REPLY_OPERATION_RUN_STATE,
-@@ -57,6 +65,63 @@ function executeTestTurn(
- }
- 
- describe("executeFollowupTurn", () => {
-+  it.each(["owner", "unverified", "internal"] as const)(
-+    "rebuilds the queued iMessage context for %s",
-+    async (source) => {
-+      const key = "agent:main:main";
-+      const policyKey = "agent:main:imessage:default:direct:alice";
-+      const ctx: MsgContext = {
-+        SessionKey: key,
-+        SenderId: "alice",
-+        AccountId: "default",
-+        MessageSid: "1",
-+        MessageSidFull: "transport-1",
-+        ChatType: "direct",
-+        OriginatingChannel: "imessage",
-+        InboundEventKind: "user_request",
-+      };
-+      const turn = createTurn({
-+        session: {
-+          kind: "session",
-+          key,
-+          current: () => ({ sessionId: "session", updatedAt: 1 }),
-+          publish: () => {},
-+        },
-+      });
-+      Object.assign(turn.queued, {
-+        messageId: ctx.MessageSidFull,
-+        originatingChannel: "imessage",
-+        originatingAccountId: "default",
-+        originatingChatType: "direct",
-+        currentInboundEventKind: "user_request",
-+      });
-+      Object.assign(turn.queued.run, {
-+        sessionKey: key,
-+        agentId: "main",
-+        runtimePolicySessionKey: policyKey,
-+        senderId: "alice",
-+        messageProvider: "imessage",
-+      });
-+      if (source !== "unverified") bindOwnerWorkerRoute(ctx, {}, "main", () => true);
-+      if (source === "internal") turn.queued.run.inputProvenance = { kind: "internal_system" };
-+      carryOwnerWorkerRoute(ctx, turn.queued);
-+      mockExecution((params) => {
-+        const instance = createOperationalRunInstanceRef(turn.runId);
-+        admitOwnerWorkerRoute(
-+          params.sessionCtx,
-+          instance,
-+          params.sessionKey,
-+          params.runtimePolicySessionKey,
-+        );
-+        expect(
-+          matchesOwnerWorkerRoute(instance, key, policyKey, "imessage", "default", "alice"),
-+        ).toBe(source === "owner");
-+      });
-+      await executeTestTurn({ turn });
-+      expect(state.execute).toHaveBeenCalledTimes(1);
-+    },
-+  );
-+
-   it("records preflight failure on source receipts without changing newer runner state", async () => {
-     const receipts: ReplyOperationRunState[] = [{}, {}];
-     const newerReceipt: ReplyOperationRunState = {};
-diff --git a/src/auto-reply/reply/followup-turn-execution.ts b/src/auto-reply/reply/followup-turn-execution.ts
-index 3a85e912a..985b9a34b 100644
---- a/src/auto-reply/reply/followup-turn-execution.ts
-+++ b/src/auto-reply/reply/followup-turn-execution.ts
-@@ -25,6 +25,7 @@ import { resolveFollowupCurrentMessageId } from "./agent-runner-utils.js";
- import { resolveTurnCommentaryProgressOwner } from "./commentary-progress-owner.js";
- import { requiresDurableToolResultDelivery } from "./dispatch-from-config.payloads.js";
- import type { InternalGetReplyOptions } from "./get-reply.types.js";
-+import { restoreQueuedOwnerWorkerRoute } from "./owner-worker-route.js";
- import { drainPendingToolTasks } from "./pending-tool-task-drain.js";
- import { admitFollowupRunLifecycle } from "./queue/lifecycle.js";
- import type { AdmittedFollowupTurn, FollowupRunnerParams } from "./reply-agent-turn-preparation.js";
-@@ -320,6 +321,9 @@ export async function executeFollowupTurn(params: {
-     return pendingWorkDrain;
-   };
-   const sessionCtx = buildFollowupTemplateContext(turn);
-+  if ((turn.queued.controllerClaim?.sources.length ?? 1) === 1) {
-+    restoreQueuedOwnerWorkerRoute(turn.queued, sessionCtx);
-+  }
-   // Canonical execution settles this memoized failure through the existing refusal owner.
-   const channelAdmissionFailure =
-     turn.preflightError !== undefined && isChannelRunAuthorizationError(turn.preflightError);
-diff --git a/src/auto-reply/reply/get-reply-run-execute.ts b/src/auto-reply/reply/get-reply-run-execute.ts
-index 33cebd165..bbd1fc414 100644
---- a/src/auto-reply/reply/get-reply-run-execute.ts
-+++ b/src/auto-reply/reply/get-reply-run-execute.ts
-@@ -59,6 +59,7 @@ import {
- import { hasInboundAudio } from "./inbound-media.js";
- import { normalizeMessageTimestampMs } from "./message-timestamp.js";
- import { resolveOriginMessageProvider } from "./origin-routing.js";
-+import { carryOwnerWorkerRoute } from "./owner-worker-route.js";
- import { replyCallbackCustody } from "./reply-callback-custody.js";
- import { resolveReplySteeringIntent } from "./reply-steering-intent.js";
- import { resolveReplyToMode } from "./reply-threading.js";
-@@ -661,6 +662,7 @@ export async function executePreparedReplyRun(
-       ctx.SenderIsBot ? undefined : (ctx.Provider ?? ctx.Surface),
-     );
-   }
-+  carryOwnerWorkerRoute(sessionCtx, followupRun);
-   copyChildSessionPublication(sessionCtx, followupRun.run);
-   if (channelOwnerAuthority) {
-     bindCommandOwnerAuthority(followupRun.run, channelOwnerAuthority);
-diff --git a/src/auto-reply/reply/owner-worker-route.ts b/src/auto-reply/reply/owner-worker-route.ts
-new file mode 100644
-index 000000000..d405e809f
---- /dev/null
-+++ b/src/auto-reply/reply/owner-worker-route.ts
-@@ -0,0 +1,128 @@
-+import type { OperationalRunInstanceRef } from "../../agents/operational-run-instance.js";
-+import type { OpenClawConfig } from "../../config/types.openclaw.js";
-+import { buildAgentMainSessionKey, buildAgentPeerSessionKey } from "../../routing/session-key.js";
-+import type { MsgContext } from "../templating.js";
-+
-+const ownerRoute = Symbol("openclaw.ownerWorkerRoute");
-+
-+type Route = {
-+  sessionKey: string;
-+  policyKey: string;
-+  senderId: string;
-+  accountId: string;
-+  messageId: string;
-+  isCurrent: () => boolean;
-+};
-+
-+const routes = new WeakMap<object, Route>();
-+const queuedContexts = new WeakMap<object, object>();
-+const admitted = new WeakMap<OperationalRunInstanceRef, Route>();
-+
-+/** Called only after the native channel accepts the configured owner's identity and route. */
-+export function bindOwnerWorkerRoute(
-+  ctx: MsgContext,
-+  cfg: OpenClawConfig,
-+  agentId: string,
-+  isCurrent: () => boolean,
-+) {
-+  if (
-+    ctx.OriginatingChannel !== "imessage" ||
-+    ctx.ChatType !== "direct" ||
-+    ctx.InboundEventKind !== "user_request" ||
-+    !ctx.MessageSid ||
-+    !ctx.AccountId ||
-+    !ctx.SenderId ||
-+    agentId !== "main" ||
-+    ctx.SessionKey !== buildAgentMainSessionKey({ agentId, mainKey: cfg.session?.mainKey }) ||
-+    ctx.RuntimePolicySessionKey !== undefined ||
-+    ctx.CommandTargetSessionKey !== undefined
-+  )
-+    return;
-+  const token = {};
-+  routes.set(token, {
-+    sessionKey: ctx.SessionKey,
-+    senderId: ctx.SenderId,
-+    accountId: ctx.AccountId,
-+    messageId: ctx.MessageSidFull ?? ctx.MessageSid,
-+    policyKey: buildAgentPeerSessionKey({
-+      agentId,
-+      channel: "imessage",
-+      accountId: ctx.AccountId,
-+      peerKind: "direct",
-+      peerId: ctx.SenderId,
-+      dmScope: "per-account-channel-peer",
-+      identityLinks: cfg.session?.identityLinks,
-+    }),
-+    isCurrent,
-+  });
-+  Object.assign(ctx, { [ownerRoute]: token });
-+}
-+
-+/** Queue carriers keep the original token. Serialized or collected inputs have no independent grant. */
-+export function carryOwnerWorkerRoute(ctx: MsgContext, queued: object) {
-+  const token = Reflect.get(ctx, ownerRoute);
-+  if (
-+    routes.has(token) &&
-+    ctx.RuntimePolicySessionKey === undefined &&
-+    ctx.CommandTargetSessionKey === undefined
-+  ) {
-+    Object.assign(queued, { [ownerRoute]: token });
-+  }
-+}
-+
-+export function restoreQueuedOwnerWorkerRoute(queued: object, ctx: MsgContext) {
-+  const token = Reflect.get(queued, ownerRoute);
-+  if (routes.has(token)) queuedContexts.set(ctx, token);
-+}
-+
-+/** Consume this inbound message's proof once, when its reply is admitted. */
-+export function admitOwnerWorkerRoute(
-+  ctx: MsgContext,
-+  run: OperationalRunInstanceRef,
-+  sessionKey?: string,
-+  policyKey?: string,
-+) {
-+  const queued = queuedContexts.get(ctx);
-+  const token = queued ?? Reflect.get(ctx, ownerRoute);
-+  const route = routes.get(token);
-+  if (!route) return;
-+  routes.delete(token);
-+  if (
-+    sessionKey === route.sessionKey &&
-+    ctx.SessionKey === route.sessionKey &&
-+    policyKey === route.policyKey &&
-+    ctx.OriginatingChannel === "imessage" &&
-+    ctx.ChatType === "direct" &&
-+    ctx.InboundEventKind === "user_request" &&
-+    ctx.SenderId === route.senderId &&
-+    ctx.AccountId === route.accountId &&
-+    (ctx.MessageSidFull ?? ctx.MessageSid) === route.messageId &&
-+    ctx.RuntimePolicySessionKey === (queued ? route.policyKey : undefined) &&
-+    ctx.CommandTargetSessionKey === undefined &&
-+    !ctx.SenderIsBot &&
-+    !ctx.InternalTurnSource &&
-+    (!ctx.InputProvenance || ctx.InputProvenance.kind === "external_user") &&
-+    route.isCurrent()
-+  )
-+    admitted.set(run, route);
-+}
-+
-+export function matchesOwnerWorkerRoute(
-+  run: OperationalRunInstanceRef,
-+  sessionKey: string,
-+  policyKey: string,
-+  channel?: string,
-+  accountId?: string,
-+  senderId?: string,
-+) {
-+  const route = admitted.get(run);
-+  return (
-+    !!route &&
-+    route.sessionKey === sessionKey &&
-+    route.policyKey === policyKey &&
-+    channel === "imessage" &&
-+    route.accountId === accountId &&
-+    route.senderId === senderId &&
-+    route.isCurrent()
-+  );
-+}
-diff --git a/src/channels/inbound-event/host-context-builder.ts b/src/channels/inbound-event/host-context-builder.ts
-index 42908a81c..6606ec33d 100644
---- a/src/channels/inbound-event/host-context-builder.ts
-+++ b/src/channels/inbound-event/host-context-builder.ts
-@@ -1,5 +1,6 @@
- import { isPromiseLike } from "@openclaw/normalization-core/promise-like";
- import { bindCommandOwnerAuthority } from "../../auto-reply/command-owner-authority.js";
-+import { bindOwnerWorkerRoute } from "../../auto-reply/reply/owner-worker-route.js";
- import {
-   bindRequesterProfile,
-   bindUnlinkedChannelRequester,
-@@ -213,6 +214,22 @@ export function createHostChannelInboundEventContextBuilder<
-           ) {
-             return;
-           }
-+          if (
-+            batch.length === 1 &&
-+            authority.source === "configured-owner" &&
-+            built.SessionKey === binding.sessionKey &&
-+            built.MessageSid === binding.messageId
-+          ) {
-+            bindOwnerWorkerRoute(
-+              built,
-+              gateway.getRuntimeConfig(),
-+              binding.agentId,
-+              () =>
-+                owner.isLive() &&
-+                owner.resolveGatewayContext?.() === gateway &&
-+                authority.isCurrent(gateway.getRuntimeConfig()),
-+            );
-+          }
-           bindCommandOwnerAuthority(built, {
-             channelPrincipal: ownerPrincipal,
-             recoveryReference: authority.recoveryReference,
+diff --git a/src/agents/subagents/spawn/subagent-spawn.ts b/src/agents/subagents/spawn/subagent-spawn.ts
+index 0ac715e32..d1ec45176 100644
+--- a/src/agents/subagents/spawn/subagent-spawn.ts
++++ b/src/agents/subagents/spawn/subagent-spawn.ts
+@@ -140,6 +140,7 @@ export async function spawnSubagentDirect(
+       targetAgentId,
+       requesterSessionKey: requesterInternalKey,
+       context: ctx,
++      childDeny: ctx.subagentProfile?.deny,
+     });
+     const delegatedToolPolicy = delegation.policy;
+     assertDelegationCurrent = delegation.assertCurrent;
+diff --git a/src/agents/tools/sessions-spawn-tool.ts b/src/agents/tools/sessions-spawn-tool.ts
+index 268757868..9bd248203 100644
+--- a/src/agents/tools/sessions-spawn-tool.ts
++++ b/src/agents/tools/sessions-spawn-tool.ts
+@@ -449,6 +449,7 @@ export function createSessionsSpawnTool(
+           ...(runtime === "subagent"
+             ? {
+                 delegatedToolDenyFloor: opts?.delegatedToolDenyFloor,
++                childExecutionDeny: opts?.childExecutionDeny,
+                 requesterToolDenylist: opts?.requesterToolDenylist,
+                 readDelegationConfig: opts?.readDelegationConfig,
+               }
+diff --git a/src/agents/tools/sessions-spawn-visible.ts b/src/agents/tools/sessions-spawn-visible.ts
+index 7a17ec36e..2f7cea3e7 100644
+--- a/src/agents/tools/sessions-spawn-visible.ts
++++ b/src/agents/tools/sessions-spawn-visible.ts
+@@ -251,6 +251,7 @@ export async function maybeSpawnVisibleSession(
+     targetAgentId,
+     requesterSessionKey: requesterKey,
+     context: params.options,
++    remotePlacement: Boolean(placement),
+   });
+   assertDelegationCurrent = delegation.assertCurrent;
+   assertActive();
 diff --git a/src/config/sessions/types.ts b/src/config/sessions/types.ts
-index f12b6ddfc..e2c0b5311 100644
+index f12b6ddfc..38c0abf83 100644
 --- a/src/config/sessions/types.ts
 +++ b/src/config/sessions/types.ts
-@@ -444,6 +444,7 @@ type SessionEntryCore = SessionEntryProvenance &
+@@ -444,6 +444,9 @@ type SessionEntryCore = SessionEntryProvenance &
        deny: string[];
        /** The immediate parent’s effective deny snapshot, separately from revocation fallback. */
        requesterDeny: string[];
++      agentTools?: true;
++      /** Exact specialist tools persisted by earlier releases. */
 +      workerTools?: string[];
      };
      systemSent?: boolean;
      abortedLastRun?: boolean;
+diff --git a/src/gateway/agent-runtime-identity-token.ts b/src/gateway/agent-runtime-identity-token.ts
+index 727cd4458..9364c9069 100644
+--- a/src/gateway/agent-runtime-identity-token.ts
++++ b/src/gateway/agent-runtime-identity-token.ts
+@@ -169,6 +169,7 @@ const sessionSpawnContextSchema = z
+           targetAgentId: normalizedRequiredStringSchema,
+           deny: stringListSchema,
+           requesterDeny: stringListSchema,
++          agentTools: z.literal(true).optional(),
+         })
+         .strict()
+         .optional(),
 diff --git a/src/gateway/mcp-grant-store.ts b/src/gateway/mcp-grant-store.ts
-index a7aa2bfe4..846c5fd98 100644
+index a7aa2bfe4..fc7e30c36 100644
 --- a/src/gateway/mcp-grant-store.ts
 +++ b/src/gateway/mcp-grant-store.ts
-@@ -104,6 +104,8 @@ export type McpLoopbackRequestContext = {
+@@ -102,6 +102,8 @@ export type McpLoopbackRequestContext = {
+    * hard enforcement. Unset keeps the full session-scoped surface.
+    */
    toolsAllow?: string[];
++  /** Native agent turn with role-based spawn authority before CLI catalog projection. */
++  agentRoleSpawn?: true;
    /** Host-minted search exclusion; independent of coding-tool authority in toolsAllow. */
    webSearchDisabled?: true;
-+  /** Set by CLI preparation only on a normal local run with no turn-specific tool cap. */
-+  configuredWorkerHandoff?: true;
    /** Canonical observed native authority; null awaits this turn's initialization. */
-   nativeCronCreatorToolAllowlist?: string[] | null;
-   /**
 diff --git a/src/gateway/tool-resolution.ts b/src/gateway/tool-resolution.ts
-index ba306e1ed..a115ceb89 100644
+index ba306e1ed..c9f6f92b2 100644
 --- a/src/gateway/tool-resolution.ts
 +++ b/src/gateway/tool-resolution.ts
-@@ -1,10 +1,13 @@
--// Gateway-scoped tool resolution for HTTP and loopback tool surfaces.
- import {
-   getAdmittedRunDelegatedAuthority,
-   readAdmittedRunOperatorAuthority,
-   type AdmittedRunContext,
- } from "../agents/admitted-run-context.js";
--import { resolveAgentWorkspaceDir, resolveSessionAgentIds } from "../agents/agent-scope.js";
-+import {
-+  resolveAgentConfig,
-+  resolveAgentWorkspaceDir,
-+  resolveSessionAgentIds,
-+} from "../agents/agent-scope.js";
- import { createOpenClawCodingToolsInternalAsync } from "../agents/agent-tools.async.js";
- import { applyToolAvailabilityDescriptions } from "../agents/agent-tools.deferred-followup.js";
- import { projectAgentToolsExecPolicy } from "../agents/agent-tools.execution-policy.js";
-@@ -15,6 +18,7 @@ import type { AuthProfileStore } from "../agents/auth-profiles/types.js";
- import { nodeExecSchema } from "../agents/bash-tools.schemas.js";
- import type { PreparedCliSandboxExecution } from "../agents/cli-runner/prepare-sandbox.js";
- import { resolveConversationQuestionInputMode } from "../agents/conversation-capability-profile.js";
-+import { configuredWorkerTools } from "../agents/delegated-tool-policy.js";
- import { applyDelegationCapability } from "../agents/delegation-capability.js";
- import { prepareExecDefaults, resolvePreparedExecDefaultsAsync } from "../agents/exec-defaults.js";
- import { applyGatewayToolPolicy } from "../agents/gateway-tool-policy.js";
-@@ -26,12 +30,13 @@ import {
- } from "../agents/openclaw-tools.swarm.js";
- import { bindCliSandboxAuthority } from "../agents/sandbox/cli-dispatch-authority.js";
- import { resolveSandboxRuntimeStatusAsync } from "../agents/sandbox/runtime-status.js";
-+import { resolveSandboxToolPolicyForAgent } from "../agents/sandbox/tool-policy.js";
- import { createScheduledMessageInvocationAdmission } from "../agents/scheduled-message-invocation.js";
- import { resolveScheduledToolCallerContext } from "../agents/scheduled-tool-policy.js";
- import { applySwarmCollectorToolContract } from "../agents/subagents/swarm/swarm-collector-capability.js";
- import { resolveCoreToolFactoryFamily } from "../agents/tool-catalog.js";
- import { buildDeclaredToolAllowlistContext } from "../agents/tool-policy-declared-context.js";
--import { filterToolsByPolicy } from "../agents/tool-policy-match.js";
-+import { createToolPolicyMatcher, filterToolsByPolicy } from "../agents/tool-policy-match.js";
- import {
-   applyToolPolicyPipeline,
-   buildDefaultToolPolicyPipelineSteps,
-@@ -58,6 +63,8 @@ import {
-   prepareSandboxSessionTools,
- } from "../agents/tools/sessions-operator-authority.js";
- import type { SourceReplyDeliveryMode } from "../auto-reply/get-reply-options.types.js";
-+// Gateway-scoped tool resolution for HTTP and loopback tool surfaces.
-+import { matchesOwnerWorkerRoute } from "../auto-reply/reply/owner-worker-route.js";
- import type { SessionEventSourcePolicy } from "../auto-reply/reply/session-event-contract.js";
- import type { ConversationReadInvocationOrigin } from "../channels/plugins/conversation-read-origin.js";
- import type { OpenClawConfig } from "../config/types.openclaw.js";
-@@ -319,6 +326,65 @@ export async function resolveGatewayScopedTools(
-   // Passed by reference to sessions_spawn and populated after the final policy
-   // pass so child sessions inherit the actual parent tool surface.
-   const inheritedToolAllowlist: string[] = [];
-+  const workerTools = new Map<string, string[]>();
-+  const configuredWorkers = resolveAgentConfig(params.cfg, sessionAgentId)?.subagents
-+    ?.delegateToolsTo;
-+  if (
-+    params.configuredWorkerHandoff &&
-+    stableSessionSurface &&
-+    params.runId &&
-+    params.runId === params.admittedRunContext.operationalRunInstance.runId &&
-+    configuredWorkers?.length &&
-+    policyAgentId === sessionAgentId &&
-+    (runtimePolicySessionKey === params.sessionKey ||
-+      (senderIsOwner === true &&
-+        matchesOwnerWorkerRoute(
-+          params.admittedRunContext.operationalRunInstance,
-+          params.sessionKey,
-+          runtimePolicySessionKey,
-+          messageProvider,
-+          params.accountId,
-+          senderId,
-+        ))) &&
-+    !nodeExecSurface &&
-+    !params.spawnedBy &&
-+    !subagentPolicy &&
-+    !params.trustedInternalHandoff &&
-+    !params.scheduledToolPolicy &&
-+    !params.sessionPermissionPolicy &&
-+    !params.disablePluginTools &&
-+    !requesterPolicies.inheritedToolPolicySource &&
-+    !requesterPolicies.inheritedToolPolicyForSpawn &&
-+    !inheritedToolPolicy &&
-+    (!params.delegationCapability || params.delegationCapability === "full") &&
-+    !gatewayRequestedTools.length
-+  ) {
-+    const otherPolicies = [
-+      profilePolicy,
-+      providerProfilePolicy,
-+      globalPolicy,
-+      globalProviderPolicy,
-+      agentProviderPolicy,
-+      senderPolicy,
-+      groupPolicy,
-+      ...gatewayDenyPolicies,
-+      { deny: [...excludedToolNames, ...ownerOnlyGatewayDeny] },
-+    ];
-+    const permits = otherPolicies.map((policy) => createToolPolicyMatcher(policy));
-+    const locallyPermitted = createToolPolicyMatcher(agentPolicy);
-+    for (const worker of configuredWorkers) {
-+      const permitsTarget = createToolPolicyMatcher(
-+        resolveSandboxToolPolicyForAgent(params.cfg, worker),
-+      );
-+      const allowed = configuredWorkerTools(params.cfg, worker).filter(
-+        (name) =>
-+          !locallyPermitted(name) &&
-+          permitsTarget(name) &&
-+          permits.every((matcher) => matcher(name)),
-+      );
-+      if (allowed.length) workerTools.set(worker, allowed);
-+    }
-+  }
-   const cronCreatorToolAllowlist: CronCreatorToolAllowlistEntry[] = [];
-   const cronCreatorToolAllowlistCaptureRef: CronToolsAllowCaptureRef | undefined =
-     surface === "loopback" ? {} : undefined;
-@@ -465,6 +531,21 @@ export async function resolveGatewayScopedTools(
+@@ -464,7 +464,29 @@ export async function resolveGatewayScopedTools(
+     inheritedToolAllowlist,
      inheritedToolDenylist,
      inheritedToolPolicySource: requesterPolicies.inheritedToolPolicySource,
-     delegatedToolPolicyUnavailable: Boolean(requesterPolicies.delegatedToolPolicy),
-+    ...(workerTools.size
-+      ? {
-+          delegatedToolDenyFloor: {
-+            policyAgentId,
-+            workerTools,
-+            deny: collectExplicitDenylist([
-+              ...sessionPolicies.filter(
-+                (policy) => policy !== agentPolicy && policy !== sandboxPolicy,
-+              ),
-+              ...gatewayDenyPolicies,
-+              { deny: [...excludedToolNames, ...ownerOnlyGatewayDeny] },
-+            ]),
-+          },
-+        }
-+      : {}),
+-    delegatedToolPolicyUnavailable: Boolean(requesterPolicies.delegatedToolPolicy),
++    childExecutionDeny:
++      stableSessionSurface &&
++      policyAgentId === sessionAgentId &&
++      params.agentRoleSpawn === true &&
++      !gatewayRequestedTools.length &&
++      !params.disablePluginTools &&
++      (!params.delegationCapability || params.delegationCapability === "full") &&
++      (!inheritedToolPolicy || requesterPolicies.delegatedToolPolicy?.agentTools)
++        ? collectExplicitDenylist([
++            ...gatewayDenyPolicies,
++            {
++              deny: [
++                ...excludedToolNames,
++                ...ownerOnlyGatewayDeny,
++                ...(nodeExecSurface ? ["exec"] : []),
++              ],
++            },
++            requesterPolicies.delegatedToolPolicy,
++          ])
++        : undefined,
++    delegatedToolPolicyUnavailable: Boolean(
++      requesterPolicies.delegatedToolPolicy && !requesterPolicies.delegatedToolPolicy.agentTools,
++    ),
    };
    const openClawTools = await createOpenClawToolsAsync(openClawToolOptions, { assertCurrent });
    assertCurrent();
+@@ -771,17 +793,25 @@ export async function resolveGatewayScopedTools(
+     workspaceDir,
+     // Only the MCP owner knows which tools survived its grant and schema gates.
+     captureFinalCronCreatorTools: cronCreatorToolAllowlistCaptureRef
+-      ? (callableToolNames: ReadonlySet<string>) =>
+-          captureFinalEffectiveCronCreatorToolAllowlist(
++      ? (callableToolNames: ReadonlySet<string>) => {
++          const callable = inheritableTools.filter((tool) =>
++            callableToolNames.has(tool.name.trim()),
++          );
++          if (openClawToolOptions.childExecutionDeny && params.toolsAllow !== undefined) {
++            // Completion must resume with the actual CLI grant, including a scheduled cap.
++            replaceWithEffectiveToolAllowlist(inheritedToolAllowlist, callable);
++          }
++          return captureFinalEffectiveCronCreatorToolAllowlist(
+             cronCreatorToolAllowlist,
+             cronCreatorToolAllowlistCaptureRef,
+-            inheritableTools.filter((tool) => callableToolNames.has(tool.name.trim())),
++            callable,
+             (tool) => getPluginToolMeta(tool),
+             {
+               ...nativeCapture,
+               canonicalToolNames: nativeCreatorTools.map((tool) => tool.name),
+             },
+-          )
++          );
++        }
+       : undefined,
+   };
+ }
