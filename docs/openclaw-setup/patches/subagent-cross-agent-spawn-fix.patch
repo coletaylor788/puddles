@@ -55,14 +55,15 @@ index 5547ba1cb..bd83578f3 100644
  
    it.each([
 diff --git a/src/agents/cli-runner/prepare.ts b/src/agents/cli-runner/prepare.ts
-index a0c8a9698..1dfd31ed2 100644
+index a0c8a9698..0185bb888 100644
 --- a/src/agents/cli-runner/prepare.ts
 +++ b/src/agents/cli-runner/prepare.ts
-@@ -669,6 +669,12 @@ async function prepareCliRunContextWithinReadFence(
+@@ -669,6 +669,13 @@ async function prepareCliRunContextWithinReadFence(
      mcpLoopbackRuntime || shouldMaterializeRuntimePolicy || nodeWorkshopEnabled
        ? buildCliMcpGrantContext({
            run: { ...params, workspaceDir },
 +          agentRoleSpawn:
++            policyAgentId === sessionAgentId &&
 +            !promptBuildRestrictsTools &&
 +            !inputParams.cliToolAvailability &&
 +            (!inputParams.toolsAllow ||
