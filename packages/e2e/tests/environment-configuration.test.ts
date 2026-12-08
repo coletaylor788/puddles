@@ -18,6 +18,19 @@ const bindings = [
 const overrides = { "/gateway/port": 18001, "/secrets/providers/local/path": "/test/credentials.json" };
 
 describe("environment configuration", () => {
+  it("binds CLI discovery and execution to a fixture profile", () => {
+    const config = {
+      env: { vars: { CLAUDE_CONFIG_DIR: "/host/profile", OTHER: "fixed" } },
+      plugins: { entries: { anthropic: { config: { cliConfigDir: "/host/profile" } } } },
+    };
+    const paths = ["/env/vars/CLAUDE_CONFIG_DIR", "/plugins/entries/anthropic/config/cliConfigDir"];
+    const rules = paths.map(path => ({ path, category: "fixture", reason: "Recorded CLI profile" }));
+    const result = renderEnvironmentConfiguration(config, rules, Object.fromEntries(paths.map(path => [path, "/fixture/profile"])));
+    expect(result.env.vars.CLAUDE_CONFIG_DIR).toBe("/fixture/profile");
+    expect(result.plugins.entries.anthropic.config.cliConfigDir).toBe("/fixture/profile");
+    const path = "/env/vars/OTHER";
+    expect(() => renderEnvironmentConfiguration(config, [{ ...rules[0], path }], { [path]: "changed" })).toThrow(/Unsupported/);
+  });
   it("isolates native browser command and state paths without changing tool policy", () => {
     const config = {plugins:{entries:{'agent-browser':{enabled:true,config:{command:"/host/node",args:["/host/launch.mjs","/host/config.json"],agentId:"browser-agent"}}}}};
     const paths=["command","args/0","args/1"];

@@ -8,6 +8,8 @@ const equal = (a, b) => canonicalValueDigest(a) === canonicalValueDigest(b);
 function environmentLeaf(path, category) {
   const leaf = path.at(-1);
   const joined = path.join("/");
+  if (category === "fixture" && (joined === "env/vars/CLAUDE_CONFIG_DIR" ||
+      joined === "plugins/entries/anthropic/config/cliConfigDir")) return true;
   if (category === "fixture" && joined === "mcp/servers/liftosaur/url") return true;
   if (/^mcp\/servers\/link_(?:financial|payments)\//.test(joined)) {
     if (category === "path") return /\/(?:command|env\/LINK_AUTH_FILE)$/.test(joined);
