@@ -18,13 +18,14 @@ index 0fe18d5..980cb16 100644
        detail: '"skill_workshop" is unavailable in sandboxed runs.',
        fix: "Use a non-sandboxed session for this agent, or manage its learned skills with the openclaw skills workshop CLI.",
 diff --git a/extensions/skill-workshop/src/tool-factory.ts b/extensions/skill-workshop/src/tool-factory.ts
-index 86ba40e..1761d4f 100644
+index 86ba40e..2e35b31 100644
 --- a/extensions/skill-workshop/src/tool-factory.ts
 +++ b/extensions/skill-workshop/src/tool-factory.ts
-@@ -3,6 +3,10 @@ import type {
+@@ -3,6 +3,11 @@ import type {
    OpenClawPluginApi,
    OpenClawPluginToolContext,
  } from "openclaw/plugin-sdk/plugin-entry";
++import { isSubagentSessionKey } from "openclaw/plugin-sdk/routing";
 +import {
 +  isDeliverableMessageChannel,
 +  isHostGeneratedInputProvenance,
@@ -32,7 +33,7 @@ index 86ba40e..1761d4f 100644
  import { buildSkillWorkshopPromptSection, SKILL_WORKSHOP_TOOL_NAME } from "./prompt.js";
  import { readWorkshopRuntimeConfig } from "./runtime.js";
  import { resolveSkillWorkshopToolConstructionBlock } from "./tool-availability.js";
-@@ -10,12 +14,26 @@ import { createSkillWorkshopTool } from "./tool.js";
+@@ -10,12 +15,27 @@ import { createSkillWorkshopTool } from "./tool.js";
  
  const WORKSHOP_PLUGIN_ID = "skill-workshop";
  
@@ -49,6 +50,7 @@ index 86ba40e..1761d4f 100644
 +    ctx.sandboxed &&
 +    (ctx.senderIsOwner !== true ||
 +      ctx.backgroundRun ||
++      isSubagentSessionKey(ctx.sessionKey) ||
 +      !isDeliverableMessageChannel(ctx.messageChannel ?? "") ||
 +      isHostGeneratedInputProvenance(ctx.inputProvenance))
 +  ) {
@@ -64,7 +66,7 @@ index 86ba40e..1761d4f 100644
      return null;
    }
    // Only this plugin's own background fork is a review; core forks carry no plugin owner.
-@@ -23,8 +41,6 @@ function createConfiguredSkillWorkshopTool(ctx: OpenClawPluginToolContext<2>) {
+@@ -23,8 +43,6 @@ function createConfiguredSkillWorkshopTool(ctx: OpenClawPluginToolContext<2>) {
      ctx.backgroundRun?.ownerPluginId === WORKSHOP_PLUGIN_ID
        ? ctx.backgroundRun.sourceSessionKey
        : undefined;
@@ -114,10 +116,10 @@ index d14310b..b959520 100644
    });
    if (constructionBlock) {
 diff --git a/src/agents/cli-runner/prepare.ts b/src/agents/cli-runner/prepare.ts
-index 372a8be..4c3f2f8 100644
+index 0185bb8..d94764a 100644
 --- a/src/agents/cli-runner/prepare.ts
 +++ b/src/agents/cli-runner/prepare.ts
-@@ -672,6 +672,7 @@ async function prepareCliRunContextWithinReadFence(
+@@ -664,6 +664,7 @@ async function prepareCliRunContextWithinReadFence(
        nodeWorkshopEnabled && params.skillLibraryAuthoring
          ? { ...params.skillLibraryAuthoring, defaultTarget: "personal" }
          : params.skillLibraryAuthoring,
@@ -204,27 +206,42 @@ index 88eed0a..6763ea0 100644
 +  return shape;
 +}
 diff --git a/src/gateway/mcp-http.configured-mcp-authority.test.ts b/src/gateway/mcp-http.configured-mcp-authority.test.ts
-index e507daf..6282a70 100644
+index e507daf..e3fa2ff 100644
 --- a/src/gateway/mcp-http.configured-mcp-authority.test.ts
 +++ b/src/gateway/mcp-http.configured-mcp-authority.test.ts
-@@ -273,6 +273,7 @@ async function prepareTurn(
+@@ -273,10 +273,12 @@ async function prepareTurn(
    signal: AbortSignal,
    skillLibraryAuthoring?: SkillLibraryAuthoringCapability,
    agentId = "main",
-+  channelChat = false,
++  channelChat: boolean | "child" = false,
  ) {
    const sessionId = "configured-" + name;
-   const sessionKey = "agent:" + agentId + ":" + sessionId;
-@@ -320,6 +321,8 @@ async function prepareTurn(
+-  const sessionKey = "agent:" + agentId + ":" + sessionId;
++  const parentSessionKey = "agent:" + agentId + ":" + sessionId;
+   const childSessionKey = "agent:" + agentId + ":subagent:" + sessionId;
++  const sessionKey = channelChat === "child" ? childSessionKey : parentSessionKey;
+   const childEntry = (spawnedBy: string) => ({
+     sessionId: sessionId + "-child",
+     updatedAt: Date.now(),
+@@ -290,6 +292,7 @@ async function prepareTurn(
+     updatedAt: Date.now(),
+     sessionStartedAt: Date.now(),
+     permissionMode: "full" as const,
++    ...(channelChat === "child" ? { spawnedBy: parentSessionKey, spawnDepth: 1 } : {}),
+   };
+   await replaceSessionEntry({ agentId, sessionKey }, entry);
+   if (completion) {
+@@ -320,6 +323,9 @@ async function prepareTurn(
      prompt: "Use the probe server.",
      skillsSnapshot: { prompt: "", skills: [] },
      senderIsOwner: true,
++    ...(channelChat === "child" ? { spawnedBy: parentSessionKey } : {}),
 +    ...(channelChat ? { messageProvider: "imessage", trigger: "user" as const } : {}),
 +    ...(agentId !== "main" ? { toolsAllow: ["skill_workshop"] } : {}),
      ...(skillLibraryAuthoring ? { skillLibraryAuthoring } : {}),
      runId,
      timeoutMs: 60_000,
-@@ -396,6 +399,41 @@ async function workshopDefinition(
+@@ -396,6 +402,47 @@ async function workshopDefinition(
    return expectDefined(listed.body.result?.tools, "MCP catalog").find((tool) => tool.name === name);
  }
  
@@ -261,6 +278,12 @@ index e507daf..6282a70 100644
 +  const result = await granted.call("skill_workshop", { action: "view", name });
 +  expect(result.isError).toBe(false);
 +  expect(result.text).toContain(content.trim());
++});
++
++it("withholds Workshop from a sandboxed child on its first turn", async ({ signal }) => {
++  const turn = await prepareTurn("child-workshop", false, signal, undefined, "sbxw", "child");
++  expect(await workshopDefinition(turn)).toBeUndefined();
++  expect((await turn.call("skill_workshop", { action: "list" })).isError).toBe(true);
 +});
 +
  it("serves complete configured-server instructions", async ({ signal }) => {
