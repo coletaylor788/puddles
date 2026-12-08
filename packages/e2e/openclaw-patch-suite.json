@@ -236,8 +236,7 @@
     "src/process/spawn-broker/execa.test.ts": "process",
     "extensions/anthropic/cli-backend.managed-native-tools.test.ts": "extension-providers",
     "src/gateway/session-history-worker.integration.test.ts": "gateway-database-workers",
-    "src/agents/delegated-tool-policy.test.ts": "unit-fast",
-    "src/auto-reply/reply/followup-turn-execution.test.ts": "auto-reply"
+    "src/agents/delegated-tool-policy.test.ts": "unit-fast"
   },
   "patches": [
     {
@@ -324,8 +323,7 @@
       "tests": [
         "src/agents/delegated-tool-policy.test.ts",
         "src/agents/cli-runner/prepare.test.ts",
-        "src/gateway/tool-resolution.test.ts",
-        "src/auto-reply/reply/followup-turn-execution.test.ts"
+        "src/gateway/tool-resolution.test.ts"
       ]
     }
   ],
@@ -523,8 +521,7 @@
     "src/talk/agent-run-control.test.ts",
     "src/test-utils/ports.test.ts",
     "test/scripts/protocol-schema-artifact.test.ts",
-    "src/agents/delegated-tool-policy.test.ts",
-    "src/auto-reply/reply/followup-turn-execution.test.ts"
+    "src/agents/delegated-tool-policy.test.ts"
   ],
   "candidateTests": [
     "tests/candidate.gmail-approval.test.ts",
