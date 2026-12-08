@@ -7,6 +7,7 @@
 // Wire it in an isolated (--dev) config as channels.imessage.cliPath so the
 // `message` tool can be exercised end-to-end with zero real texts.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -45,9 +46,13 @@ if (argv.includes("--help")) {
       result = { ok: true };
     } else if (method === "chats.list" || method === "messages.list" || method === "history") {
       result = [];
-    } else if (["send", "send-rich", "typing", "read", "react"].includes(method)) {
-      record(method.startsWith("send") ? "imsg-sends.jsonl" : "imsg-effects.jsonl", { method, params });
-      result = { ok: true, id: "fixture-send", guid: "fixture-send", messageId: "fixture-send" };
+    } else if (["send", "send-rich"].includes(method)) {
+      const messageGuid = randomUUID();
+      record("imsg-sends.jsonl", { method, params, messageGuid });
+      result = { ok: true, messageGuid };
+    } else if (["typing", "read", "react"].includes(method)) {
+      record("imsg-effects.jsonl", { method, params });
+      result = { ok: true };
     } else {
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "Unsupported fixture method" } }) + "\n");
       record("imsg-denied.jsonl", { method });
