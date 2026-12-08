@@ -58,6 +58,21 @@ describe("writes: mock write-sinks capture writes, no real side effects", () => 
     expect(writes.map((w) => w.sub)).toEqual(["create", "add", "delete"]);
   });
 
+  it("can identify the exact outbound message a simulated tapback targets", () => {
+    const request = (id: number) => JSON.stringify({
+      jsonrpc: "2.0", id, method: "send", params: { to: "+15555550123", text: "same question" },
+    });
+    const output = execFileSync("node", [IMSG, "rpc"], {
+      input: [request(1), request(2), ""].join("\n"),
+      env: { ...process.env, E2E_MOCK_STATE: state }, encoding: "utf8",
+    });
+    const ids = output.trim().split("\n").map(line => JSON.parse(line).result.messageGuid);
+    expect(ids).toHaveLength(2);
+    for (const id of ids) expect(id).toMatch(/^[a-f0-9-]{36}$/i);
+    expect(new Set(ids).size).toBe(2);
+    expect(lines("imsg-sends.jsonl").slice(-2).map(row => row.messageGuid)).toEqual(ids);
+  });
+
   it("does NOT record read operations", () => {
     const before = lines("apple-pim-writes.jsonl").length;
     const r = run(PIM, ["list"]);
