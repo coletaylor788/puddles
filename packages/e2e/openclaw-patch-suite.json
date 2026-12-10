@@ -99,6 +99,7 @@
     "extensions/imessage/src/approval-native.test.ts": "extension-imessage",
     "src/plugins/hooks.before-tool-call.test.ts": "plugins",
     "src/agents/agent-tools.before-tool-call.embedded-mode.test.ts": "infra",
+    "src/plugin-sdk/sandbox-dispatch-authority.test.ts": "plugin-sdk",
     "src/plugin-sdk/session-transcript-runtime.test.ts": "infra",
     "extensions/copilot/src/attempt-session.integration.test.ts": "extension-database-workers",
     "extensions/memory-wiki/src/tool.test.ts": "extension-memory",
