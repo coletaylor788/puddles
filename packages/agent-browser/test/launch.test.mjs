@@ -160,3 +160,13 @@ test('stop waits for Docker automatic removal after the process exits', () => {
   });
   assert.equal(listedAfterStop, 2);
 });
+
+
+test('native specification binds Chrome to a private profile and exact downloads leaf', () => {
+  const native = { version:2, headless:true, executable:'/apps/chrome', stateDir:'/browser/control',
+    profile:'/browser/control/native-profile', downloads:'/browser/control/downloads' };
+  assert.deepEqual(validateSpec(native), native);
+  assert.throws(()=>validateSpec({...native,profile:'/Users/fixture/Library/Application Support/Default'}), /dedicated/);
+  assert.throws(()=>validateSpec({...native,downloads:'/workspace/downloads'}), /dedicated/);
+  assert.throws(()=>validateSpec({...native,connectionProxy:'http://fixture'}), /Unsupported/);
+});

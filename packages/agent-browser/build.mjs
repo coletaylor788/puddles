@@ -16,6 +16,7 @@ export async function prepareAgentBrowser(destination) {
   destination = resolve(destination);
   mkdirSync(destination, { recursive: false, mode: 0o700 });
   await materializeRuntimeForDev(source, join(destination, 'upstream'));
-  cpSync(fileURLToPath(new URL('./launch.mjs', import.meta.url)), join(destination, 'launch.mjs'));
+  for (const file of ['launch.mjs', 'native.mjs', 'egress.mjs'])
+    cpSync(fileURLToPath(new URL('./' + file, import.meta.url)), join(destination, file));
   return resolve(destination);
 }

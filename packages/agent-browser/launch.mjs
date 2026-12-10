@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Host launch wiring only. Vercel owns MCP, tools, credentials and browser actions.
+import { stopNative, launchNative, validateNative } from './native.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -7,6 +8,7 @@ import { dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export function validateSpec(spec) {
+  if (spec.version === 2) return validateNative(spec);
   if (spec.version !== 1 || !/^sha256:[a-f0-9]{64}$/.test(spec.image ?? '')) throw new Error('Pinned browser image required');
   for (const key of ['docker', 'stateDir', 'profile', 'downloads']) {
     if (typeof spec[key] !== 'string' || !isAbsolute(spec[key]) || /[\0\r\n,]/.test(spec[key])) throw new Error('Absolute browser binding required: ' + key);
@@ -149,6 +151,7 @@ export function stopBrowser(spec, execute = dockerCommand) {
 // The native daemon outlives individual MCP clients. Close it before Docker
 // shutdown so backup and rollback see neither browser nor controller writers.
 export function stopService(spec, execute = execFileSync) {
+  if (spec.version === 2) return stopNative(spec);
   validateSpec(spec);
   const sockets = join(spec.stateDir, 'sockets');
   if (existsSync(sockets)) {
@@ -164,6 +167,7 @@ export function stopService(spec, execute = execFileSync) {
 }
 export async function launch(specPath) {
   const spec = validateSpec(JSON.parse(readFileSync(specPath, 'utf8')));
+  if (spec.version === 2) return launchNative(spec);
   const browser = await ensureBrowser(spec);
   const home = join(spec.stateDir, 'home'), sockets = join(spec.stateDir, 'sockets');
   mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -188,7 +192,7 @@ export async function launch(specPath) {
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   try {
-    if (process.argv[2] === 'stop' && process.argv.length === 4) stopService(JSON.parse(readFileSync(process.argv[3], 'utf8')));
+    if (process.argv[2] === 'stop' && process.argv.length === 4) await stopService(JSON.parse(readFileSync(process.argv[3], 'utf8')));
     else if (process.argv.length === 3) await launch(process.argv[2]);
     else throw new Error('Usage: launch.mjs [stop] /absolute/trusted-browser.json');
   } catch (error) { console.error(error.message); process.exitCode = 1; }

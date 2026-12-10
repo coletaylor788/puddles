@@ -101,3 +101,16 @@ test('changed host configuration cannot start a second controller without shutdo
   assert.equal(connections, 1);
   await first.service.stop();
 });
+
+test('browser host controls and local file URLs are unavailable to tool callers', async () => {
+  const { browserParameters, checkBrowserArguments } = await import('../src/tool-policy.mjs');
+  const native = {type:'object',properties:Object.fromEntries(
+    ['url','extraArgs','session','restore','path','screenshotDir','headed','capture','allowedDomains'].map(key=>[key,{type:'string'}]))};
+  const exposed = browserParameters(native);
+  assert.deepEqual(Object.keys(exposed.properties), ['url']);
+  for (const key of Object.keys(native.properties).filter(key=>key!=='url'))
+    assert.throws(()=>checkBrowserArguments(exposed,{[key]:'fixture'}),/Unsupported/);
+  for(const url of ['file:///private/fixture','chrome://version','http://name:password@example.org'])
+    assert.throws(()=>checkBrowserArguments(exposed,{url}),/HTTP or HTTPS/);
+  checkBrowserArguments(exposed,{url:'https://example.org/'});
+});

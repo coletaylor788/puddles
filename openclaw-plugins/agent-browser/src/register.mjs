@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path';
+import { browserParameters, checkBrowserArguments } from './tool-policy.mjs';
 import { browserConnection } from './bridge.mjs';
 
 const runtimeKey = Symbol.for('puddles.agent-browser.mcp.v1');
@@ -18,10 +19,12 @@ export function registerBrowser(api, tools, connect, runtime = sharedRuntime(), 
     return runtime.bridge ??= browserConnection(config, connect);
   }
   for (const tool of tools) {
+    const parameters = browserParameters(tool.inputSchema);
     api.registerTool(ctx => ctx.agentId === config.agentId ? {
       name: tool.name, label: tool.name, description: tool.description ?? '',
-      parameters: tool.inputSchema,
+      parameters,
       async execute(_id, args, signal) {
+        checkBrowserArguments(parameters, args);
         // Preserve native content (including images), structured output and errors.
         const result = await getBridge().call(tool.name, args, signal);
         return { ...result, details: { ...result, ok: result.isError !== true, isError: result.isError === true } };
