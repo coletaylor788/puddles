@@ -1,14 +1,14 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { startBrowserProxy } from './egress.mjs';
 
 const cli = fileURLToPath(new URL('./upstream/bin/agent-browser.js', import.meta.url));
 export function validateNative(spec) {
-  const keys = new Set(['version','stateDir','executable','profile','downloads','headless','timezone']);
+  const keys = new Set(['version','stateDir','executable','profile','downloads','headless','timezone','additionalStopSpec']);
   if (Object.keys(spec).some(key => !keys.has(key))) throw new Error('Unsupported native browser setting');
   if (spec.version !== 2 || typeof spec.headless !== 'boolean') throw new Error('Invalid native browser spec');
   for (const field of ['stateDir','executable','profile','downloads']) {
@@ -17,6 +17,18 @@ export function validateNative(spec) {
   }
   if (spec.profile !== join(spec.stateDir, 'native-profile') || spec.downloads !== join(spec.stateDir, 'downloads'))
     throw new Error('Native browser requires dedicated profile and downloads in its control directory');
+  if (spec.additionalStopSpec !== undefined) {
+    const other = spec.additionalStopSpec;
+    if (typeof other !== 'string' || !isAbsolute(other) || resolve(other) !== other || basename(other) !== 'config.json')
+      throw new Error('Invalid additional browser shutdown spec');
+    const within = (parent, child) => {
+      const path = relative(parent,child);
+      return !path || (!isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep));
+    };
+    const parent=dirname(spec.stateDir), root=dirname(other);
+    if (parent === '/' || !within(parent,root) || root === parent || within(root,spec.stateDir) || within(spec.stateDir,root))
+      throw new Error('Additional browser shutdown spec must be disjoint within this environment');
+  }
   if (spec.timezone !== undefined) new Intl.DateTimeFormat('en-US', { timeZone: spec.timezone });
   return spec;
 }
@@ -69,12 +81,26 @@ export function closeNative(spec, executable = cli) {
 const lockOptions = { stale: 60_000, retries: { retries: 12, minTimeout: 250, maxTimeout: 500, factor: 1.4 },
   staleRecovery: 'remove-if-definitely-stale' };
 const sdkModule = name => import('openclaw/plugin-sdk/' + name);
-export async function stopNative(spec) {
+// The host's preexisting shutdown adapter supplies the primary spec. Its
+// protected manifest may name one other owned controller in this environment.
+export function nativeStopOrder(spec) {
   validateNative(spec);
-  if (!existsSync(spec.stateDir)) return;
+  if (!spec.additionalStopSpec) return [spec];
+  const path = spec.additionalStopSpec;
+  if (realpathSync(spec.stateDir) !== spec.stateDir || realpathSync(path) !== path)
+    throw new Error('Browser shutdown bindings must be canonical');
+  const other = validateNative(JSON.parse(readFileSync(path,'utf8')));
+  if (other.additionalStopSpec || other.stateDir !== dirname(path) || other.executable !== spec.executable)
+    throw new Error('Additional browser shutdown identity differs');
+  return [other,spec];
+}
+export async function stopNative(spec) {
   const { acquireFileLock } = await sdkModule('file-lock');
-  const lock = await acquireFileLock(join(spec.stateDir, 'native-controller'), lockOptions);
-  try { closeNative(spec); } finally { await lock.release(); }
+  for (const owned of nativeStopOrder(spec)) {
+    if (!existsSync(owned.stateDir)) continue;
+    const lock = await acquireFileLock(join(owned.stateDir, 'native-controller'), lockOptions);
+    try { closeNative(owned); } finally { await lock.release(); }
+  }
 }
 export async function launchNative(spec, { executable = cli, connectionProxy = startBrowserProxy,
     sdk = sdkModule } = {}) {

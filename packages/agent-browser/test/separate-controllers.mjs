@@ -44,7 +44,12 @@ export async function verifySeparateControllers(runtime, paths) {
     await stop(1);
     assert.ok((await call(0,'get_title')).includes('synthetic-role-0'));
   } finally {
-    const outcomes=await Promise.allSettled([stop(0),stop(1)]);
+    const outcomes=await Promise.allSettled(clients.map(client=>client?.close()));
+    // This is the single shutdown invocation used by the installed host adapter.
+    await stop(0);
+    for (const spec of specs) {
+      assert.ok(!readdirSync(join(spec.stateDir,'native-sockets')).some(name=>name.endsWith('.sock')||name.endsWith('.pid')));
+    }
     for (const outcome of outcomes) if(outcome.status==='rejected') throw outcome.reason;
   }
 }

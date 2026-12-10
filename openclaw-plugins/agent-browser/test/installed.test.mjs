@@ -5,6 +5,7 @@ import { mkdtempSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, 
 import { join, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
+import { browserParameters } from '../src/tool-policy.mjs';
 import { connectBrowser } from '../src/bridge.mjs';
 import { browserTools } from '../../../packages/agent-browser/configuration.mjs';
 
@@ -47,7 +48,7 @@ test('relocated plugin preserves the pinned live MCP catalog and executes throug
   for (const factory of factories) {
     assert.equal(factory({ agentId: 'main' }), null);
     const tool = factory({ agentId: 'browser-agent' }), source = catalog.find(entry => entry.name === tool.name);
-    assert.deepEqual(tool.parameters, source.inputSchema); assert.equal(tool.description, source.description);
+    assert.deepEqual(tool.parameters, browserParameters(source.inputSchema)); assert.equal(tool.description, source.description);
   }
   const listing = factories.map(fn => fn({ agentId: 'browser-agent' })).find(tool => tool.name === 'agent_browser_auth_list');
   const expected = await native.callTool({ name: listing.name, arguments: {} });

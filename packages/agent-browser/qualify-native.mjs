@@ -25,12 +25,16 @@ async function assertNativeSandbox(spec) {
     }
   }
   try {
-    const {arguments: args} = await diagnostic('Browser.getBrowserCommandLine');
-    for (const flag of ['--no-sandbox','--disable-gpu-sandbox','--single-process','--no-proxy-server','--disable-web-security','--allow-file-access-from-files'])
-      assert.ok(!args.some(arg=>arg.split('=')[0]===flag), 'Chrome enabled ' + flag);
-    assert.ok(args.includes('--proxy-bypass-list=<-loopback>'));
-    assert.ok(args.includes('--user-data-dir=' + spec.profile));
     const {processInfo} = await diagnostic('SystemInfo.getProcessInfo');
+    const browser = processInfo.find(p=>p.type.toLowerCase()==='browser');
+    assert.ok(Number.isSafeInteger(browser?.id) && browser.id>1, 'Missing fixture browser PID');
+    // Chrome exposes Browser.getBrowserCommandLine only with --enable-automation.
+    // Read the command of this browser PID without changing the product launch.
+    const command = execFileSync('/bin/ps',['-ww','-p',String(browser.id),'-o','command='],{encoding:'utf8',timeout:3000});
+    for (const flag of ['--no-sandbox','--disable-gpu-sandbox','--single-process','--no-proxy-server','--disable-web-security','--allow-file-access-from-files'])
+      assert.ok(!new RegExp('(?:^|\\s)' + flag + '(?:=|\\s|$)').test(command), 'Chrome enabled ' + flag);
+    assert.ok(command.includes('--proxy-bypass-list=<-loopback>'));
+    assert.ok(command.includes('--user-data-dir=' + spec.profile));
     const renderers = processInfo.filter(p=>p.type.toLowerCase()==='renderer').map(p=>p.id);
     assert.ok(renderers.length && renderers.every(pid=>Number.isSafeInteger(pid)&&pid>1));
     // With no operation specified, sandbox_check reports whether Seatbelt
@@ -73,7 +77,7 @@ export async function qualifyNative(runtime, specPath) {
     } else res.end('<form method="POST" action="/login"><label>Username<input name="username" autocomplete="username"></label>' +
         '<label>Password<input type="password" name="password" autocomplete="current-password"></label><button>Log in</button></form>');
   });
-  site.on('connect', (_req, socket) => { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); });
+  site.on('connect', (_req, socket) => { socket.on('error', () => socket.destroy()); socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); });
   const start = () => connect(fileURLToPath(new URL('./test/native-fixture-mcp.mjs', import.meta.url)), env,
     [runtime, specPath, 'http://127.0.0.1:' + site.address().port]);
   const call = async (name, args = {}) => {
@@ -92,6 +96,7 @@ export async function qualifyNative(runtime, specPath) {
     }
     assert.equal(directHits, 0);
     await assertNativeSandbox(spec);
+    console.log('Verified native Chrome sandbox and effective launch arguments');
     const file = await mcp.call('agent_browser_open', {url:pathToFileURL(specPath).href});
     assert.ok(file.error || file.result?.isError, 'Local file navigation must be denied');
     await close();

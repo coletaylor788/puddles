@@ -170,3 +170,25 @@ test('native specification binds Chrome to a private profile and exact downloads
   assert.throws(()=>validateSpec({...native,downloads:'/workspace/downloads'}), /dedicated/);
   assert.throws(()=>validateSpec({...native,connectionProxy:'http://fixture'}), /Unsupported/);
 });
+
+test('the installed primary shutdown selects only the declared second native controller before rollback', async t=>{
+  const {nativeStopOrder}=await import('../native.mjs');
+  const {writeFileSync}=await import('node:fs');
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'browser-stop-order-')));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const native=stateDir=>({version:2,headless:true,executable:'/apps/chrome',stateDir,profile:join(stateDir,'native-profile'),downloads:join(stateDir,'downloads')});
+  const primary=native(join(root,'first')),secondary=native(join(root,'state/second'));
+  const other=join(secondary.stateDir,'config.json');
+  const owned={...primary,additionalStopSpec:other};
+  mkdirSync(primary.stateDir,{recursive:true});mkdirSync(secondary.stateDir,{recursive:true});
+  writeFileSync(other,JSON.stringify(secondary));
+  assert.deepEqual(nativeStopOrder(owned),[secondary,owned]);
+  assert.deepEqual(nativeStopOrder(primary),[primary]);
+  assert.deepEqual(validateSpec(spec),spec);
+  for(const path of [join(root,'config.json'),join(primary.stateDir,'config.json'),join(root,'../outsider/config.json')])
+    assert.throws(()=>nativeStopOrder({...primary,additionalStopSpec:path}),/shutdown spec/);
+  writeFileSync(other,JSON.stringify({...secondary,additionalStopSpec:join(root,'state/third/config.json')}));
+  assert.throws(()=>nativeStopOrder(owned),/identity differs/);
+  writeFileSync(other,JSON.stringify(primary));
+  assert.throws(()=>nativeStopOrder(owned),/identity differs/);
+});

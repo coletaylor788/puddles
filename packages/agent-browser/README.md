@@ -26,6 +26,14 @@ browser role receives named login and discovery. Login state created in the
 native profile survives a normal close and restart. A preexisting Linux Chrome
 profile stays available for rollback. Native Chrome starts a separate profile.
 
+When two browser roles use this package, give each its own spec, controller
+root and read-only downloads mount. The plugin maps each role to its configured
+spec. The primary spec can declare the other spec with `additionalStopSpec`.
+Both controller roots must be disjoint within the same environment. The
+additional spec must select the same Chrome executable and cannot name another
+controller. A host shutdown can then close both through its existing primary
+spec. Closing an individual MCP session still affects only that role.
+
 ## Browser access
 
 The launcher starts a loopback proxy. For each new origin the proxy calls
