@@ -1,6 +1,6 @@
 # Local projects, one Obsidian vault, and Linear tasks
 
-Status: Proposed
+Status: In progress
 Issue: Not opened; proposal under review
 Last updated: 2026-12-09
 
@@ -351,23 +351,25 @@ binding lifecycle and preserve existing mounts and other agents.
 
 ### Status
 
-**Approval: Proposed.** On 2026-12-02 the owner selected one vault at the workspace
-root, project documents in `projects/`, native memory in `memory/`, Obsidian
-for owner access and Linear for tasks. This authorizes revising the proposal.
-Implementation, account connection, file moves and runtime changes remain
-unapproved.
+**Approval: Production approved.** **Approval reference:** The owner's December 9,
+2026 instruction in this chat: "approved, implement, ship it, and migrate the data".
+Scope includes nested personal/household project folders, one root Obsidian vault,
+native memory separation, Linear replacing Markdown task storage with existing
+logic preserved, skills/routing, delivery and data migration. The follow-up
+specifies that moving project documents out of memory is a one-off operation
+after shipping, not a migration framework or a new CI stage. No core patch or
+unrelated access expansion is approved.
 
-The December 9 revision adds nested personal/shared folders and a wireframe,
-and preserves existing task logic while replacing Markdown tracking with Linear.
-The design uses folders without category/type metadata, one-way Linear references,
-two skills and cross-project Linear views. Sync transport/device acceptance and the installed Linear
-integration require qualification. No live files or tasks have been migrated.
+Implementation is starting. Refresh source and task inventories, qualify Linear
+and sync access, implement and validate the changes, then ship. Move project
+documents after shipping with a source/destination record and content/link checks.
+No live task or project migration has occurred yet.
 
 ## Agent section
 
 ### State
 
-Proposal only, authored in this chat's registered paired Mini workspace.
+Production-approved implementation in this chat's registered paired Mini workspace.
 The companion plan contains private project mappings and inventory evidence.
 No runtime artifacts were built, no skills installed and no sync/account
 settings changed.
@@ -471,6 +473,6 @@ recovery rules.
 - [x] Define local ownership, one-vault layout and Linear task authority.
 - [x] Define folder conventions, Linear views and two skill contracts.
 - [x] Identify memory, root-vault, sync and task migration requirements.
-- [ ] Obtain implementation approval for the reviewed design.
+- [x] Obtain production approval, including implementation and data migration.
 - [ ] Qualify files, views, sync, Linear and failure recovery.
 - [ ] Complete approved implementation lifecycle and owner acceptance.
