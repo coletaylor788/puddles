@@ -1,5 +1,4 @@
 """Pin Darwin directory entries before invoking the portable guest mutation protocol."""
-import ctypes
 import errno
 import fcntl
 import json
@@ -15,7 +14,7 @@ def verify(fd, expected):
     if descriptor_path(fd) != expected:
         raise OSError(errno.EPERM, 'Path does not match the stored spelling', expected)
 
-def open_pinned(parents, root, rel, directory, create_parents=False, inspect_only=False):
+def open_pinned(parents, root, rel, directory, create_parents=False, inspect_only=False, allow_link=False):
     flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
     fd = os.open(root, flags)
     parents.callback(os.close, fd)
@@ -45,14 +44,18 @@ def open_pinned(parents, root, rel, directory, create_parents=False, inspect_onl
     leaf = None
     if basename:
         try:
-            leaf = os.open(basename, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=fd)
+            # O_SYMLINK (Darwin sys/fcntl.h) opens the link itself.
+            flags = os.O_RDONLY | os.O_NONBLOCK | (0x00200000 if allow_link else os.O_NOFOLLOW)
+            leaf = os.open(basename, flags, dir_fd=fd)
         except FileNotFoundError:
             pass
         if leaf is not None:
             parents.callback(os.close, leaf)
             verify(leaf, os.path.join(expected, basename))
             info = os.fstat(leaf)
-            if not stat.S_ISDIR(info.st_mode) and not (stat.S_ISREG(info.st_mode) and info.st_nlink == 1):
+            if not (stat.S_ISDIR(info.st_mode) or
+                    (allow_link and stat.S_ISLNK(info.st_mode)) or
+                    (stat.S_ISREG(info.st_mode) and info.st_nlink == 1)):
                 raise OSError(errno.EPERM, 'Expected a regular file or directory')
     return fd, expected, basename, leaf
 
@@ -65,44 +68,33 @@ def run_operation():
         for i, (root, relative) in enumerate(descriptors):
             directory = op == 'mkdirp' or (op == 'resolve' and opts.get('directory'))
             create = op == 'mkdirp' or (opts.get('mkdir') and i == len(descriptors) - 1)
-            frames.append(open_pinned(parents, root, relative, directory, create, op == 'resolve'))
+            allow_link = op in ('remove', 'rename') or (op == 'resolve' and opts.get('action') == 'remove')
+            frames.append(open_pinned(parents, root, relative, directory, create, op == 'resolve', allow_link))
         if op == 'resolve':
             return
         if op == 'mkdirp':
             os.fsync(frames[0][0])
             return
-        if op == 'rename':
-            src, dst = frames
-            if src[3] is None:
-                raise FileNotFoundError(src[2])
-            verify(src[0], src[1])
-            verify(dst[0], dst[1])
-            rename = ctypes.CDLL(None, use_errno=True).renameatx_np
-            rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-            if rename(src[0], os.fsencode(src[2]), dst[0], os.fsencode(dst[2]), 4) != 0:
-                code = ctypes.get_errno()
-                raise OSError(code, os.strerror(code))
-            return
-        dst = frames[-1]
-        verify(dst[0], dst[1])
-        os.fchdir(dst[0])
-        if op == 'copy':
-            leaf = frames[0][3]
-            if leaf is None or not stat.S_ISREG(os.fstat(leaf).st_mode):
-                raise OSError(errno.EINVAL, 'Expected a regular source file')
-            os.dup2(leaf, 0)
-            op = 'write'
         arguments = {
-            'write': ['0'], 'create': ['0'],
+            'write': ['0'], 'create': ['0'], 'copy': ['0'], 'rename': ['0'],
             'remove': ['1' if opts.get('recursive') else '0', '1' if opts.get('force') else '0'],
         }
-        check = [op, '.', '.', dst[2]] + arguments[op]
-        verify(dst[0], dst[1])
-        if dst[3] is not None:
-            verify(dst[3], os.path.join(dst[1], dst[2]))
-        sys.argv = ['fs-safe-guest', *check]
-        # The guest receives an already-pinned cwd. It opens no mutable parent
-        # path while it streams content or publishes the final directory entry.
+        check = [op]
+        for fd, expected, basename, leaf in frames:
+            verify(fd, expected)
+            if leaf is not None:
+                verify(leaf, os.path.join(expected, basename))
+            info = os.fstat(fd)
+            # Darwin's stable file-ID reference resolves the held directory inode.
+            # Holding its fd prevents inode reuse across the guest's own open.
+            root = '/.vol/%d/%d' % (info.st_dev, info.st_ino)
+            identity = os.stat(root)
+            if (identity.st_dev, identity.st_ino) != (info.st_dev, info.st_ino):
+                raise OSError(errno.ESTALE, 'Pinned directory identity changed')
+            check.extend([root, '.', basename])
+        sys.argv = ['fs-safe-guest', *check, *arguments[op]]
+        # Delegate final publication, same-volume replacement, cross-volume
+        # copy/remove, and partial failure handling to the original guest code.
         exec(compile(GUEST_PROGRAM, '<fs-safe-guest>', 'exec'), {'__name__': '__main__'})
 
 run_operation()

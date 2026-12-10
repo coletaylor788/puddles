@@ -83,7 +83,7 @@ export function createFsBridge(policy, interpreter, run) {
   const mutation = (p, op, targets, extra = {}) => run({
     script, args: [interpreter, '-I', '-B', '-c', pinnedMutation, op,
       JSON.stringify(targets.map(t => [t.mount.path, t.withinMount])),
-      JSON.stringify({ mkdir: p.mkdir !== false, recursive: p.recursive, force: p.force !== false, directory: p.action === 'mkdir' })],
+      JSON.stringify({ mkdir: p.mkdir !== false, recursive: p.recursive, force: p.force !== false, action: p.action, directory: p.action === 'mkdir' })],
     filesystemMutation: op !== 'resolve', signal: p.signal, ...extra,
   });
   async function write(p, exclusive) {

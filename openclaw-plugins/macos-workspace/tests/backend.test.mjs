@@ -44,6 +44,7 @@ test('filesystem aliases and descriptor-relative I/O enforce the mount permissio
   assert.equal(await fs.createFileExclusive(p), 'exists');
   assert.equal(await fs.createFileExclusive({ ...p, filePath: 'new' }), 'created');
   await fs.copyFile({ sourcePath: '/local/sub/output', destinationPath: 'copied' });
+  await fs.writeFile({ filePath: 'renamed', data: 'old destination' });
   await fs.rename({ from: 'copied', to: 'renamed' });
   assert.equal((await fs.readFileWithSource({ filePath: 'renamed' })).workspaceRelativePath, 'renamed');
   await fs.mkdirp({ filePath: 'directory/deeper' });
@@ -54,6 +55,10 @@ test('filesystem aliases and descriptor-relative I/O enforce the mount permissio
   await assert.rejects(fs.readFile({ filePath: '/reference/input', expectedPolicyPath: file('work/input') }), /changed/);
   await assert.rejects(fs.writeFile({ filePath: 'new', pinnedPath: file('local/output'), data: 'changed' }), /changed/);
   await assert.rejects(fs.writeFile({ filePath: 'outside-link/file', data: 'forbidden' }));
+  writeFileSync(file('outside/marker'), 'untouched');
+  const removal = await fs.resolvePinnedMutationTarget({ filePath: 'outside-link', action: 'remove' });
+  await fs.remove({ filePath: 'outside-link', pinnedPath: removal.pinnedPath });
+  assert.equal(readFileSync(file('outside/marker'), 'utf8'), 'untouched');
 });
 
 test('captures authority for deferred exec and rechecks the prepared mutation receipt before launch', onMac, async t => {
