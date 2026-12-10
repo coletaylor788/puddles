@@ -1,28 +1,25 @@
 """Join OpenClaw's pipes to a private tty, then start the fixed sandbox launcher."""
 import errno
+import fcntl
 import os
 import pty
 import select
 import signal
 import sys
+import termios
 
-pid, master = pty.fork()
+# The broker has already made this helper the session leader. Acquire the tty
+# here so the foreground shell and its supervisor share one identifiable session.
+master, slave = pty.openpty()
+fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+pid = os.fork()
 if pid == 0:
+    for dest in (0, 1, 2):
+        os.dup2(slave, dest)
     os.closerange(3, os.sysconf("SC_OPEN_MAX"))
     os.execv(sys.argv[1], sys.argv[1:])
-
-def stop_group(signum):
-    try:
-        os.killpg(pid, signum)
-    except ProcessLookupError:
-        pass
-
-def stop(signum, frame):
-    stop_group(signal.SIGKILL)
-    raise SystemExit(128 + signum)
-
-for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-    signal.signal(signum, stop)
+os.close(slave)
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
 
 sources = [master, 0]
 child = 0
@@ -53,8 +50,12 @@ try:
             if child:
                 break
     if not child:
-        _, status = os.waitpid(pid, 0)
+        child, status = os.waitpid(pid, 0)
 finally:
     os.close(master)
-    stop_group(signal.SIGKILL)
+    if not child:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status))

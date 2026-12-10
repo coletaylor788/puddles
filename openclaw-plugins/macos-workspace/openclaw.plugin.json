@@ -11,11 +11,16 @@
       "toolchain": {
         "type": "string",
         "minLength": 1
+      },
+      "brokerStateDir": {
+        "type": "string",
+        "minLength": 1
       }
     },
     "additionalProperties": false,
     "required": [
-      "toolchain"
+      "toolchain",
+      "brokerStateDir"
     ]
   }
 }

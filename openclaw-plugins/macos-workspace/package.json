@@ -4,9 +4,13 @@
   "private": true,
   "type": "module",
   "main": "./dist/plugin.mjs",
-  "openclaw": { "extensions": ["./dist/plugin.mjs"] },
+  "openclaw": {
+    "extensions": [
+      "./dist/plugin.mjs"
+    ]
+  },
   "scripts": {
-    "build": "esbuild plugin.mjs --bundle --platform=node --format=esm --external:openclaw/* --outfile=dist/plugin.mjs && cp pty.py mutation.py dist/",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && esbuild plugin.mjs broker-lifecycle.mjs broker-client.mjs --bundle --platform=node --format=esm --external:openclaw/* --out-extension:.js=.mjs --outdir=dist && cp broker.py coalition.py broker_server.py job_control.py relay.py pty.py mutation.py dist/",
     "lint": "node --check plugin.mjs && node --check fs-bridge.mjs && node --check policy.mjs && node --check backend.mjs",
     "test": "node --test tests/*.test.mjs"
   },

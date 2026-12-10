@@ -86,6 +86,7 @@ export function createWorkspacePolicy(params, protectedSkills = [], toolchainRoo
     '(deny default)',
     '(import "dyld-support.sb")',
     '(allow process-fork process-exec* sysctl-read mach-bootstrap syscall*)',
+    '(deny sysctl-read (sysctl-name "kern.procargs" "kern.procargs2"))',
     '(allow file-read* (literal "/private/var/select/sh"))',
     '(allow file-read* file-write-data (literal "/dev/null"))',
     '(allow file-read* (literal "/dev/urandom") (literal "/dev/random"))',

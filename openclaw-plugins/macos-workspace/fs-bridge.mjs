@@ -71,7 +71,7 @@ export function createFsBridge(policy, interpreter, run) {
   function target(p) {
     const t = policy.fileTarget(p.filePath, p.cwd);
     if (p.expectedPolicyPath !== undefined && p.expectedPolicyPath !== t.host) throw new Error('File read policy path changed');
-    if (p.pinnedPath !== undefined && p.pinnedPath !== t.host) throw new Error('File mutation target changed');
+    if (p.pinnedPath !== undefined) throw new Error('Path-specific mutation authorization is unavailable on this filesystem');
     return t;
   }
   function writable(t, subtree = false) {
@@ -83,8 +83,8 @@ export function createFsBridge(policy, interpreter, run) {
   const mutation = (p, op, targets, extra = {}) => run({
     script, args: [interpreter, '-I', '-B', '-c', pinnedMutation, op,
       JSON.stringify(targets.map(t => [t.mount.path, t.withinMount])),
-      JSON.stringify({ mkdir: p.mkdir !== false, recursive: p.recursive, force: p.force !== false, action: p.action, directory: p.action === 'mkdir' })],
-    filesystemMutation: op !== 'resolve', signal: p.signal, ...extra,
+      JSON.stringify({ mkdir: p.mkdir !== false, recursive: p.recursive, force: p.force !== false })],
+    filesystemMutation: true, signal: p.signal, ...extra,
   });
   async function write(p, exclusive) {
     const t = writable(target(p));
@@ -124,10 +124,8 @@ export function createFsBridge(policy, interpreter, run) {
       return { hostPath: t.host, containerPath: t.host, relativePath: t.host.startsWith(policy.workspace + '/') ? relative(policy.workspace, t.host) : t.host };
     },
     resolveReadPolicyPath: p => target(p).host,
-    async resolvePinnedMutationTarget(p) {
-      const t = writable(target(p));
-      await mutation(p, 'resolve', [t]);
-      return { policyPath: t.host, pinnedPath: t.host };
+    async resolvePinnedMutationTarget() {
+      throw new Error('Path-specific mutation authorization is unavailable on this filesystem');
     },
     readFileWithSource: read,
     readFile: async p => (await read(p)).data,

@@ -1,11 +1,39 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import test, { after, before } from 'node:test';
+import { createBrokerService } from '../broker-lifecycle.mjs';
 import { createMacBackend } from '../backend.mjs';
 
 const onMac = { skip: process.platform !== 'darwin' };
+let brokerStateDir;
+let service;
+before(async () => {
+  if (process.platform !== 'darwin') return;
+  brokerStateDir = mkdtempSync(join(realpathSync(process.cwd()), '.macos-backend-service-'));
+  service = createBrokerService({ brokerStateDir });
+  await service.start();
+});
+after(async () => {
+  if (service) {
+    await service.stop();
+    rmSync(brokerStateDir, { recursive: true, force: true });
+  }
+});
+function execute(spec, input) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(spec.argv[0], spec.argv.slice(1), {
+      env: spec.env, cwd: spec.cwd, encoding: 'utf8', timeout: 8000,
+    }, (error, stdout, stderr) => {
+      if (error && typeof error.code !== 'number') reject(error);
+      else resolve({ status: error?.code ?? 0, stdout, stderr });
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(input);
+  });
+}
 function setup(t, overrides = {}) {
   const root = mkdtempSync(join(realpathSync(process.cwd()), '.macos-backend-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -18,15 +46,17 @@ function setup(t, overrides = {}) {
     workspaceDir: file('work'), agentWorkspaceDir: file('work'),
     cfg: { docker: { workdir: '/workspace', binds: [file('local') + ':/local', file('reference') + ':/reference:ro'] }, workspaceAccess: 'rw' },
   };
-  return { file, params, backend: createMacBackend(params, overrides) };
+  return { file, params, backend: createMacBackend(params, { brokerStateDir, ...overrides }) };
 }
 
 test('ordinary commands run in the selected workspace with closed or explicitly open stdin', onMac, async t => {
   const { backend, file } = setup(t);
   const spec = await backend.buildExecSpec({ command: 'cat; pwd', workdir: '/local', stdin: true });
-  assert.equal(execFileSync(spec.argv[0], spec.argv.slice(1), { cwd: spec.cwd, env: spec.env, input: 'local:', encoding: 'utf8' }), 'local:' + file('local') + '\n');
+  assert.equal((await execute(spec, 'local:')).stdout, 'local:' + file('local') + '\n');
   assert.equal(spec.stdinMode, 'pipe-open');
-  assert.equal((await backend.buildExecSpec({ command: 'true' })).stdinMode, 'pipe-closed');
+  const closed = await backend.buildExecSpec({ command: 'true' });
+  assert.equal(closed.stdinMode, 'pipe-closed');
+  assert.equal((await execute(closed)).status, 0);
   assert.equal(backend.capabilities.cliDispatchAuthority, undefined);
 });
 
@@ -35,11 +65,13 @@ test('filesystem aliases and descriptor-relative I/O enforce the mount permissio
   const fs = backend.createFsBridge();
   assert.equal(String(await fs.readFile({ filePath: '/reference/input' })), 'read only');
   assert.equal((await fs.stat({ filePath: '/reference/input' })).size, 9);
+  const large = Buffer.alloc(512 * 1024, 0xab);
+  await fs.writeFile({ filePath: 'large', data: large });
+  assert.deepEqual(await fs.readFile({ filePath: 'large' }), large);
   assert.equal(await fs.stat({ filePath: 'missing' }), null);
   const p = { filePath: '/local/sub/output', data: 'test' };
-  const pinned = await fs.resolvePinnedMutationTarget(p);
-  assert.equal(pinned.pinnedPath, file('local/sub/output'));
-  await fs.writeFile({ ...p, pinnedPath: pinned.pinnedPath });
+  await assert.rejects(fs.resolvePinnedMutationTarget(p), /Path-specific/);
+  await fs.writeFile(p);
   assert.equal(readFileSync(file('local/sub/output'), 'utf8'), 'test');
   assert.equal(await fs.createFileExclusive(p), 'exists');
   assert.equal(await fs.createFileExclusive({ ...p, filePath: 'new' }), 'created');
@@ -53,11 +85,10 @@ test('filesystem aliases and descriptor-relative I/O enforce the mount permissio
   await assert.rejects(fs.readFile({ filePath: file('outside/secret') }), /outside/);
   await assert.rejects(fs.writeFile({ filePath: '/reference/new', data: 'forbidden' }), /read-only/);
   await assert.rejects(fs.readFile({ filePath: '/reference/input', expectedPolicyPath: file('work/input') }), /changed/);
-  await assert.rejects(fs.writeFile({ filePath: 'new', pinnedPath: file('local/output'), data: 'changed' }), /changed/);
+  await assert.rejects(fs.writeFile({ filePath: 'new', pinnedPath: file('local/output'), data: 'changed' }), /Path-specific/);
   await assert.rejects(fs.writeFile({ filePath: 'outside-link/file', data: 'forbidden' }));
   writeFileSync(file('outside/marker'), 'untouched');
-  const removal = await fs.resolvePinnedMutationTarget({ filePath: 'outside-link', action: 'remove' });
-  await fs.remove({ filePath: 'outside-link', pinnedPath: removal.pinnedPath });
+  await fs.remove({ filePath: 'outside-link' });
   assert.equal(readFileSync(file('outside/marker'), 'utf8'), 'untouched');
 });
 
@@ -74,6 +105,8 @@ test('captures authority for deferred exec and rechecks the prepared mutation re
   assert.equal(captured, backend);
   revoked = true;
   assert.throws(spec.assertCurrent, /revoked/);
+  assert.notEqual((await execute(spec)).status, 0);
+  await assert.rejects(backend.finalizeExec({ token: spec.finalizeToken }), /revoked/);
   revoked = false;
   await assert.rejects(backend.createFsBridge().writeFile({ filePath: 'never', data: 'no' }), /stale receipt/);
   assert.equal(released, 1);
@@ -93,8 +126,7 @@ test('interactive shell receives a PTY, configured environment, and the same fil
   });
   writeFileSync(file('outside/marker'), 'outside fixture bytes');
   assert.equal(spec.stdinMode, 'pipe-open');
-  const result = await import('node:child_process').then(({ spawnSync }) =>
-    spawnSync(spec.argv[0], spec.argv.slice(1), { env: spec.env, cwd: spec.cwd, input: 'typed\n', encoding: 'utf8', timeout: 5000 }));
+  const result = await execute(spec, 'typed\n');
   assert.equal(result.status, 23, result.stderr);
   assert.match(result.stdout, /UTC\/passed\/typed\/unset/);
   assert.doesNotMatch(result.stdout, /outside fixture bytes/);
@@ -111,13 +143,15 @@ test('stored shell programs use the mount map while OpenClaw paths accept the gu
     'cat "$dir/input" > "$dir/output"',
   ].join('\n') });
   const spec = await backend.buildExecSpec({ command: 'sh use-mount.sh', env: { OPENCLAW_MOUNTS_JSON: '{}' } });
-  execFileSync(spec.argv[0], spec.argv.slice(1), { env: spec.env, cwd: spec.cwd });
+  const mounted = await execute(spec);
+  assert.equal(mounted.status, 0, mounted.stderr);
   assert.equal(readFileSync(file('local/output'), 'utf8'), 'mounted bytes');
   const excluded = file('outside');
   const stored = await backend.buildExecSpec({ command: 'cat /local/input' });
-  assert.throws(() => execFileSync(stored.argv[0], stored.argv.slice(1), { env: stored.env, cwd: stored.cwd, stdio: 'pipe' }),
-    error => /No such file|not permitted|denied/i.test(error.stderr));
-  assert.equal(Object.values(JSON.parse(spec.env.OPENCLAW_MOUNTS_JSON)).includes(excluded), false);
+  const missing = await execute(stored);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /No such file|not permitted|denied/i);
+  assert.equal(JSON.stringify(spec.env).includes(excluded), false);
 });
 
 test('file reads report descriptor provenance and reject spelling aliases on the mounted volume', onMac, async t => {
@@ -146,9 +180,57 @@ test('APFS aliases cannot pin or mutate a differently spelled path', onMac, asyn
     throw error;
   }
   for (const filePath of [alias, 'Accounting/invoice']) {
-    await assert.rejects(bridge.resolvePinnedMutationTarget({ filePath, action: 'write' }), /stored spelling/);
-    await assert.rejects(bridge.writeFile({ filePath, pinnedPath: file('work/' + filePath), data: 'changed' }), /stored spelling/);
+    await assert.rejects(bridge.resolvePinnedMutationTarget({ filePath, action: 'write' }), /Path-specific/);
+    await assert.rejects(bridge.writeFile({ filePath, pinnedPath: file('work/' + filePath), data: 'changed' }), /Path-specific/);
     await assert.rejects(bridge.remove({ filePath }), /stored spelling/);
   }
   assert.equal(readFileSync(file('work/Accounting/Invoice'), 'utf8'), 'original');
+});
+
+test('PTY cancellation terminates the job and its detached tagged writer without interrupting a simultaneous shell', onMac, async t => {
+  let revoked = false;
+  const { backend, file } = setup(t, {
+    captureAuthority: () => ({ assertCurrent() { if (revoked) throw new Error('test grant revoked'); } }),
+  });
+  const unrelated = await backend.buildExecSpec({ command: 'sleep 2; printf unaffected' });
+  const unaffected = execute(unrelated);
+  const cleanup = backend.prepareProcessCleanup({});
+  const py = '/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/Current/bin/python3';
+  writeFileSync(file('work/delayed.py'), [
+    'import os, signal, time',
+    'if os.fork() == 0:',
+    '    os.setsid()',
+    '    signal.signal(signal.SIGHUP, signal.SIG_IGN)',
+    '    for fd in (0, 1, 2): os.close(fd)',
+    '    open("started", "w").close()',
+    '    time.sleep(1.3)',
+    '    open("late-write", "w").close()',
+    'else:',
+    '    time.sleep(3)',
+  ].join('\n'));
+  const spec = await backend.buildExecSpec({ usePty: true, command: py + ' -I -B -S delayed.py',
+    env: { ...cleanup.env } });
+  const running = execute(spec);
+  for (let n = 0; n < 120 && !existsSync(file('work/started')); n++) await delay(25);
+  assert.ok(existsSync(file('work/started')), 'detached child started');
+  revoked = true;
+  await assert.rejects(cleanup.interrupt(1000), /grant revoked/);
+  await cleanup.terminate();
+  assert.notEqual((await running).status, 0);
+  await backend.finalizeExec({ token: spec.finalizeToken });
+  assert.equal((await unaffected).stdout, 'unaffected');
+  assert.equal(existsSync(file('work/late-write')), false);
+});
+
+test('native interrupt signals only the admitted, current command', onMac, async t => {
+  const { backend, file } = setup(t);
+  const cleanup = backend.prepareProcessCleanup({});
+  assert.equal(await cleanup.interrupt(1000), false);
+  const spec = await backend.buildExecSpec({ command: 'trap "exit 27" INT; touch ready; while :; do sleep 0.1; done', env: cleanup.env });
+  const running = execute(spec);
+  for (let n = 0; n < 120 && !existsSync(file('work/ready')); n++) await delay(25);
+  assert.ok(existsSync(file('work/ready')));
+  assert.equal(await cleanup.interrupt(2000), true);
+  assert.equal((await running).status, 27);
+  await backend.finalizeExec({ token: spec.finalizeToken });
 });

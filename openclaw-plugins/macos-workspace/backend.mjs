@@ -1,8 +1,10 @@
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { prepareBrokerExec, verifyBrokerState } from './broker-client.mjs';
+import { retireBrokerGeneration } from './broker-lifecycle.mjs';
 import { createFsBridge } from './fs-bridge.mjs';
 import { createWorkspacePolicy } from './policy.mjs';
 
@@ -10,11 +12,16 @@ const execute = promisify(execFile);
 const pythonRoot = '/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework';
 const python = pythonRoot + '/Versions/Current/bin/python3';
 
-export function createMacBackend(params, { protectedSkills, captureAuthority, sanitizeEnv, toolchain } = {}) {
+export function createMacBackend(params, { protectedSkills, captureAuthority, sanitizeEnv, toolchain, brokerStateDir } = {}) {
   if (process.platform !== 'darwin') throw new Error('macos-workspace requires macOS');
   if (params.workspaceSource === 'managed-worktree') throw new Error('Managed project checkpoints require a runtime with writer fencing');
   const interpreter = realpathSync(python);
   const policy = createWorkspacePolicy(params, protectedSkills, [pythonRoot, ...(toolchain ? [toolchain] : [])]);
+  verifyBrokerState(brokerStateDir, [...policy.mounts,
+    ...[pythonRoot, ...(toolchain ? [toolchain] : [])].map(path => ({ path, readOnly: true })),
+  ]);
+  const cleanups = new Map();
+  const expired = new FinalizationRegistry(key => cleanups.delete(key));
   const handle = {
     id: 'macos-workspace',
     runtimeId: 'macos-' + createHash('sha256').update(params.scopeKey).update('\0').update(policy.workspace).digest('hex'),
@@ -24,14 +31,52 @@ export function createMacBackend(params, { protectedSkills, captureAuthority, sa
     workdirRoots: policy.mounts.flatMap(m => [m.path, m.alias]),
     validateWorkdir: async path => policy.resolveWorkdir(path),
     capabilities: { readOnlyResourceMounts: true, ...(captureAuthority ? { cliDispatchAuthority: true } : {}) },
+    prepareProcessCleanup(env) {
+      const current = captureAuthority?.(handle);
+      const assertCurrent = () => {
+        params.assertRuntimeCurrent?.();
+        policy.assertCurrent();
+        current?.assertCurrent();
+      };
+      assertCurrent();
+      const key = randomUUID();
+      const cleanup = { terminated: false };
+      cleanups.set(key, new WeakRef(cleanup));
+      expired.register(cleanup, key);
+      return {
+        env: { ...env, PUDDLES_NATIVE_CLEANUP: key },
+        async interrupt(timeoutMs) {
+          assertCurrent();
+          if (!cleanup.spec || cleanup.terminated) return false;
+          const { finalizeToken } = await cleanup.spec;
+          return finalizeToken.signal('interrupt', timeoutMs, assertCurrent);
+        },
+        async terminate() {
+          cleanup.terminated = true;
+          if (!cleanup.spec) return;
+          const { finalizeToken } = await cleanup.spec;
+          try {
+            await finalizeToken.signal('terminate', 5000);
+          } catch {
+            // Loss of retained per-command custody requires proof for its old generation.
+            const interrupted = await retireBrokerGeneration(brokerStateDir, finalizeToken.generation);
+            if (interrupted) throw new Error('Per-command cleanup failed. The affected native broker generation was retired');
+          }
+        },
+      };
+    },
     async buildExecSpec({ command, workdir, usePty, stdin, env = {} }) {
+      const key = env.PUDDLES_NATIVE_CLEANUP;
+      const cleanup = key === undefined ? undefined : cleanups.get(key)?.deref();
+      if (key !== undefined && !cleanup) throw new Error('Unknown or consumed native command cleanup receipt');
+      if (cleanup) cleanups.delete(key);
       const authority = captureAuthority?.(handle);
       const spec = policy.shellSpec(command, workdir, [], stdin || usePty);
       if (toolchain) spec.env.PATH = toolchain + '/bin:' + spec.env.PATH;
       // Keep the transport executable's environment fixed. Pass approved values
       // to the shell only after sandbox-exec installs its profile.
       const requested = { ...params.cfg.docker.env, ...env };
-      const blocked = /^(?:OPENCLAW_MOUNTS_JSON|PATH|HOME|TMPDIR|TMP|TEMP|IFS|ENV|BASH_ENV|SHELL|SHELLOPTS|BASHOPTS|GLOBIGNORE|CDPATH|PS4|LD_.*|DYLD_.*|NODE_OPTIONS|NODE_PATH|PYTHON.*|PERL5.*|RUBYOPT|BASH_FUNC_.*)$/i;
+      const blocked = /^(?:PUDDLES_NATIVE_.*|OPENCLAW_MOUNTS_JSON|PATH|HOME|TMPDIR|TMP|TEMP|IFS|ENV|BASH_ENV|SHELL|SHELLOPTS|BASHOPTS|GLOBIGNORE|CDPATH|PS4|LD_.*|DYLD_.*|NODE_OPTIONS|NODE_PATH|PYTHON.*|PERL5.*|RUBYOPT|BASH_FUNC_.*)$/i;
       const guestEnv = Object.entries(sanitizeEnv?.(requested).allowed ?? {}).filter(
         ([key]) => /^[A-Za-z_][A-Za-z_0-9]*$/.test(key) && !blocked.test(key),
       );
@@ -44,12 +89,18 @@ export function createMacBackend(params, { protectedSkills, captureAuthority, sa
         spec.argv.unshift(interpreter, '-I', '-B', '-S', helper);
       }
       const assertCurrent = () => {
+        if (cleanup?.terminated) throw new Error('Native command was cancelled before launch');
         params.assertRuntimeCurrent?.();
         policy.assertCurrent();
         authority?.assertCurrent();
       };
       assertCurrent();
-      return { ...spec, assertCurrent };
+      const prepared = prepareBrokerExec(brokerStateDir, spec, assertCurrent);
+      if (cleanup) cleanup.spec = prepared;
+      return prepared;
+    },
+    async finalizeExec({ token }) {
+      if (token) await finish(token);
     },
     runShellCommand(input) {
       return run(input, handle);
@@ -60,17 +111,41 @@ export function createMacBackend(params, { protectedSkills, captureAuthority, sa
   };
   return handle;
 
+  async function finish(token, receipt) {
+    let safeToRelease = true;
+    try {
+      await token?.close();
+    } catch (error) {
+      if (!token.confirmed) {
+        // A broken control channel can leave native writers in the coalition.
+        safeToRelease = false;
+        await retireBrokerGeneration(brokerStateDir, token.generation);
+        safeToRelease = true;
+      }
+      throw error;
+    } finally {
+      if (safeToRelease) await receipt?.release?.();
+    }
+  }
+
   async function run({ script, args = [], stdin, signal, filesystemMutation, allowFailure }, owner) {
     const authority = captureAuthority?.(owner);
     authority?.assertCurrent();
     const receipt = authority && filesystemMutation ? await authority.prepareMutation?.() : undefined;
     if (authority && filesystemMutation && !receipt) throw new Error('Missing current session storage authority');
+    let token;
     try {
-      const spec = policy.shellSpec(script, policy.workspace, args);
-      signal?.throwIfAborted();
-      params.assertRuntimeCurrent?.();
-      authority?.assertCurrent();
-      receipt?.assertCurrent();
+      const sandbox = policy.shellSpec(script, policy.workspace, args);
+      const assertCurrent = () => {
+        policy.assertCurrent();
+        signal?.throwIfAborted();
+        params.assertRuntimeCurrent?.();
+        authority?.assertCurrent();
+        receipt?.assertCurrent();
+      };
+      assertCurrent();
+      const spec = await prepareBrokerExec(brokerStateDir, sandbox, assertCurrent);
+      token = spec.finalizeToken;
       const completion = execute(spec.argv[0], spec.argv.slice(1), {
         cwd: spec.cwd, env: spec.env, signal, timeout: 30_000, encoding: 'buffer', maxBuffer: 100 * 1024 * 1024,
       });
@@ -85,7 +160,7 @@ export function createMacBackend(params, { protectedSkills, captureAuthority, sa
         return { stdout: error.stdout, stderr: error.stderr, code: error.code };
       }
     } finally {
-      await receipt?.release?.();
+      await finish(token, receipt);
     }
   }
 }

@@ -14,7 +14,7 @@ def verify(fd, expected):
     if descriptor_path(fd) != expected:
         raise OSError(errno.EPERM, 'Path does not match the stored spelling', expected)
 
-def open_pinned(parents, root, rel, directory, create_parents=False, inspect_only=False, allow_link=False):
+def open_pinned(parents, root, rel, directory, create_parents=False, allow_link=False):
     flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
     fd = os.open(root, flags)
     parents.callback(os.close, fd)
@@ -29,8 +29,6 @@ def open_pinned(parents, root, rel, directory, create_parents=False, inspect_onl
         try:
             child = os.open(part, flags, dir_fd=fd)
         except FileNotFoundError:
-            if inspect_only:
-                return None
             if not create_parents:
                 raise
             try:
@@ -66,12 +64,10 @@ def run_operation():
     with ExitStack() as parents:
         frames = []
         for i, (root, relative) in enumerate(descriptors):
-            directory = op == 'mkdirp' or (op == 'resolve' and opts.get('directory'))
+            directory = op == 'mkdirp'
             create = op == 'mkdirp' or (opts.get('mkdir') and i == len(descriptors) - 1)
-            allow_link = op in ('remove', 'rename') or (op == 'resolve' and opts.get('action') == 'remove')
-            frames.append(open_pinned(parents, root, relative, directory, create, op == 'resolve', allow_link))
-        if op == 'resolve':
-            return
+            allow_link = op in ('remove', 'rename')
+            frames.append(open_pinned(parents, root, relative, directory, create, allow_link))
         if op == 'mkdirp':
             os.fsync(frames[0][0])
             return
