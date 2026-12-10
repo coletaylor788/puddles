@@ -70,3 +70,19 @@ test('macOS enforces configured reads, writes and nested read-only skills', { sk
   const readonly = createWorkspacePolicy(params);
   assert.notEqual(run(readonly, 'touch marker', []).status, 0);
 });
+
+test('inaccessible tmpfs masks protect nested directories in both the shell and file-tool namespace', { skip: process.platform !== 'darwin' }, t => {
+  const { file, params } = fixture(t);
+  params.cfg.docker.tmpfs = ['/tmp', '/var/tmp', '/run', '/workspace/private:rw,mode=000,uid=0,gid=0'];
+  mkdirSync(file('workspace/private'));
+  writeFileSync(file('workspace/private/input'), 'nested canary');
+  const policy = createWorkspacePolicy(params);
+  assert.throws(() => policy.fileTarget('/workspace/private/input'), /outside/);
+  const spec = policy.shellSpec('cat private/input');
+  const result = spawnSync(spec.argv[0], spec.argv.slice(1), { env: spec.env, cwd: spec.cwd, encoding: 'utf8' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /not permitted|denied/i);
+  assert.equal(result.stdout, '');
+  params.cfg.docker.tmpfs = ['/workspace/private:mode=0777'];
+  assert.throws(() => createWorkspacePolicy(params), /inaccessible tmpfs/);
+});

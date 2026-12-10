@@ -108,7 +108,7 @@ test('stored shell programs use the mount map while OpenClaw paths accept the gu
   const spec = await backend.buildExecSpec({ command: 'sh use-mount.sh', env: { OPENCLAW_MOUNTS_JSON: '{}' } });
   execFileSync(spec.argv[0], spec.argv.slice(1), { env: spec.env, cwd: spec.cwd });
   assert.equal(readFileSync(file('local/output'), 'utf8'), 'mounted bytes');
-  const excluded = setup(t).file('outside');
+  const excluded = file('outside');
   const stored = await backend.buildExecSpec({ command: 'cat /local/input' });
   assert.throws(() => execFileSync(stored.argv[0], stored.argv.slice(1), { env: stored.env, cwd: stored.cwd, stdio: 'pipe' }),
     error => /No such file|not permitted|denied/i.test(error.stderr));
@@ -127,4 +127,23 @@ test('file reads report descriptor provenance and reject spelling aliases on the
   mkdirSync(accounting);
   writeFileSync(join(accounting, 'records'), 'ledger');
   await assert.rejects(fs.readFileWithSource({ filePath: 'accounting/records' }), /stored spelling|not found/i);
+});
+
+test('APFS aliases cannot pin or mutate a differently spelled path', onMac, async t => {
+  const { backend, file } = setup(t);
+  const bridge = backend.createFsBridge();
+  mkdirSync(file('work/Accounting'));
+  writeFileSync(file('work/Accounting/Invoice'), 'original');
+  const alias = 'accounting/Invoice';
+  const conflicting = file('work/' + alias);
+  try { readFileSync(conflicting); } catch (error) {
+    if (error.code === 'ENOENT') return t.skip('Requires a case-insensitive APFS volume');
+    throw error;
+  }
+  for (const filePath of [alias, 'Accounting/invoice']) {
+    await assert.rejects(bridge.resolvePinnedMutationTarget({ filePath, action: 'write' }), /stored spelling/);
+    await assert.rejects(bridge.writeFile({ filePath, pinnedPath: file('work/' + filePath), data: 'changed' }), /stored spelling/);
+    await assert.rejects(bridge.remove({ filePath }), /stored spelling/);
+  }
+  assert.equal(readFileSync(file('work/Accounting/Invoice'), 'utf8'), 'original');
 });

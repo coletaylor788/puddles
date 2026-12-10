@@ -17,4 +17,4 @@ Existing scripts that open a virtual absolute path directly need to use the mapp
 
 ## Development
 
-Run `pnpm --filter puddles-macos-workspace build` and `pnpm --filter puddles-macos-workspace test`. The built plugin includes `dist/plugin.mjs` and its private PTY helper `dist/pty.py`. The confinement regressions require a macOS host that allows a child to install a Seatbelt profile.
+Run `pnpm --filter puddles-macos-workspace build` and `pnpm --filter puddles-macos-workspace test`. The built plugin includes `dist/plugin.mjs` and its private helpers `dist/pty.py` and `dist/mutation.py`. The confinement regressions require a macOS host that allows a child to install a Seatbelt profile.

@@ -1,9 +1,12 @@
-import { basename, dirname, relative } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { relative } from 'node:path';
 import {
   GUEST_FILESYSTEM_PYTHON, GUEST_FILESYSTEM_CREATE_EXISTS_EXIT_CODE,
   GUEST_FILESYSTEM_READ_NOT_FOUND_EXIT_CODE,
 } from '@openclaw/fs-safe/guest';
 
+const pinnedMutation = 'GUEST_PROGRAM = ' + JSON.stringify(GUEST_FILESYSTEM_PYTHON) + '\n' +
+  readFileSync(new URL('./mutation.py', import.meta.url), 'utf8');
 const script = 'exec "$@"';
 // Python's dir_fd opens work on both APFS and case-sensitive volumes. The
 // kernel profile still applies if a path changes while the child is running.
@@ -34,7 +37,13 @@ try:
         info = os.fstat(fd)
         if stat.S_ISREG(info.st_mode) and info.st_nlink != 1:
             raise OSError(errno.EPERM, 'Expected a singly-linked regular file')
-        if action == 'stat':
+        if action == 'readdir':
+            if not stat.S_ISDIR(info.st_mode):
+                raise OSError(errno.ENOTDIR, 'Expected a directory')
+            with os.scandir(fd) as entries:
+                print(json.dumps([{'name': item.name, 'isDirectory': item.is_dir(follow_symlinks=False),
+                                   'isFile': item.is_file(follow_symlinks=False)} for item in entries]))
+        elif action == 'stat':
             print(json.dumps({'type': 'directory' if stat.S_ISDIR(info.st_mode) else 'file',
                               'size': info.st_size, 'mtimeMs': info.st_mtime_ns / 1000000}))
         else:
@@ -65,24 +74,22 @@ export function createFsBridge(policy, interpreter, run) {
     if (p.pinnedPath !== undefined && p.pinnedPath !== t.host) throw new Error('File mutation target changed');
     return t;
   }
-  function entry(t) {
-    if (!t.withinMount) throw new Error('Cannot use a mount root as a file');
-    return [t.mount.path, dirname(t.withinMount), basename(t.withinMount)];
-  }
   function writable(t, subtree = false) {
     if (t.mount.readOnly || !t.withinMount || (subtree && policy.mounts.some(m => m.path.startsWith(t.host + '/')))) {
       throw new Error('Cannot modify the mounted directory or a read-only resource');
     }
     return t;
   }
-  const guest = (p, args, mutation = false, extra = {}) => run({
-    script, args: [interpreter, '-I', '-B', '-c', GUEST_FILESYSTEM_PYTHON, ...args],
-    signal: p.signal, filesystemMutation: mutation, ...extra,
+  const mutation = (p, op, targets, extra = {}) => run({
+    script, args: [interpreter, '-I', '-B', '-c', pinnedMutation, op,
+      JSON.stringify(targets.map(t => [t.mount.path, t.withinMount])),
+      JSON.stringify({ mkdir: p.mkdir !== false, recursive: p.recursive, force: p.force !== false, directory: p.action === 'mkdir' })],
+    filesystemMutation: op !== 'resolve', signal: p.signal, ...extra,
   });
   async function write(p, exclusive) {
     const t = writable(target(p));
     const input = Buffer.isBuffer(p.data) ? p.data : Buffer.from(p.data, p.encoding ?? 'utf8');
-    const result = await guest(p, [exclusive ? 'create' : 'write', ...entry(t), p.mkdir === false ? '0' : '1'], true, { stdin: input, allowFailure: exclusive });
+    const result = await mutation(p, exclusive ? 'create' : 'write', [t], { stdin: input, allowFailure: exclusive });
     if (exclusive && result.code === GUEST_FILESYSTEM_CREATE_EXISTS_EXIT_CODE) return 'exists';
     if (result.code !== 0) throw new Error('Sandbox write failed: ' + result.stderr.toString().trim());
     if (exclusive) return 'created';
@@ -119,6 +126,7 @@ export function createFsBridge(policy, interpreter, run) {
     resolveReadPolicyPath: p => target(p).host,
     async resolvePinnedMutationTarget(p) {
       const t = writable(target(p));
+      await mutation(p, 'resolve', [t]);
       return { policyPath: t.host, pinnedPath: t.host };
     },
     readFileWithSource: read,
@@ -127,27 +135,29 @@ export function createFsBridge(policy, interpreter, run) {
     createFileExclusive: p => write(p, true),
     async readDirectory(p) {
       const t = target(p);
-      return JSON.parse((await guest(p, ['readdir', t.mount.path, t.withinMount])).stdout);
+      const result = await inspect(p, t, 'readdir');
+      if (result === null) throw Object.assign(new Error('Directory not found'), { code: 'ENOENT' });
+      return JSON.parse(result);
     },
     async mkdirp(p) {
       const t = target(p);
       if (!t.withinMount) return;
       writable(t);
-      await guest(p, ['mkdirp', t.mount.path, t.withinMount], true);
+      await mutation(p, 'mkdirp', [t]);
     },
     async remove(p) {
       const t = writable(target(p), true);
-      await guest(p, ['remove', ...entry(t), p.recursive ? '1' : '0', p.force === false ? '0' : '1'], true);
+      await mutation({ ...p, mkdir: false }, 'remove', [t]);
     },
     async rename(p) {
       const from = writable(target({ filePath: p.from, cwd: p.cwd }), true);
       const to = writable(target({ filePath: p.to, cwd: p.cwd }), true);
-      await guest(p, ['rename', ...entry(from), ...entry(to), '1'], true);
+      await mutation(p, 'rename', [from, to]);
     },
     async copyFile(p) {
       const from = target({ filePath: p.sourcePath, cwd: p.cwd });
       const to = writable(target({ ...p, filePath: p.destinationPath }));
-      await guest(p, ['copy', ...entry(from), ...entry(to), p.mkdir === false ? '0' : '1'], true);
+      await mutation(p, 'copy', [from, to]);
     },
     async stat(p) {
       const t = target(p);

@@ -56,6 +56,26 @@ export function createWorkspacePolicy(params, protectedSkills = [], toolchainRoo
       throw new Error('Writable mount lies inside a read-only mount');
     }
   }
+  const maskPaths = [];
+  for (const spec of cfg.docker.tmpfs ?? []) {
+    const [target, options = '', ...extra] = spec.split(':');
+    if (!isAbsolute(target) || extra.length) throw new Error('Unsupported tmpfs mount');
+    // Standard transient Linux paths have no host grant in a native profile.
+    if (['/tmp', '/var/tmp', '/run'].includes(target)) continue;
+    if (!options.split(',').some(option => /^mode=0{1,4}$/.test(option))) {
+      throw new Error('Native sandbox supports only inaccessible tmpfs masks under a mounted directory');
+    }
+    const parent = mounts.filter(m => inside(m.alias, target)).sort((a, b) => b.alias.length - a.alias.length)[0];
+    if (!parent || target === parent.alias) throw new Error('Mask must be inside a configured mount');
+    const mask = join(parent.path, relative(parent.alias, target));
+    if (mounts.some(m => inside(mask, m.path))) throw new Error('Mask conflicts with a configured mount');
+    try {
+      if (realpathSync(mask) !== mask) throw new Error('Mask source must have a canonical physical spelling');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    maskPaths.push(mask);
+  }
   const parameters = new Map();
   function filter(op, path) {
     if (!parameters.has(path)) parameters.set(path, 'PATH_' + parameters.size);
@@ -102,6 +122,12 @@ export function createWorkspacePolicy(params, protectedSkills = [], toolchainRoo
     lines.push('(allow file-read-metadata ' + filter('literal', path) + ')');
     lines.push('(deny file-write-unlink ' + filter('literal', path) + ')');
   }
+  for (const path of maskPaths) {
+    lines.push('(deny file-read* file-write* file-map-executable ' + filter('subpath', path) + ')');
+    for (let cursor = dirname(path); cursor !== '/'; cursor = dirname(cursor)) {
+      lines.push('(deny file-write-unlink ' + filter('literal', cursor) + ')');
+    }
+  }
   const sandboxArgs = [];
   for (const [path, name] of parameters) sandboxArgs.push('-D', name + '=' + path);
   sandboxArgs.push('-p', lines.join('\n'));
@@ -124,7 +150,7 @@ export function createWorkspacePolicy(params, protectedSkills = [], toolchainRoo
     const alias = aliases.find(m => inside(m.alias, normalized));
     const host = alias ? join(alias.path, relative(alias.alias, normalized)) : normalized;
     const mount = hostMounts.find(m => inside(m.path, host));
-    if (!mount) throw new Error('Path outside configured mounts');
+    if (!mount || maskPaths.some(mask => inside(mask, host))) throw new Error('Path outside configured mounts');
     return { host, mount, withinMount: relative(mount.path, host) };
   }
   function resolveWorkdir(path = workspace) {
