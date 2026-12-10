@@ -300,6 +300,7 @@
     {
       "name": "cli-sandbox-handoff",
       "tests": [
+        "src/plugin-sdk/sandbox-dispatch-authority.test.ts",
         "src/agents/cli-runner/prepare-sandbox.test.ts",
         "src/agents/cli-runner/prepare.test.ts",
         "src/gateway/mcp-grant-store.test.ts",
