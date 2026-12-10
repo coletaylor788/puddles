@@ -1,7 +1,7 @@
 # Local projects and one Obsidian vault
 
 Status: In progress
-Issue: Not opened
+Issue: https://github.com/coletaylor788/puddles/issues/405
 Last updated: 2026-12-09
 
 ## Human section
