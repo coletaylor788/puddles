@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { connect } from './test/mcp-client.mjs';
 
 // Use the browser socket from this synthetic profile. Agent tools do not expose
@@ -92,6 +92,8 @@ export async function qualifyNative(runtime, specPath) {
     }
     assert.equal(directHits, 0);
     await assertNativeSandbox(spec);
+    const file = await mcp.call('agent_browser_open', {url:pathToFileURL(specPath).href});
+    assert.ok(file.error || file.result?.isError, 'Local file navigation must be denied');
     await close();
     mkdirSync(env.HOME, { recursive: true, mode: 0o700 });
     execFileSync(process.execPath, [cli,'--json','auth','save','fixture','--url',origin + '/login',
@@ -103,6 +105,7 @@ export async function qualifyNative(runtime, specPath) {
     assert.match(JSON.stringify(await call('eval',{script:'document.body.innerText'})), /Signed in to fixture/);
     const zone = await call('eval', { script:'Intl.DateTimeFormat().resolvedOptions().timeZone' });
     if (spec.timezone) assert.match(JSON.stringify(zone), new RegExp(spec.timezone));
+    assert.ok((await call('snapshot')).content.length);
     assert.ok((await call('screenshot')).content.length);
     assert.ok(readdirSync(spec.downloads).some(name => /^screenshot-.*\.png$/.test(name)), 'Missing screenshot in managed downloads');
     await call('click', {selector:'#file'});

@@ -31,3 +31,31 @@ test('normal requests and encrypted tunnels apply OpenClaw private address polic
   }
   assert.equal(hits,0);
 });
+
+test('HTTP proxy dials the pinned address and rejects a private redirect target', async t=>{
+  let reachedPrivate=0;
+  const privateSite=http.createServer((_req,res)=>{reachedPrivate++;res.end();});
+  privateSite.listen(0,'127.0.0.1');await once(privateSite,'listening');t.after(()=>privateSite.close());
+  const redirect='http://127.0.0.1:'+privateSite.address().port+'/private';
+  const site=http.createServer((_req,res)=>{res.writeHead(302,{location:redirect});res.end();});
+  site.listen(0,'127.0.0.1');await once(site,'listening');t.after(()=>site.close());
+  // Redirect a public-address dial to the disposable HTTP server at transport
+  // level. The production resolver and the address it hands to HTTP stay visible.
+  const realRequest=http.request;
+  let publicDials=0;
+  t.mock.method(http,'request',function(options,...rest){
+    if(options.host==='8.8.8.8'){publicDials++;return realRequest({...options,host:'127.0.0.1',port:site.address().port},...rest);}
+    return realRequest(options,...rest);
+  });
+  const proxy=await startBrowserProxy(host=>resolvePinnedHostnameWithPolicy(host, {lookupFn:async name=>
+    [{address:name==='public.example.org'?'8.8.8.8':name,family:4}]}));
+  t.after(()=>proxy.close());
+  const port=new URL(proxy.url).port;
+  const get=path=>new Promise((ok,fail)=>{
+    http.get({host:'127.0.0.1',port,path},res=>{res.resume();ok(res);}).on('error',fail);
+  });
+  const first=await get('http://public.example.org/test');
+  assert.equal(first.statusCode,302);assert.equal(first.headers.location,redirect);
+  assert.equal((await get(first.headers.location)).statusCode,403);
+  assert.equal(publicDials,1);assert.equal(reachedPrivate,0);
+});
