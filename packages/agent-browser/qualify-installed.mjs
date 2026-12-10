@@ -7,7 +7,7 @@ import { ensureBrowser, stopBrowser, containerName } from './launch.mjs';
 import { connect } from './test/mcp-client.mjs';
 import { qualifyRecreatedState } from './test/recreated-state.mjs';
 // Required installed acceptance. Never points at a real profile or saved login.
-const [runtime, specPathInput, scratch, disposableRoot] = process.argv.slice(2);
+const [runtime, specPathInput, scratch, disposableRoot, householdPath] = process.argv.slice(2);
 assert.ok(runtime && specPathInput && scratch && disposableRoot, 'Usage: qualify-installed.mjs PACKAGED_BROWSER TRUSTED_SPEC SCRATCH DISPOSABLE_ROOT');
 const spec=JSON.parse(readFileSync(specPathInput,'utf8'));
 for(const path of [spec.stateDir,spec.profile,spec.downloads]) {
@@ -17,6 +17,15 @@ for(const path of [spec.stateDir,spec.profile,spec.downloads]) {
 if (spec.version === 2) {
  const { qualifyNative } = await import('./qualify-native.mjs');
  await qualifyNative(runtime, specPathInput);
+ if (householdPath) {
+   const other = JSON.parse(readFileSync(householdPath, 'utf8'));
+   for (const path of [householdPath,other.stateDir,other.profile,other.downloads]) {
+     const child=relative(disposableRoot,path);
+     assert.ok(child && !child.startsWith('..') && !isAbsolute(child),'Household qualification requires disposable state');
+   }
+   const { verifySeparateControllers } = await import('./test/separate-controllers.mjs');
+   await verifySeparateControllers(runtime, [specPathInput,householdPath]);
+ }
  console.log('PASS native browser qualification');
  process.exit(0);
 }

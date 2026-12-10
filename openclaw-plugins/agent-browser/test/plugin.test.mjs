@@ -114,3 +114,28 @@ test('browser host controls and local file URLs are unavailable to tool callers'
     assert.throws(()=>checkBrowserArguments(exposed,{url}),/HTTP or HTTPS/);
   checkBrowserArguments(exposed,{url:'https://example.org/'});
 });
+
+test('each trusted agent gets a separate controller even with the same named login', async () => {
+  const cfg = { ...config, args: ['/trusted/launcher', '/personal/config.json'],
+    additionalAgents: { household: '/household/config.json' } };
+  const clients = [], closed = [];
+  const registry = register(async settings => {
+    clients.push(settings.args[1]);
+    return {
+      async callTool() { return { content: [{ type: 'text', text: settings.args[1] }] }; },
+      async close() { closed.push(settings.args[1]); },
+    };
+  }, {}, cfg);
+  const factory = registry.factories[0];
+  const personal = factory({ agentId: 'browser-agent' }), household = factory({ agentId: 'household' });
+  assert.equal(factory({ agentId: 'unconfigured' }), null);
+  const calls = await Promise.all([personal.execute('p', {}), household.execute('h', {}), household.execute('h2', {})]);
+  assert.deepEqual(calls.map(result => result.content[0].text), ['/personal/config.json','/household/config.json','/household/config.json']);
+  assert.deepEqual(clients.sort(), ['/household/config.json', '/personal/config.json']);
+  await assert.rejects(household.execute('redirect', { agentId:'browser-agent' }), /Unsupported browser argument/);
+  await registry.service.stop();
+  assert.deepEqual(closed.sort(), clients);
+  for (const spec of ['/personal/other.json', '/personal/child/config.json']) {
+    assert.throws(() => register(undefined, {}, { ...cfg, additionalAgents: { household: spec } }), /disjoint/);
+  }
+});

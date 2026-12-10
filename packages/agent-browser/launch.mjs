@@ -165,8 +165,15 @@ export function stopService(spec, execute = execFileSync) {
   }
   stopBrowser(spec);
 }
-export async function launch(specPath) {
+export function readBrowserSpec(specPath) {
   const spec = validateSpec(JSON.parse(readFileSync(specPath, 'utf8')));
+  if (spec.version === 2 && (realpathSync(specPath) !== specPath || dirname(specPath) !== spec.stateDir)) {
+    throw new Error('Native browser state must belong to its own specification directory');
+  }
+  return spec;
+}
+export async function launch(specPath) {
+  const spec = readBrowserSpec(specPath);
   if (spec.version === 2) return launchNative(spec);
   const browser = await ensureBrowser(spec);
   const home = join(spec.stateDir, 'home'), sockets = join(spec.stateDir, 'sockets');
@@ -192,7 +199,7 @@ export async function launch(specPath) {
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   try {
-    if (process.argv[2] === 'stop' && process.argv.length === 4) await stopService(JSON.parse(readFileSync(process.argv[3], 'utf8')));
+    if (process.argv[2] === 'stop' && process.argv.length === 4) await stopService(readBrowserSpec(process.argv[3]));
     else if (process.argv.length === 3) await launch(process.argv[2]);
     else throw new Error('Usage: launch.mjs [stop] /absolute/trusted-browser.json');
   } catch (error) { console.error(error.message); process.exitCode = 1; }

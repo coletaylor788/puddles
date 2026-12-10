@@ -6,6 +6,10 @@ through CDP. Chrome uses its normal renderer sandbox and a dedicated user-data
 directory. Set `headless: false` to let the owner use that window for sign-in or
 MFA. The launch specification accepts an optional IANA time zone.
 
+## Multiple browser agents
+
+Keep the primary browser’s existing configuration. To give another role its own browser, set `additionalAgents` in the same plugin configuration. For example, `{"research-team":"/srv/browser/team/config.json"}` uses the existing launcher with a second trusted specification. Each specification lives in a separate control directory. The Gateway selects it from the tool caller’s agent ID. Each role has its own Vercel controller, vault, Chrome profile, sockets and downloads. Grant that role access only to its own downloads. Starting both browsers requires no separate Chrome installation.
+
 ## State and owner access
 
 The version 2 specification names an absolute `stateDir`, the Chrome

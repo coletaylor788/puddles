@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const linuxTools = fileURLToPath(new URL('../sandbox-tools/', import.meta.url));
+const checksum = file => createHash('sha256').update(readFileSync(file)).digest('hex');
+
+export function buildNativeSandboxTools({ output, node, sandboxArchive, archiveSha256 }) {
+  assert.equal(process.platform + '-' + process.arch, 'darwin-arm64');
+  assert.equal(checksum(node), '6bd6a7170425df3bd684be028f04294503abbc40f5508e34e87b2606f1405534', 'Expected the pinned Darwin arm64 Node 26.1.0');
+  assert.equal(checksum(sandboxArchive), archiveSha256, 'Sandbox image archive identity changed');
+  mkdirSync(output);
+  const bin = join(output, 'bin'), runtime = join(output, 'runtime');
+  mkdirSync(bin); mkdirSync(runtime);
+  cpSync(node, join(bin, 'node'));
+  for (const file of ['package-lock.json','package.json','register.mjs']) cpSync(join(linuxTools, 'runtime', file), join(runtime, file));
+  const npm = resolve(dirname(node), '../lib/node_modules/npm/bin/npm-cli.js');
+  execFileSync(node, [npm, 'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: runtime, timeout: 180000, stdio: 'inherit' });
+  execFileSync('python3', [fileURLToPath(new URL('./wasm.py', import.meta.url)), sandboxArchive,
+    join(runtime, 'node_modules/@steipete/ffmpeg-wasm-local')], { timeout: 120000 });
+  cpSync(join(linuxTools,'bin/image.mjs'), join(bin,'image.mjs'));
+  const wrappers = {
+    clawpdf: '"$root/timeout.mjs" "$root/runtime/node_modules/clawpdf/dist/cli.js"',
+    'sandbox-image': '"$root/timeout.mjs" "$root/bin/image.mjs"',
+    'ffmpeg-wasm': '"$root/timeout.mjs" "$root/runtime/node_modules/@steipete/ffmpeg-wasm-local/lib/src/cli.js"',
+    'ffprobe-wasm': '"$root/timeout.mjs" "$root/runtime/node_modules/@steipete/ffmpeg-wasm-local/lib/src/ffprobe-cli.js"',
+    'sandbox-node': '--import "$root/runtime/register.mjs"',
+    'sandbox-tsx': '--import "$root/runtime/node_modules/tsx/dist/loader.mjs" --import "$root/runtime/register.mjs"',
+  };
+  for (const [name,args] of Object.entries(wrappers)) {
+    writeFileSync(join(bin,name), '#!/bin/sh\nroot="$(dirname "$0")/.."\nexec "$root/bin/node" ' + args + ' "$@"\n', {mode:0o755});
+  }
+  cpSync(fileURLToPath(new URL('./timeout.mjs', import.meta.url)), join(output,'timeout.mjs'));
+  writeFileSync(join(output,'manifest.json'), JSON.stringify({version:1,nodeSha256:checksum(node),archiveSha256})+'\n');
+}
