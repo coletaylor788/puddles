@@ -2,7 +2,7 @@
 
 Status: Proposed
 Issue: Not opened; proposal under review
-Last updated: 2026-12-02
+Last updated: 2026-12-09
 
 ## Human section
 
@@ -11,15 +11,16 @@ Last updated: 2026-12-02
 Keep project knowledge as ordinary files that Puddles can read, grep, edit and
 script. Open the main workspace root as one Obsidian vault for the owner's
 browsing, editing and access across devices. Move project material out of
-`memory/` into `projects/`. Linear holds actionable work and its current status.
+`memory/` into nested personal `projects/` folders or shared
+`household/projects/` folders. Linear holds actionable work and current status.
 
 ```mermaid
 flowchart TB
     subgraph V["One Obsidian vault at the workspace root"]
-        P["projects/garden/"]
-        D["projects/garden/plan.md<br/>Planting plan and research"]
-        R["projects/recipes/"]
-        C["projects/recipes/pasta.md<br/>Ingredients and method"]
+        P["household/projects/home/garden/"]
+        D["household/projects/home/garden/plan.md<br/>Planting plan and research"]
+        R["household/projects/food/recipes/"]
+        C["household/projects/food/recipes/pasta.md<br/>Ingredients and method"]
         M["memory/<date>.md and MEMORY.md<br/>Personal memory"]
         P -->|contains| D
         R -->|contains| C
@@ -38,7 +39,7 @@ flowchart TB
 | Information | Authoritative home | How Puddles uses it |
 |---|---|---|
 | Personal preferences, people, habits, durable facts and lessons | Native memory: `USER.md`, `MEMORY.md`, dated `memory/` notes | Native recall and dreaming |
-| Project briefs, research, decisions, recipes, asset records and trip plans | `projects/<project>/` | Direct file reads, `rg`, scripts and edits |
+| Project briefs, research, decisions, recipes, asset records and trip plans | `projects/<group>/<project>/` or `household/projects/<group>/<project>/` | Direct file reads, `rg`, scripts and edits |
 | Task scope, current status, priority, next action, waiting reason and next review | Linear | Current issue queries, updates and heartbeat pickup |
 | Project navigation | Folders, filenames and links | Obsidian file explorer/search and direct file tools |
 | Access across devices | Obsidian opening synchronized copies of the same root vault | Owner reads and edits the same files Puddles uses |
@@ -54,37 +55,62 @@ Current task status comes from Linear, not a remembered or copied checkpoint.
 
 #### One vault, separate folders
 
+A folder wireframe shows the two scopes within the same vault:
+
 ```text
-workspace/                      # the only vault root
-  .obsidian/                    # root vault settings
-  USER.md
-  MEMORY.md
-  memory/                       # native dated memories and generated memory
-  projects/
-    garden/
-      README.md                 # optional overview
-      plan.md
-      attachments/
-    recipes/
-      pasta.md
-  skills/
-  skill-context/
+workspace/
+├── .obsidian/
+├── USER.md
+├── MEMORY.md
+├── memory/
+├── projects/                       # personal
+│   ├── travel/
+│   │   ├── japan/
+│   │   │   └── 2027/
+│   │   │       ├── itinerary.md
+│   │   │       └── attachments/
+│   │   └── vegas/
+│   │       └── 2026/
+│   └── work/
+│       └── career/
+├── household/
+│   ├── projects/                   # shared household knowledge
+│   │   ├── home/
+│   │   │   ├── garden/
+│   │   │   │   └── plan.md
+│   │   │   └── fence/
+│   │   └── food/
+│   │       ├── recipes/
+│   │       └── meal-planning/
+│   └── …                           # existing household files, unchanged
+├── skills/
+└── skill-context/
 ```
 
-Use one folder per distinct activity, effort or coherent reference collection.
-Sailing, Skiing, Fence and Garden each have their own folder. A document or task
-step alone does not need a separate project. Use descriptive lowercase folder
-names separated by hyphens and add subfolders only when useful.
+Use grouping folders such as travel, home and food, then a folder per distinct
+activity, effort or coherent reference collection. Add a level when useful,
+such as destination followed by trip year. Keep small projects shallow.
+These are ordinary folders, not category/type fields or a fixed metadata schema.
 
-Every project document and attachment belongs beneath its project folder.
-Keep one canonical copy and link to it from other documents where useful.
-A README.md can explain a large folder, but is optional. No required category,
-type, frontmatter, project ID, metadata schema or Bases view.
+Every document and attachment has one canonical home. Use descriptive lowercase
+names separated by hyphens. An overview README.md is optional. References use the
+full vault-relative path, including household/ where applicable. Moves require
+repairing affected references, including those in Linear.
 
-Use vault-relative paths for portable references. Repair affected references
-when moving files, including references held by Linear. Project folders hold
-knowledge; their existence or contents do not create tasks or drive task status.
-Linear is the entry point for commitments, execution and progress.
+Personal work stays under projects/. Shared material belongs under
+household/projects/, within the existing household workspace scope. Before
+moving a personal document there, review its contents and separate private
+details. Do not duplicate projects across scopes. The household folder grants no
+access to personal files, memory or the owner's Linear team. Household file work
+uses its existing scoped tools; main owns the proposed Linear integration.
+
+Both trees remain part of the one owner vault. No nested household vault is
+created. Household memory and operational files retain their existing homes.
+Project files in either tree stay outside native memory indexing.
+
+Linear drives commitments, execution and progress. Folder groups, project
+folders and document edits do not create Linear projects or tasks. Linear
+issues reference the supporting files they need.
 
 #### Native memory stays native
 
@@ -93,7 +119,8 @@ and lessons in native memory. Preserve historical daily notes, generated
 dreaming files, existing recall and the memory-derived wiki. A daily note can
 remember a project event and link to its source. It is not a copy of the plan.
 
-Do not add `projects/` or the entire vault root to native memory indexing.
+Do not add either project tree or the whole vault to either agent's native
+memory indexing.
 Moving the Obsidian root must not broaden the agent's memory or household
 access. Puddles explicitly searches project files for project questions and
 uses native memory search for personal recall.
@@ -127,9 +154,11 @@ file-sync transport still gives the owner Obsidian access to the same vault.
 
 Configure folder and file-type exclusions before widening the vault root.
 Keep credentials, action journals, runtime databases, generated caches,
-recovery copies and nested other-agent workspaces out of owner-device sync.
-Keep personal memory, projects and intended attachments available. Obsidian
-view filters do not enforce sync exclusions or agent access.
+recovery copies and other agents' private/runtime folders out of owner-device
+sync. Include selected household/projects/ content alongside personal projects
+and memory. Exclude household siblings individually rather than excluding the
+entire household/ parent. Owner sync does not share the whole vault with
+household users. Obsidian view filters do not enforce sync exclusions or agent access.
 [Selective sync](https://obsidian.md/help/sync/settings)
 
 Owner edits and agent edits can conflict. Preserve conflict copies for review;
@@ -176,13 +205,13 @@ and pending queries come from Linear without scanning project folders.
 #### How Linear and Obsidian connect
 
 The default is a one-way, soft integration: Linear tasks and Linear projects
-reference supporting files under projects/. Linear drives work and progress.
+reference supporting files in either project tree. Linear drives work and progress.
 The files hold plans, research, decisions and records. They need no backlinks
 to Linear, task lists, issue IDs or mirrored status. Creating or editing a note
 does not create or update a task.
 
 Store a readable vault-relative reference such as
-projects/garden/plan.md in the Linear issue. Puddles resolves it against the
+household/projects/home/garden/plan.md in the Linear issue. Puddles resolves it against the
 configured workspace root. Add an Obsidian deep link as a convenience only after
 verifying it in the owner's Linear clients. Obsidian supports
 obsidian://open with encoded vault and file parameters; the receiving device
@@ -205,6 +234,28 @@ These are documented plugin capabilities, not tested compatibility or reliabilit
 Do not install a plugin, add task mirroring or build a link relay for this
 proposal. Qualify a stronger integration separately only if a concrete need
 emerges beyond Linear referencing local files.
+
+#### Preserve Tasks logic, replace its storage
+
+Migrate the existing Markdown task tracking to Linear. Keep the existing Tasks
+logic in AGENTS, HEARTBEAT and skills: capture, prioritization, pickup, waiting,
+pausing, follow-up, retries, reply correlation and completion checks. Change
+their task reads, searches and writes to use Linear issues and checkpoints.
+This is a backing-store replacement, not a new task workflow.
+
+Inventory the current .md task records and the maintained instructions that
+read or update them before implementation. Map each active task's identity,
+scope, state, next action, waiting reason, next review and confirmed outcomes
+to Linear without changing its meaning. Preserve relevant history and links.
+The proposed Linear status names are a representation to reconcile with the
+existing logic, not permission to redesign that logic.
+
+Verify equivalent behavior using the same task scenarios, then switch all
+task readers and writers together. Stop updating the old Markdown tracker;
+retain it only as migration/recovery history under existing retention rules.
+Do not run two active backlogs. Preserve existing operational claims and action
+receipts, and keep personal reminder alerts and shared shopping lists on their
+existing paths.
 
 #### Linear task tracking
 
@@ -247,7 +298,7 @@ content and task comments do not grant new authority for unrelated actions.
 
 | Skill | When used | Owns |
 |---|---|---|
-| `project-workspace` | Find, read, create or update plans, research, recipes and references | Folder selection, descriptive names, direct file search/edit, attachments and reference maintenance |
+| `project-workspace` | Find, read, create or update plans, research, recipes and references | Personal/shared placement, nested folders, names, direct file tools, attachments and references |
 | `linear-tasks` | Capture, prioritize, resume, update or report commitments; heartbeat and pending queries | Workflow, issue checkpoints, file references, current queries, claims, retries, replies and Linear views |
 
 Keep personal service IDs in private bindings and credentials in their existing
@@ -256,7 +307,8 @@ Proposed main `AGENTS.md` entries:
 
 ```markdown
 - For project knowledge, use skills/project-workspace/SKILL.md. Work directly
-  in projects/ with file tools, rg and scripts. Follow its project placement,
+  in projects/ for personal content and household/projects/ for shared content.
+  Use file tools, rg and scripts. Follow its nested folder placement,
   naming and reference conventions. Personal context remains native memory.
 - For actionable work and current status, use skills/linear-tasks/SKILL.md,
   including heartbeat pickup and "what's pending?". Follow its workflow and
@@ -265,7 +317,8 @@ Proposed main `AGENTS.md` entries:
   Personal alerts, shopping lists and calendar events retain their existing routes.
 ```
 
-Replace contradictory routing and the competing task-handling workflow.
+Replace obsolete Markdown storage references while preserving the existing
+AGENTS and skill task logic.
 Heartbeat and consolidation use the same skills. Validate touched files and
 issues before and after writes. Use existing maintenance for bounded checks
 of misplaced documents, broken references and Linear view definitions.
@@ -276,12 +329,14 @@ or project service is needed.
 
 1. Refresh the main inventory and classify source documents individually.
    Keep personal memory and skill-owned state in their proper locations.
-2. Prepare project folders and document destinations in a dry run. Record original
-   paths, destination paths, content digests and links in a private manifest.
+2. Prepare nested folders and personal/shared destinations in a dry run.
+   Review content before moving personal material into household/projects/. Record
+   original paths, destination paths, content digests and links in a private manifest.
 3. Pilot ordinary documents and attachments. Verify grep/script access and
    Obsidian navigation, then establish the root vault and validate owner-device sync.
-4. Reconcile live Tasks reminders and full task histories before importing
-   Linear issues. Preserve closed status and confirmed actions.
+4. Migrate the current Markdown task records and full histories into Linear.
+   Reconcile any legacy Tasks reminders as well. Preserve closed status and
+   confirmed actions; verify equivalent behavior before switching all task I/O.
 5. Move verified project records out of memory and repair links. Update main
    routing, skills, heartbeat and consolidation together. Verify supported
    memory index removal and wiki citations without broadening indexing scope.
@@ -302,6 +357,8 @@ for owner access and Linear for tasks. This authorizes revising the proposal.
 Implementation, account connection, file moves and runtime changes remain
 unapproved.
 
+The December 9 revision adds nested personal/shared folders and a wireframe,
+and preserves existing task logic while replacing Markdown tracking with Linear.
 The design uses folders without category/type metadata, one-way Linear references,
 two skills and cross-project Linear views. Sync transport/device acceptance and the installed Linear
 integration require qualification. No live files or tasks have been migrated.
@@ -317,8 +374,12 @@ settings changed.
 
 ### Scope and acceptance criteria
 
+- Existing AGENTS/skill task behavior is preserved with Linear replacing .md
+  tracking. One active task store after cutover, with equivalent behavior proven.
+
 - One Obsidian vault rooted at main's workspace; no second vault for projects or memory.
-- Project knowledge is directly readable and editable on disk under projects/.
+- Project knowledge is directly readable and editable in nested personal projects/
+  and shared household/projects/ folders.
 - Native memory, dreaming and existing access scopes remain intact; root-vault
   setup does not add projects or other-agent data to memory indexing.
 - Linear owns task status and follow-up; existing reminders/calendar routes remain.
@@ -326,7 +387,8 @@ settings changed.
   entries and Linear views agree; no required project schema or Bases views.
 - Linear references supporting files; project files need no task backlinks or
   status mirror. Task creation and progress remain in Linear.
-- Owner-device sync preserves edits and excludes runtime state and other agents;
+- Owner-device sync preserves edits, includes selected household project files,
+  and excludes runtime state and other agents' private files;
   one transport, tested attachments, links and conflict behavior.
 - Migration preserves history, confirmed actions, content and recovery evidence.
 
@@ -347,6 +409,10 @@ behavior against the implementation candidate before release.
 
 ### Implementation
 
+Inventory existing Markdown task files and their AGENTS/skill readers and
+writers. Map records to Linear, preserve semantics and history, verify parity,
+then change all readers/writers together. Retire active .md task tracking.
+
 After approval, author both skills and issue templates in maintained sources.
 Prepare the project migration and root vault configuration with recording
 fixtures. Qualify Linear auth, pagination, issue updates, workflow IDs and file
@@ -360,6 +426,10 @@ configuration, memory paths and owner-device references consistent if relocation
 is required. Do not directly edit generated live skill mirrors.
 
 ### Validation
+
+Future task validation compares existing and Linear-backed capture, pickup,
+waiting, paused work, replies, retries and completion using equivalent fixtures.
+Verify that no task instruction still writes an active Markdown backlog.
 
 Documentation checks cover links, formatting, file mappings and consistency
 between Human/Agent sections. No runtime CI or application build for this draft.
@@ -391,6 +461,10 @@ recovery rules.
 - 2026-12-02: Removed project taxonomy/schema and Bases requirements. Linear
   references local files without required backlinks. Reviewed community plugin
   options; no plugin or native click-through was qualified.
+
+- 2026-12-09: Added nested groups, household/projects/ and a folder wireframe.
+  Linear replaces Markdown task storage while preserving existing AGENTS and
+  skill logic. No file migration, sharing change or runtime change performed.
 
 ### Checklist
 
