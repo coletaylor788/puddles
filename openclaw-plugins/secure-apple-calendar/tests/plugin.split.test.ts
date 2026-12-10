@@ -427,7 +427,7 @@ describe("secure-apple-calendar plugin: per-agent factory dispatch", () => {
     await expect(tool.execute("c1", { action: "create", calendar: "Studio A", title: "studio reservation" })).resolves.toMatchObject({ details: { isError: false } });
   });
 
-  it("rejects missing and out-of-profile direct and batch targets before the bridge", async () => {
+  it("rejects missing create and out-of-profile explicit and batch targets before the bridge", async () => {
     const root = mkdtempSync(join(tmpdir(), "calendar-profile-")), host = join(root, "host"); mkdirSync(host);
     writeFileSync(join(host, "config.json"), JSON.stringify({ calendars: { enabled: true, mode: "allowlist", items: ["CAL-A", "CAL-B"] },
       reminders: { enabled: false, mode: "all", items: [] }, contacts: { enabled: false, mode: "all", items: [] },
@@ -441,8 +441,7 @@ describe("secure-apple-calendar plugin: per-agent factory dispatch", () => {
     secureAppleCalendarPlugin.register(api);
     const read = factories[0]({ agentId: "shared" }) as AnyAgentTool;
     const write = factories[1]({ agentId: "shared" }) as AnyAgentTool;
-    await expect(read.execute("r1", { action: "get", id: "PRIVATE-EVENT" })).rejects.toThrow(/explicit calendar/);
-    await expect(read.execute("r2", { action: "get", id: "PRIVATE-EVENT", calendar: "CAL-PRIVATE" })).rejects.toThrow(/outside/);
+    await expect(read.execute("r1", { action: "get", id: "PRIVATE-EVENT", calendar: "CAL-PRIVATE" })).rejects.toThrow(/outside/);
     await expect(write.execute("w1", { action: "create", title: "missing" })).rejects.toThrow(/explicit calendar/);
     await expect(write.execute("w2", { action: "update", id: "PRIVATE-EVENT", calendar: "CAL-PRIVATE" })).rejects.toThrow(/outside/);
     await expect(write.execute("w3", { action: "batch_create", events: [{ title: "one", calendar: "CAL-A" }, { title: "two" }] })).rejects.toThrow(/event 1/);

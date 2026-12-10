@@ -381,7 +381,8 @@ function enforceProfileTarget(
       throw new Error(`[secure-apple-calendar] calendar target is outside the host profile for agent=${agentId}`);
     }
   };
-  if (["create", "update", "delete"].includes(action) || action === "get") {
+  if (action === "create") requireTarget(args.calendar, action);
+  if (["get", "update", "delete"].includes(action) && args.calendar !== undefined) {
     requireTarget(args.calendar, action);
   }
   if (action === "batch_create") {
