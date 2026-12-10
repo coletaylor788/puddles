@@ -21,7 +21,11 @@ export function buildNativeSandboxTools({ output, node, sandboxArchive, archiveS
   execFileSync(node, [npm, 'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: runtime, timeout: 180000, stdio: 'inherit' });
   execFileSync('python3', [fileURLToPath(new URL('./wasm.py', import.meta.url)), sandboxArchive,
     join(runtime, 'node_modules/@steipete/ffmpeg-wasm-local')], { timeout: 120000 });
-  cpSync(join(linuxTools,'bin/image.mjs'), join(bin,'image.mjs'));
+  const codecs = join(output, 'codecs');
+  cpSync(fileURLToPath(new URL('./codecs', import.meta.url)), codecs, {recursive:true});
+  execFileSync(node, [npm, 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: codecs, timeout: 180000, stdio: 'inherit' });
+  cpSync(join(linuxTools,'bin/image.mjs'), join(bin,'image-common.mjs'));
+  cpSync(fileURLToPath(new URL('./image.mjs', import.meta.url)), join(bin,'image.mjs'));
   const wrappers = {
     clawpdf: '"$root/timeout.mjs" "$root/runtime/node_modules/clawpdf/dist/cli.js"',
     'sandbox-image': '"$root/timeout.mjs" "$root/bin/image.mjs"',
