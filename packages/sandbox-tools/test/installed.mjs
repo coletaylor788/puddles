@@ -45,6 +45,9 @@ try {
   oversized.writeUInt32BE(crc32(oversized.subarray(12, 29)), 29);
   writeFileSync(join(cwd, 'oversized.png'), oversized);
   assert.throws(() => run('sandbox-image', ['encode', 'oversized.png', 'oversized-out.png', '--format', 'png']), /pixel|limit/i);
+  assert.match(run('sandbox-image', ['encode', '--help']), /sandbox-image encode/);
+  run('sandbox-image', ['--format', 'png', 'encode', 'source.avif', 'flag-first.png']);
+  assert.equal(JSON.parse(run('sandbox-image', ['probe', 'flag-first.png'])).width, 64);
   run('sandbox-image', ['encode', 'source.png', 'opaque.jpg', '--format', 'jpeg', '--quality', '80']);
   fail('sandbox-image', ['encode', 'source.png', 'opaque.jpg', '--format', 'jpeg']);
   fail('sandbox-image', ['encode', 'source.png', 'bad.png', '--format', 'png', '--max-side', '-1']);
