@@ -6,6 +6,9 @@ import type {
   OpenClawPluginApi,
 } from "openclaw/plugin-sdk/core";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 /**
  * End-to-end style test that exercises the plugin's `register()` against
@@ -357,5 +360,92 @@ describe("secure-apple-calendar plugin: per-agent factory dispatch", () => {
     // One spawn shared across both agents, no APPLE_PIM_CONFIG_DIR set.
     expect(seen).toHaveLength(1);
     expect(seen[0]?.APPLE_PIM_CONFIG_DIR).toBeUndefined();
+  });
+
+  it("uses a matching host profile and ignores a wider workspace profile", async () => {
+    const root = mkdtempSync(join(tmpdir(), "calendar-profile-"));
+    const host = join(root, "host"), workspace = join(root, "workspace/apple-pim");
+    mkdirSync(host, { recursive: true }); mkdirSync(workspace, { recursive: true });
+    writeFileSync(join(host, "config.json"), JSON.stringify({
+      calendars: { enabled: true, mode: "allowlist", items: ["Studio A", "Studio B"] },
+      reminders: { enabled: false, mode: "all", items: [] }, contacts: { enabled: false, mode: "all", items: [] },
+      mail: { enabled: false }, default_calendar: "Studio A",
+    }));
+    writeFileSync(join(workspace, "config.json"), JSON.stringify({ calendars: { enabled: true, mode: "all", items: [] } }));
+    const { connectMcpBridge } = await import("../src/mcp-bridge.js");
+    const seen: Array<Record<string, string> | undefined> = [];
+    (connectMcpBridge as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (opts: { env?: Record<string, string> }) => {
+      seen.push(opts.env); return { callTool: async () => ({ content: [{ type: "text", text: "ok" }] }), close: async () => {} };
+    });
+    const { api, factories } = makeFactoryStubApi({ applePimMcpCommand: "node", applePimMcpArgs: ["/dev/null"],
+      llmProvider: "test-stub-llm-provider", auditLogPath: join(root, "audit.jsonl"),
+      agentProfiles: { household: { configDir: host, calendars: ["Studio A", "Studio B"], defaultCalendar: "Studio A" } } });
+    secureAppleCalendarPlugin.register(api);
+    const tool = factories[0]({ workspaceDir: join(root, "workspace"), agentId: "household" }) as AnyAgentTool;
+    await tool.execute("c1", { action: "list" });
+    expect(seen[0]?.APPLE_PIM_CONFIG_DIR).toBe(host);
+  });
+
+  it.each(["missing", "malformed", "stale"])("fails closed for a %s required host profile", async state => {
+    const root = mkdtempSync(join(tmpdir(), "calendar-profile-")), host = join(root, "host"); mkdirSync(host);
+    if (state === "malformed") writeFileSync(join(host, "config.json"), "{");
+    if (state === "stale") writeFileSync(join(host, "config.json"), JSON.stringify({ calendars: { enabled: true, mode: "allowlist", items: ["Local Desk"] } }));
+    const { api, factories } = makeFactoryStubApi({ applePimMcpCommand: "node", applePimMcpArgs: ["/dev/null"],
+      llmProvider: "test-stub-llm-provider", auditLogPath: join(root, "audit.jsonl"),
+      agentProfiles: { household: { configDir: host, calendars: ["Studio A"], defaultCalendar: "Studio A" } } });
+    secureAppleCalendarPlugin.register(api);
+    const tool = factories[0]({ agentId: "household" }) as AnyAgentTool;
+    await expect(tool.execute("c1", { action: "list" })).rejects.toThrow(/profile/);
+  });
+
+  it("enforces read-only host profiles independently of tool exposure", async () => {
+    const root = mkdtempSync(join(tmpdir(), "calendar-profile-")), host = join(root, "host"); mkdirSync(host);
+    writeFileSync(join(host, "config.json"), JSON.stringify({ calendars: { enabled: true, mode: "all", items: [] },
+      reminders: { enabled: false, mode: "all", items: [] }, contacts: { enabled: false, mode: "all", items: [] }, mail: { enabled: false } }));
+    const { api, factories } = makeFactoryStubApi({ applePimMcpCommand: "node", applePimMcpArgs: ["/dev/null"],
+      llmProvider: "test-stub-llm-provider", auditLogPath: join(root, "audit.jsonl"),
+      agentProfiles: { reader: { configDir: host, mode: "all", calendars: [], readOnly: true } } });
+    secureAppleCalendarPlugin.register(api);
+    const tool = factories[1]({ agentId: "reader" }) as AnyAgentTool;
+    await expect(tool.execute("c1", { action: "create", title: "blocked" })).rejects.toThrow(/writes are disabled/);
+  });
+
+  it("accepts a writable mode=all Main profile with an explicit default", async () => {
+    const root = mkdtempSync(join(tmpdir(), "calendar-profile-")), host = join(root, "host"); mkdirSync(host);
+    writeFileSync(join(host, "config.json"), JSON.stringify({ calendars: { enabled: true, mode: "all", items: [] },
+      reminders: { enabled: false, mode: "all", items: [] }, contacts: { enabled: false, mode: "all", items: [] },
+      mail: { enabled: false }, default_calendar: "Local Desk" }));
+    const { connectMcpBridge } = await import("../src/mcp-bridge.js");
+    (connectMcpBridge as unknown as ReturnType<typeof vi.fn>).mockImplementation(async () => ({
+      callTool: async () => ({ content: [{ type: "text", text: "created" }] }), close: async () => {},
+    }));
+    const { api, factories } = makeFactoryStubApi({ applePimMcpCommand: "node", applePimMcpArgs: ["/dev/null"],
+      llmProvider: "test-stub-llm-provider", auditLogPath: join(root, "audit.jsonl"),
+      agentProfiles: { main: { configDir: host, mode: "all", calendars: [], defaultCalendar: "Local Desk" } } });
+    secureAppleCalendarPlugin.register(api);
+    const tool = factories[1]({ agentId: "main" }) as AnyAgentTool;
+    await expect(tool.execute("c1", { action: "create", calendar: "Studio A", title: "studio reservation" })).resolves.toMatchObject({ details: { isError: false } });
+  });
+
+  it("rejects missing and out-of-profile direct and batch targets before the bridge", async () => {
+    const root = mkdtempSync(join(tmpdir(), "calendar-profile-")), host = join(root, "host"); mkdirSync(host);
+    writeFileSync(join(host, "config.json"), JSON.stringify({ calendars: { enabled: true, mode: "allowlist", items: ["CAL-A", "CAL-B"] },
+      reminders: { enabled: false, mode: "all", items: [] }, contacts: { enabled: false, mode: "all", items: [] },
+      mail: { enabled: false }, default_calendar: "CAL-A" }));
+    const { connectMcpBridge } = await import("../src/mcp-bridge.js");
+    const connect = connectMcpBridge as unknown as ReturnType<typeof vi.fn>;
+    connect.mockClear();
+    const { api, factories } = makeFactoryStubApi({ applePimMcpCommand: "node", applePimMcpArgs: ["/dev/null"],
+      llmProvider: "test-stub-llm-provider", auditLogPath: join(root, "audit.jsonl"),
+      agentProfiles: { shared: { configDir: host, calendars: ["CAL-A", "CAL-B"], defaultCalendar: "CAL-A" } } });
+    secureAppleCalendarPlugin.register(api);
+    const read = factories[0]({ agentId: "shared" }) as AnyAgentTool;
+    const write = factories[1]({ agentId: "shared" }) as AnyAgentTool;
+    await expect(read.execute("r1", { action: "get", id: "PRIVATE-EVENT" })).rejects.toThrow(/explicit calendar/);
+    await expect(read.execute("r2", { action: "get", id: "PRIVATE-EVENT", calendar: "CAL-PRIVATE" })).rejects.toThrow(/outside/);
+    await expect(write.execute("w1", { action: "create", title: "missing" })).rejects.toThrow(/explicit calendar/);
+    await expect(write.execute("w2", { action: "update", id: "PRIVATE-EVENT", calendar: "CAL-PRIVATE" })).rejects.toThrow(/outside/);
+    await expect(write.execute("w3", { action: "batch_create", events: [{ title: "one", calendar: "CAL-A" }, { title: "two" }] })).rejects.toThrow(/event 1/);
+    expect(connect).not.toHaveBeenCalled();
   });
 });
