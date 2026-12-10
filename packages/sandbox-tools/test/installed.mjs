@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, writeFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
@@ -22,10 +22,16 @@ try {
   assert.match(run('clawpdf', ['input.pdf']), new RegExp(text));
   run('clawpdf', ['render', 'input.pdf', '--page', '1', '-o', 'page.png']);
   assert.equal(readFileSync(join(cwd, 'page.png')).subarray(1, 4).toString(), 'PNG');
-  run('convert', ['-size', '64x48', 'gradient:red-blue', 'source.png']);
+  const fixtures = process.argv[2];
+  if (fixtures) {
+    for (const ext of ['png', 'avif', 'heic']) copyFileSync(join(fixtures, 'source.' + ext), join(cwd, 'source.' + ext));
+    for (const ext of ['jpeg', 'webp']) run('sandbox-image', ['encode', 'source.png', 'source.' + ext, '--format', ext]);
+  } else {
+    run('convert', ['-size', '64x48', 'gradient:red-blue', 'source.png']);
+  }
   for (const format of ['png', 'jpeg', 'webp', 'heic', 'avif']) {
     const input = `source.${format}`;
-    if (format !== 'png') run('convert', ['source.png', input]);
+    if (!fixtures && format !== 'png') run('convert', ['source.png', input]);
     const info = JSON.parse(run('sandbox-image', ['probe', input]));
     assert.equal(info.width, 64, format); assert.equal(info.height, 48, format);
     const output = `converted-${format}.png`;
