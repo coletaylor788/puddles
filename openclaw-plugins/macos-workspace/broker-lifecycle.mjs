@@ -176,9 +176,14 @@ export function createBrokerService({brokerStateDir},run) {
   };
 }
 
-if(process.argv[1] && fileURLToPath(import.meta.url)===realpathSync(process.argv[1])) {
-  try {
-    if(process.argv.length!==4 || process.argv[2]!=='stop') throw new Error('Usage: broker-lifecycle.mjs stop ABSOLUTE_STATE_DIR');
-    await stopWorkspaceBroker(process.argv[3]);
-  } catch(error) {console.error(error.message);process.exitCode=1;}
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
+  if (process.argv.length !== 4 || process.argv[2] !== 'stop') {
+    console.error('Usage: broker-lifecycle.mjs stop ABSOLUTE_STATE_DIR');
+    process.exitCode = 1;
+  } else {
+    stopWorkspaceBroker(process.argv[3]).catch(error => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
+  }
 }
