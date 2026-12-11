@@ -101,3 +101,41 @@ test('changed host configuration cannot start a second controller without shutdo
   assert.equal(connections, 1);
   await first.service.stop();
 });
+
+test('browser host controls and local file URLs are unavailable to tool callers', async () => {
+  const { browserParameters, checkBrowserArguments } = await import('../src/tool-policy.mjs');
+  const native = {type:'object',properties:Object.fromEntries(
+    ['url','extraArgs','session','restore','path','screenshotDir','headed','capture','allowedDomains'].map(key=>[key,{type:'string'}]))};
+  const exposed = browserParameters(native);
+  assert.deepEqual(Object.keys(exposed.properties), ['url']);
+  for (const key of Object.keys(native.properties).filter(key=>key!=='url'))
+    assert.throws(()=>checkBrowserArguments(exposed,{[key]:'fixture'}),/Unsupported/);
+  for(const url of ['file:///private/fixture','chrome://version','http://name:password@example.org'])
+    assert.throws(()=>checkBrowserArguments(exposed,{url}),/HTTP or HTTPS/);
+  checkBrowserArguments(exposed,{url:'https://example.org/'});
+});
+
+test('each trusted agent gets a separate controller even with the same named login', async () => {
+  const cfg = { ...config, args: ['/trusted/launcher', '/personal/config.json'],
+    additionalAgents: { household: '/household/config.json' } };
+  const clients = [], closed = [];
+  const registry = register(async settings => {
+    clients.push(settings.args[1]);
+    return {
+      async callTool() { return { content: [{ type: 'text', text: settings.args[1] }] }; },
+      async close() { closed.push(settings.args[1]); },
+    };
+  }, {}, cfg);
+  const factory = registry.factories[0];
+  const personal = factory({ agentId: 'browser-agent' }), household = factory({ agentId: 'household' });
+  assert.equal(factory({ agentId: 'unconfigured' }), null);
+  const calls = await Promise.all([personal.execute('p', {}), household.execute('h', {}), household.execute('h2', {})]);
+  assert.deepEqual(calls.map(result => result.content[0].text), ['/personal/config.json','/household/config.json','/household/config.json']);
+  assert.deepEqual(clients.sort(), ['/household/config.json', '/personal/config.json']);
+  await assert.rejects(household.execute('redirect', { agentId:'browser-agent' }), /Unsupported browser argument/);
+  await registry.service.stop();
+  assert.deepEqual(closed.sort(), clients);
+  for (const spec of ['/personal/other.json', '/personal/child/config.json']) {
+    assert.throws(() => register(undefined, {}, { ...cfg, additionalAgents: { household: spec } }), /disjoint/);
+  }
+});

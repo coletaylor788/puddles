@@ -5,7 +5,7 @@ the email integration. The Gateway owns the MCP client. Claude sees the tools
 through OpenClaw's existing bridge and keeps its native workspace tools.
 
 The build reads the selected tool catalog from pinned Vercel MCP in an isolated
-temporary home. It preserves upstream descriptions and schemas, and passes the
+temporary home. It retains upstream tool descriptions and removes fields that change host controls or select a screenshot destination. The plugin passes the
 server's native instructions through an agent-scoped OpenClaw prompt hook. Registration is
 synchronous; the server starts on the first permitted call. Calls are serialized,
 forward cancellation, preserve native results and errors, and never retry actions.

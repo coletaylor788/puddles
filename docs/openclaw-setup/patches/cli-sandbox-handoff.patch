@@ -1535,3 +1535,60 @@ index 4ff318eaa..4e78ec026 100644
          );
        }
        const outputStdio = destination?.stdio;
+diff --git a/src/plugin-sdk/sandbox.ts b/src/plugin-sdk/sandbox.ts
+index fbbe7446f..0a08a8120 100644
+--- a/src/plugin-sdk/sandbox.ts
++++ b/src/plugin-sdk/sandbox.ts
+@@ -34,6 +34,8 @@ export type {
+   OpenClawPluginToolModelExecution,
+ } from "../plugins/tool-types.js";
+ export type { DirectoryEntry } from "../infra/directory-entries.js";
++/** Retain the current managed CLI invocation for this backend and recheck it at launch. */
++export { captureCliSandboxAuthority } from "../agents/sandbox/cli-dispatch-authority.js";
+ export { prepareSandboxProcessCleanup } from "../agents/sandbox/process-cleanup.js";
+ export { resolveReadOnlyWorkspaceSkillMounts } from "../agents/sandbox/workspace-mounts.js";
+ export { SANDBOX_COMMAND_MAX_BUFFER_BYTES } from "../agents/sandbox/constants.js";
+diff --git a/src/plugin-sdk/sandbox-dispatch-authority.test.ts b/src/plugin-sdk/sandbox-dispatch-authority.test.ts
+new file mode 100644
+index 000000000..8dbc86fb6
+--- /dev/null
++++ b/src/plugin-sdk/sandbox-dispatch-authority.test.ts
+@@ -0,0 +1,38 @@
++import { Type } from "typebox";
++import { expect, it, vi } from "vitest";
++import { bindCliSandboxAuthority } from "../agents/sandbox/cli-dispatch-authority.js";
++import { captureCliSandboxAuthority, type SandboxBackendHandle } from "./sandbox.js";
++
++it("exposes only the matching invocation and retains its live guard through deferred admission", async () => {
++  const backend = {
++    id: "fixture",
++    runtimeId: "fixture",
++    runtimeLabel: "fixture",
++    workdir: "/workspace",
++    buildExecSpec: vi.fn(),
++    runShellCommand: vi.fn(),
++  } satisfies SandboxBackendHandle;
++  let live = true;
++  const authority = {
++    backend,
++    assertCurrent() {
++      if (!live) throw new Error("grant revoked");
++    },
++  };
++  let deferred: (() => void) | undefined;
++  const tool = bindCliSandboxAuthority({
++    name: "exec", label: "Shell", description: "fixture", parameters: Type.Object({}),
++    async execute() {
++      const owned = captureCliSandboxAuthority(backend);
++      expect(owned).toBe(authority);
++      expect(() => captureCliSandboxAuthority({ ...backend })).toThrow("different sandbox");
++      deferred = owned?.assertCurrent;
++      return { content: [], details: {} };
++    },
++  }, authority);
++  expect(captureCliSandboxAuthority(backend)).toBeUndefined();
++  await tool.execute("fixture", {});
++  expect(deferred).toBeTypeOf("function");
++  live = false;
++  expect(deferred).toThrow("grant revoked");
++});

@@ -11,7 +11,8 @@
       "command": { "type": "string", "minLength": 1 },
       "args": { "type": "array", "items": { "type": "string" } },
       "env": { "type": "object", "additionalProperties": { "type": "string" } },
-      "agentId": { "type": "string", "minLength": 1 }
+      "agentId": { "type": "string", "minLength": 1 },
+      "additionalAgents": { "type": "object", "additionalProperties": { "type": "string", "minLength": 1 } }
     }
   }
 }

@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { prepareAgentBrowser, version } from '../build.mjs';
+import { treeDigest } from '../../e2e/src/native-state.mjs';
 import { browserTools } from '../configuration.mjs';
 import { connect } from './mcp-client.mjs';
 
@@ -33,10 +34,34 @@ test('relocated unmodified upstream CLI supplies selected tools and native encry
   const home = join(state, 'home'); mkdirSync(home);
   const config = join(dir, 'agent-browser.json'); writeFileSync(config, '{}');
   env = { PATH: process.env.PATH, HOME: home, AGENT_BROWSER_SOCKET_DIR: 'sockets' };
+  const sealed = treeDigest(installed);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.equal(execFileSync(process.execPath, [cli, '--version'], { cwd: state, env, encoding: 'utf8', timeout: 15_000 }).trim(),
+      'agent-browser ' + version);
+    assert.equal(treeDigest(installed), sealed, 'Running the packaged CLI changed its sealed runtime');
+  }
   const saved = execFileSync(process.execPath, [cli, '--config', config, '--json', 'auth', 'save', 'fixture',
     '--url', 'https://example.invalid/login', '--username', 'fixture-user', '--password-stdin'],
   { cwd: state, env, input: 'synthetic-only-password\n', encoding: 'utf8', timeout: 15_000 });
   assert.ok(!saved.includes('synthetic-only-password'));
+  // The documented owner CLI starts a daemon even before a browser config exists.
+  const ownerEnv = {...env, AGENT_BROWSER_SOCKET_DIR:'owner-sockets'};
+  execFileSync(process.execPath, [cli, 'auth', 'save', 'fixture-admin', '--url', 'https://example.invalid/login',
+    '--username', 'fixture-user', '--password-stdin'], {cwd:state, env:ownerEnv, input:'synthetic-only-password\n', timeout:15_000});
+  const ownerSockets=join(state,'owner-sockets');
+  const ownerPid=Number(readFileSync(join(ownerSockets,'default.pid'),'utf8'));
+  assert.ok(Number.isSafeInteger(ownerPid) && ownerPid > 1);
+  const {closeNative}=await import('../native.mjs');
+  const nativeSpec={version:2,stateDir:state,headless:true,executable:'/fixture/chrome',
+    profile:join(state,'native-profile'),downloads:join(state,'downloads')};
+  try {
+    closeNative(nativeSpec,cli);
+    assert.ok(!readdirSync(ownerSockets).some(name=>name.endsWith('.sock')||name.endsWith('.pid')));
+    assert.throws(()=>process.kill(ownerPid,0),{code:'ESRCH'});
+    closeNative(nativeSpec,cli);
+  } finally {
+    execFileSync(process.execPath,[cli,'close','--all'],{cwd:state,env:ownerEnv,timeout:15_000,stdio:'ignore'});
+  }
   mcp = await connect(cli, env, ['mcp', '--tools', 'core,state,tabs,mobile', '--config', config], state);
   assert.equal(mcp.initialized.result.serverInfo.version, version);
   const tools = await mcp.tools();

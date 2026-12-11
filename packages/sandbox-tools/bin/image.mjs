@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { createRastermill } from '../runtime/node_modules/rastermill/dist/index.js';
 
-export async function main(args) {
+export async function main(args, { prepareEncodeInput } = {}) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
     format: { type: 'string' }, 'max-side': { type: 'string' }, quality: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
@@ -31,7 +31,8 @@ export async function main(args) {
     console.log(JSON.stringify(info));
   }
   else {
-    const result = await rastermill.encode(bytes, { format: values.format, ...(maxSide ? { resize: { maxSide } } : {}), ...(quality ? { quality } : {}) });
+    const inputBytes = prepareEncodeInput ? await prepareEncodeInput(bytes, rastermill) : bytes;
+    const result = await rastermill.encode(inputBytes, { format: values.format, ...(maxSide ? { resize: { maxSide } } : {}), ...(quality ? { quality } : {}) });
     await writeFile(output, result.data, { flag: 'wx' });
     const { data, ...metadata } = result;
     console.log(JSON.stringify(metadata));
