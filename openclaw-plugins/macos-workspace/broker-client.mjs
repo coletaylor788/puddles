@@ -63,6 +63,7 @@ export async function prepareBrokerExec(directory, spec, assertCurrent, helpersD
     decline(failure);
   };
   socket.on('error', recordError);
+  lines.on('error', recordError);
   socket.on('close', () => {
     clearTimeout(timer);
     lines.close();
@@ -78,12 +79,13 @@ export async function prepareBrokerExec(directory, spec, assertCurrent, helpersD
       clearTimeout(timer);
       accept();
     } else if (line === 'CHECK') {
+      if (socket.writableEnded || socket.destroyed) return;
       try {
         assertCurrent();
         socket.write('GO\n');
       } catch (error) {
         recordError(error);
-        socket.end('CANCEL\n');
+        socket.end();
       }
     } else if (line === 'DONE') {
       confirmed = true;
@@ -101,7 +103,8 @@ export async function prepareBrokerExec(directory, spec, assertCurrent, helpersD
         return signalJob(path, row.generation, token, op, timeoutMs, check);
       },
       async close() {
-        if (!socket.destroyed && !socket.writableEnded) socket.end('CANCEL\n');
+        // The broker treats EOF as cancellation and can still send its stop proof.
+        if (!socket.destroyed && !socket.writableEnded) socket.end();
         const deadline = setTimeout(() => socket.destroy(new Error('Native command cleanup timed out')), 8000);
         try { await ended; } finally { clearTimeout(deadline); }
         if (!confirmed) throw new Error('Writer stop is unverified', { cause: failure });
@@ -117,7 +120,8 @@ function signalJob(path, generation, token, op, timeoutMs, assertCurrent) {
     const socket = createConnection(path);
     const lines = createInterface({ input: socket });
     const timer = setTimeout(() => socket.destroy(new Error('Native command signal timed out')), timeoutMs);
-    socket.once('error', rejectSignal);
+    socket.on('error', rejectSignal);
+    lines.on('error', rejectSignal);
     socket.once('close', () => {
       clearTimeout(timer);
       lines.close();
