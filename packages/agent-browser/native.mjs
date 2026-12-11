@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -63,12 +63,40 @@ function nativeEnvironment(spec) {
     AGENT_BROWSER_SOCKET_DIR: 'native-sockets', AGENT_BROWSER_SCREENSHOT_DIR: spec.downloads,
     AGENT_BROWSER_CONTENT_BOUNDARIES: '1', AGENT_BROWSER_MAX_OUTPUT: '50000', ...(spec.timezone ? { TZ: spec.timezone } : {}) };
 }
-export function closeNative(spec, executable = cli) {
-  validateNative(spec);
+function closeDaemonSessions(spec, socketDir, executable) {
+  const root = join(spec.stateDir, socketDir);
+  if (!lstatSync(root, {throwIfNoEntry:false})) return;
+  if (realpathSync(root) !== root) throw new Error('Browser socket directory must be canonical');
+  const markers = () => readdirSync(root).filter(name => name.endsWith('.pid') || name.endsWith('.sock'));
+  const sessions = markers();
+  if (!sessions.length) return;
+  for (const name of sessions.filter(name => name.endsWith('.sock'))) {
+    if (!lstatSync(join(root, name)).isSocket()) throw new Error('Unrecognized browser daemon socket');
+  }
+  const pids = sessions.filter(name => name.endsWith('.pid')).map(name => {
+    const path = join(root, name);
+    if (!lstatSync(path).isFile()) throw new Error('Unrecognized browser daemon PID file');
+    const pid = Number(readFileSync(path, 'utf8').trim());
+    if (!Number.isSafeInteger(pid) || pid <= 1) throw new Error('Unrecognized browser daemon PID');
+    return pid;
+  });
   const config = join(spec.stateDir, 'native-config.json');
-  if (!existsSync(config)) return;
-  execFileSync(process.execPath, [executable, '--config', config, 'close', '--all'], {
-    cwd: spec.stateDir, env: nativeEnvironment(spec), timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'] });
+  const args = existsSync(config) ? ['--config', config] : [];
+  execFileSync(process.execPath, [executable, ...args, 'close', '--all'], {
+    cwd: spec.stateDir, env: {...nativeEnvironment(spec), AGENT_BROWSER_SOCKET_DIR:socketDir},
+    timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'] });
+  const running = pid => {
+    try { process.kill(pid, 0); return true; }
+    catch (error) { if (error.code === 'ESRCH') return false; throw error; }
+  };
+  const deadline = Date.now() + 5000;
+  while (markers().length || pids.some(running)) {
+    if (Date.now() >= deadline) throw new Error('Browser daemon still owns ' + socketDir + ' after Vercel shutdown');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,50);
+  }
+}
+function closeBrowserClient(spec, executable) {
+  closeDaemonSessions(spec, 'native-sockets', executable);
   const singleton = join(spec.profile, 'SingletonLock');
   for (const deadline = Date.now() + 5000; lstatSync(singleton, {throwIfNoEntry:false}); ) {
     const pid = Number(/-(\d+)$/.exec(readlinkSync(singleton))?.[1]);
@@ -77,6 +105,12 @@ export function closeNative(spec, executable = cli) {
     if (Date.now() >= deadline) throw new Error('Native Chrome still owns its profile after Vercel shutdown');
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,50);
   }
+}
+export function closeNative(spec, executable = cli) {
+  validateNative(spec);
+  // Credential administration may precede the first browser session.
+  closeDaemonSessions(spec, 'owner-sockets', executable);
+  closeBrowserClient(spec, executable);
 }
 const lockOptions = { stale: 60_000, retries: { retries: 12, minTimeout: 250, maxTimeout: 500, factor: 1.4 },
   staleRecovery: 'remove-if-definitely-stale' };
@@ -111,7 +145,7 @@ export async function launchNative(spec, { executable = cli, connectionProxy = s
   let proxy, child;
   const stop = () => child?.kill('SIGTERM');
   try {
-    closeNative(spec, executable);
+    closeBrowserClient(spec, executable);
     prepareNative(spec);
     const { resolvePinnedHostnameWithPolicy } = await sdk('ssrf-runtime');
     proxy = await connectionProxy(host => resolvePinnedHostnameWithPolicy(host, { signal: AbortSignal.timeout(10_000) }));
@@ -128,7 +162,7 @@ export async function launchNative(spec, { executable = cli, connectionProxy = s
     if (code && !signal) throw new Error('Native browser MCP exited with code ' + code);
   } finally {
     process.off('SIGINT', stop); process.off('SIGTERM', stop);
-    try { closeNative(spec, executable); }
+    try { closeBrowserClient(spec, executable); }
     finally { await proxy?.close(); await lock.release(); }
   }
 }

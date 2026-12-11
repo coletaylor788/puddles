@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, symlinkSync, mkdirSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
+import { closeNative } from '../native.mjs';
 import { validateSpec, browserRunArgs, inspectBrowser, containerName, stopBrowser, ensureBrowser } from '../launch.mjs';
 const spec = { version: 1, image: 'sha256:' + 'a'.repeat(64), docker: '/usr/bin/docker',
   dockerHost: 'unix:///host/docker.sock', stateDir: '/protected/vercel',
@@ -191,4 +192,18 @@ test('the installed primary shutdown selects only the declared second native con
   assert.throws(()=>nativeStopOrder(owned),/identity differs/);
   writeFileSync(other,JSON.stringify(primary));
   assert.throws(()=>nativeStopOrder(owned),/identity differs/);
+});
+
+test('shutdown rejects a linked daemon socket before invoking the packaged CLI', t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'browser-socket-')));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const stateDir = join(root, 'controller'), sockets = join(stateDir, 'owner-sockets');
+  mkdirSync(sockets, {recursive:true});
+  const marker = join(root, 'called'), cli = join(root, 'record.mjs');
+  writeFileSync(cli, "import {writeFileSync} from 'node:fs'; writeFileSync("+JSON.stringify(marker)+",'called');");
+  symlinkSync(join(root, 'other-role.sock'), join(sockets, 'default.sock'));
+  const spec = {version:2, headless:true, stateDir, executable:'/fixture/chrome',
+    profile:join(stateDir,'native-profile'), downloads:join(stateDir,'downloads')};
+  assert.throws(() => closeNative(spec,cli), /Unrecognized browser daemon socket/);
+  assert.equal(existsSync(marker),false);
 });

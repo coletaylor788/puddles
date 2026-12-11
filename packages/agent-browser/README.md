@@ -21,8 +21,9 @@ downloads directory. Chrome writes screenshots and downloaded files there.
 The owner manages saved logins using Vercel's packaged `auth save` command.
 Use the isolated `HOME=stateDir/home`, run from `stateDir`, and set
 `AGENT_BROWSER_SOCKET_DIR=owner-sockets`. Pass the password through
-`--password-stdin`. Close the owner CLI session after administration. The
-browser role receives named login and discovery. Login state created in the
+`--password-stdin`. Close the owner CLI session after administration with
+`close --all` in the same socket directory. Environment shutdown also closes
+owner sessions and verifies that their daemons exited. The browser role receives named login and discovery. Login state created in the
 native profile survives a normal close and restart. A preexisting Linux Chrome
 profile stays available for rollback. Native Chrome starts a separate profile.
 

@@ -7,15 +7,17 @@ import { connect } from './mcp-client.mjs';
 export async function verifySeparateControllers(runtime, paths) {
   const specs = paths.map(path => JSON.parse(readFileSync(path, 'utf8')));
   for (const field of ['stateDir','profile','downloads']) assert.notEqual(specs[0][field], specs[1][field]);
-  const clients = [];
+  const clients = [], ownerPids = [];
   async function call(i, name, args={}) {
     const reply = await clients[i].call('agent_browser_' + name, args);
     assert.ok(!reply.error && !reply.result?.isError, name + ' failed for synthetic role ' + i);
     return JSON.stringify(reply.result);
   }
   async function stop(i) {
+    const hadClient = Boolean(clients[i]);
     await clients[i]?.close();
     clients[i]=undefined;
+    if (hadClient) process.kill(ownerPids[i], 0);
     execFileSync(process.execPath,[join(runtime,'launch.mjs'),'stop',paths[i]],{stdio:'pipe',timeout:20000});
   }
   try {
@@ -26,6 +28,9 @@ export async function verifySeparateControllers(runtime, paths) {
       execFileSync(process.execPath,[join(runtime,'upstream/bin/agent-browser.js'),'auth','save','only-role-'+i,
         '--url','https://fixture.example.org/','--username','fixture','--password-stdin'],{
         cwd:spec.stateDir, env:{...env,AGENT_BROWSER_SOCKET_DIR:'owner-sockets'}, input:'synthetic-browser-only\n',timeout:15000,stdio:['pipe','pipe','pipe']});
+      const pid=Number(readFileSync(join(spec.stateDir,'owner-sockets/default.pid'),'utf8'));
+      assert.ok(Number.isSafeInteger(pid) && pid > 1);
+      ownerPids.push(pid);
       clients[i]=await connect(join(runtime,'launch.mjs'),env,[paths[i]]);
       await call(i,'open',{url:'about:blank'});
       await call(i,'eval',{script:'document.title="synthetic-role-'+i+'"'});
@@ -48,8 +53,11 @@ export async function verifySeparateControllers(runtime, paths) {
     // This is the single shutdown invocation used by the installed host adapter.
     await stop(0);
     for (const spec of specs) {
-      assert.ok(!readdirSync(join(spec.stateDir,'native-sockets')).some(name=>name.endsWith('.sock')||name.endsWith('.pid')));
+      for (const sockets of ['native-sockets','owner-sockets']) {
+        assert.ok(!readdirSync(join(spec.stateDir,sockets)).some(name=>name.endsWith('.sock')||name.endsWith('.pid')));
+      }
     }
+    for (const pid of ownerPids) assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
     for (const outcome of outcomes) if(outcome.status==='rejected') throw outcome.reason;
   }
 }
