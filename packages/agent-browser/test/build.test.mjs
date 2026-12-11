@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { prepareAgentBrowser, version } from '../build.mjs';
+import { treeDigest } from '../../e2e/src/native-state.mjs';
 import { browserTools } from '../configuration.mjs';
 import { connect } from './mcp-client.mjs';
 
@@ -33,6 +34,12 @@ test('relocated unmodified upstream CLI supplies selected tools and native encry
   const home = join(state, 'home'); mkdirSync(home);
   const config = join(dir, 'agent-browser.json'); writeFileSync(config, '{}');
   env = { PATH: process.env.PATH, HOME: home, AGENT_BROWSER_SOCKET_DIR: 'sockets' };
+  const sealed = treeDigest(installed);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.equal(execFileSync(process.execPath, [cli, '--version'], { cwd: state, env, encoding: 'utf8', timeout: 15_000 }).trim(),
+      'agent-browser ' + version);
+    assert.equal(treeDigest(installed), sealed, 'Running the packaged CLI changed its sealed runtime');
+  }
   const saved = execFileSync(process.execPath, [cli, '--config', config, '--json', 'auth', 'save', 'fixture',
     '--url', 'https://example.invalid/login', '--username', 'fixture-user', '--password-stdin'],
   { cwd: state, env, input: 'synthetic-only-password\n', encoding: 'utf8', timeout: 15_000 });

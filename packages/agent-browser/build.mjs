@@ -1,7 +1,7 @@
 import { cpSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { materializeRuntimeForDev } from '../e2e/src/native-package.mjs';
 
 export const version = '0.43.0';
@@ -15,7 +15,16 @@ export async function prepareAgentBrowser(destination) {
   }
   destination = resolve(destination);
   mkdirSync(destination, { recursive: false, mode: 0o700 });
-  await materializeRuntimeForDev(source, join(destination, 'upstream'));
+  const upstream = join(destination, 'upstream');
+  await materializeRuntimeForDev(source, upstream);
+  // The stock launcher normally installs this executable on its first run.
+  // Finish that step before CI hashes the runtime for transfer.
+  const { nativeTarget, findNativeBinary } = await import(pathToFileURL(join(upstream, 'scripts/native.js')));
+  const { materializeBinary } = await import(pathToFileURL(join(upstream, 'scripts/link-native.js')));
+  const target = nativeTarget();
+  const binary = target && findNativeBinary(upstream, target);
+  if (!binary) throw new Error('Packaged agent-browser platform executable is missing');
+  materializeBinary(upstream, binary, target);
   for (const file of ['launch.mjs', 'native.mjs', 'egress.mjs'])
     cpSync(fileURLToPath(new URL('./' + file, import.meta.url)), join(destination, file));
   return resolve(destination);
