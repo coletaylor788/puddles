@@ -42,6 +42,22 @@ test('launch records an exact generation, repeated startup probes it, and shutdo
   assert.equal(f.controls.calls.filter(value=>value==='stop').length,3);
   await service.start();assert.notEqual(f.read().generation,first.generation);await service.stop();
 });
+test('a configured install owns the executable helpers across service startup and shutdown',async t=>{
+  const f=fixture(t),helpersDir=join(f.brokerStateDir,'separate installation','dist'),controls=[];
+  const run=(cmd,args)=>{
+    if(cmd==='/usr/bin/python3') {
+      assert.equal(args[3],join(helpersDir,'broker.py'));
+      controls.push(args[4]);
+    }
+    return f.run(cmd,args);
+  };
+  const service=createBrokerService({brokerStateDir:f.brokerStateDir},run,helpersDir);
+  await service.start();
+  const plist=readFileSync(join(f.brokerStateDir,'service.plist'),'utf8');
+  assert.ok(plist.includes('<string>'+join(helpersDir,'broker.py')+'</string>'));
+  await service.stop();
+  assert.deepEqual(controls,['probe','stop']);
+});
 test('failed bootstrap closes its generation and uncertain or unowned state blocks backup',async t=>{
   const f=fixture(t);f.controls.failBootstrap=true;
   await assert.rejects(f.service().start(),/bootstrap failed/);

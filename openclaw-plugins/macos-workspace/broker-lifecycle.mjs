@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { acquireFileLock } from 'openclaw/plugin-sdk/file-lock';
 
-const helper=fileURLToPath(new URL('./broker.py',import.meta.url));
 const python='/usr/bin/python3', launchctl='/bin/launchctl';
 const receiptName='service-generation.json', plistName='service.plist', lockName='service-owner';
 const uuid=/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i;
@@ -71,12 +70,12 @@ function persist(job,receipt,status) {
   atomicFile(join(job.stateDir,receiptName),JSON.stringify({...receipt,status})+'\n');
 }
 function control(job,row,op,run) {
-  const args=['-I','-B','-S',helper,op,'--state-dir',job.stateDir,'--label',job.label,'--generation',row.generation];
+  const args=['-I','-B','-S',job.helper,op,'--state-dir',job.stateDir,'--label',job.label,'--generation',row.generation];
   if(op==='stop')args.push('--domain',job.domain);
   run(python,args,op==='stop'?60_000:2000);
 }
 function plist(job,row) {
-  const args=[python,'-I','-B','-S',helper,'serve','--state-dir',job.stateDir,'--label',job.label,'--generation',row.generation];
+  const args=[python,'-I','-B','-S',job.helper,'serve','--state-dir',job.stateDir,'--label',job.label,'--generation',row.generation];
   return '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'+
     '<key>Label</key><string>'+escape(job.label)+'</string><key>ProgramArguments</key><array>'+
     args.map(arg=>'<string>'+escape(arg)+'</string>').join('')+'</array>'+
@@ -93,8 +92,8 @@ function stillOwned(row,boot,run) {
   try {process.kill(row.pid,0);} catch(error) {if(error.code==='ESRCH')return false;throw error;}
   return processStart(row.pid,run)===row.start;
 }
-async function transition(stateDir,action,run=command,expectedGeneration,serviceId) {
-  const job=identity(stateDir);
+async function transition(stateDir,action,run=command,{expectedGeneration,serviceId,helpersDir=import.meta.dirname}={}) {
+  const job={...identity(stateDir),helper:join(helpersDir,'broker.py')};
   canonicalAncestor(stateDir);
   if(!existsSync(stateDir)) {
     if(action==='retire'||action==='ensure')throw new Error('Missing broker generation ownership');
@@ -140,7 +139,7 @@ async function transition(stateDir,action,run=command,expectedGeneration,service
       }
       finish(job,row,run);
     }
-    const next={version:1,...job,generation:randomUUID(),serviceId:action==='ensure'?row.serviceId:randomUUID(),
+    const next={version:1,stateDir:job.stateDir,label:job.label,domain:job.domain,generation:randomUUID(),serviceId:action==='ensure'?row.serviceId:randomUUID(),
       admission:'open',boot,pid:process.pid,start};
     persist(job,next,'starting');
     try {
@@ -161,18 +160,18 @@ async function transition(stateDir,action,run=command,expectedGeneration,service
     }
   } finally {await lock.release();}
 }
-export function retireBrokerGeneration(stateDir, expectedGeneration, run) {
+export function retireBrokerGeneration(stateDir, expectedGeneration, run, helpersDir) {
   if(typeof expectedGeneration!=='string'||!uuid.test(expectedGeneration))throw new Error('Expected broker generation');
-  return transition(stateDir,'retire',run,expectedGeneration);
+  return transition(stateDir,'retire',run,{expectedGeneration,helpersDir});
 }
-export const workspaceBrokerRunning=(stateDir,run)=>transition(stateDir,'status',run);
-export const ensureWorkspaceBroker=async (stateDir,run)=>(await transition(stateDir,'ensure',run)).generation;
+export const workspaceBrokerRunning=(stateDir,run,helpersDir)=>transition(stateDir,'status',run,{helpersDir});
+export const ensureWorkspaceBroker=async (stateDir,run,helpersDir)=>(await transition(stateDir,'ensure',run,{helpersDir})).generation;
 export const stopWorkspaceBroker=(stateDir,run)=>transition(stateDir,'stop',run);
-export function createBrokerService({brokerStateDir},run) {
+export function createBrokerService({brokerStateDir},run,helpersDir) {
   let started;
   return {id:'macos-workspace-broker',
-    async start() { started=await transition(brokerStateDir,'start',run); },
-    async stop() { if(started) await transition(brokerStateDir,'stop',run,undefined,started.serviceId); started=undefined; },
+    async start() { started=await transition(brokerStateDir,'start',run,{helpersDir}); },
+    async stop() { if(started) await transition(brokerStateDir,'stop',run,{serviceId:started.serviceId,helpersDir}); started=undefined; },
   };
 }
 

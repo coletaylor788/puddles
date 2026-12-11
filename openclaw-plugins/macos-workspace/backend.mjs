@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { prepareBrokerExec, verifyBrokerState } from './broker-client.mjs';
 import { retireBrokerGeneration } from './broker-lifecycle.mjs';
@@ -12,14 +12,14 @@ const execute = promisify(execFile);
 const pythonRoot = '/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework';
 const python = pythonRoot + '/Versions/Current/bin/python3';
 
-export function createMacBackend(params, { protectedSkills, captureAuthority, sanitizeEnv, toolchain, brokerStateDir } = {}) {
+export function createMacBackend(params, { protectedSkills, captureAuthority, sanitizeEnv, toolchain, brokerStateDir, helpersDir = import.meta.dirname } = {}) {
   if (process.platform !== 'darwin') throw new Error('macos-workspace requires macOS');
   if (params.workspaceSource === 'managed-worktree') throw new Error('Managed project checkpoints require a runtime with writer fencing');
   const interpreter = realpathSync(python);
   const policy = createWorkspacePolicy(params, protectedSkills, [pythonRoot, ...(toolchain ? [toolchain] : [])]);
   verifyBrokerState(brokerStateDir, [...policy.mounts,
     ...[pythonRoot, ...(toolchain ? [toolchain] : [])].map(path => ({ path, readOnly: true })),
-  ]);
+  ], helpersDir);
   const cleanups = new Map();
   const expired = new FinalizationRegistry(key => cleanups.delete(key));
   const handle = {
@@ -59,7 +59,7 @@ export function createMacBackend(params, { protectedSkills, captureAuthority, sa
             await finalizeToken.signal('terminate', 5000);
           } catch {
             // Loss of retained per-command custody requires proof for its old generation.
-            const interrupted = await retireBrokerGeneration(brokerStateDir, finalizeToken.generation);
+            const interrupted = await retireBrokerGeneration(brokerStateDir, finalizeToken.generation, undefined, helpersDir);
             if (interrupted) throw new Error('Per-command cleanup failed. The affected native broker generation was retired');
           }
         },
@@ -85,7 +85,7 @@ export function createMacBackend(params, { protectedSkills, captureAuthority, sa
         spec.argv.splice(shellIndex, 0, '/usr/bin/env', ...guestEnv.map(([key, value]) => key + '=' + value));
       }
       if (usePty) {
-        const helper = fileURLToPath(new URL('./pty.py', import.meta.url));
+        const helper = join(helpersDir, 'pty.py');
         spec.argv.unshift(interpreter, '-I', '-B', '-S', helper);
       }
       const assertCurrent = () => {
@@ -95,7 +95,7 @@ export function createMacBackend(params, { protectedSkills, captureAuthority, sa
         authority?.assertCurrent();
       };
       assertCurrent();
-      const prepared = prepareBrokerExec(brokerStateDir, spec, assertCurrent);
+      const prepared = prepareBrokerExec(brokerStateDir, spec, assertCurrent, helpersDir);
       if (cleanup) cleanup.spec = prepared;
       return prepared;
     },
@@ -119,7 +119,7 @@ export function createMacBackend(params, { protectedSkills, captureAuthority, sa
       if (!token.confirmed) {
         // A broken control channel can leave native writers in the coalition.
         safeToRelease = false;
-        await retireBrokerGeneration(brokerStateDir, token.generation);
+        await retireBrokerGeneration(brokerStateDir, token.generation, undefined, helpersDir);
         safeToRelease = true;
       }
       throw error;
@@ -144,7 +144,7 @@ export function createMacBackend(params, { protectedSkills, captureAuthority, sa
         receipt?.assertCurrent();
       };
       assertCurrent();
-      const spec = await prepareBrokerExec(brokerStateDir, sandbox, assertCurrent);
+      const spec = await prepareBrokerExec(brokerStateDir, sandbox, assertCurrent, helpersDir);
       token = spec.finalizeToken;
       const completion = execute(spec.argv[0], spec.argv.slice(1), {
         cwd: spec.cwd, env: spec.env, signal, timeout: 30_000, encoding: 'buffer', maxBuffer: 100 * 1024 * 1024,

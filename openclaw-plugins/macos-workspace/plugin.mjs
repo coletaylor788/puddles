@@ -1,3 +1,4 @@
+import { isAbsolute, join } from 'node:path';
 import { captureCliSandboxAuthority, registerSandboxBackend, resolveReadOnlyWorkspaceSkillMounts, sanitizeEnvVars } from 'openclaw/plugin-sdk/sandbox';
 import { createMacBackend } from './backend.mjs';
 import { createBrokerService, workspaceBrokerRunning } from './broker-lifecycle.mjs';
@@ -5,15 +6,19 @@ import { createBrokerService, workspaceBrokerRunning } from './broker-lifecycle.
 export default {
   id: 'macos-workspace',
   register(api) {
-    api.registerService(createBrokerService(api.pluginConfig));
+    // OpenClaw evaluates a generation-scoped module capture. Executable assets
+    // must survive that capture through service shutdown and offline recovery.
+    if (!api.rootDir || !isAbsolute(api.rootDir)) throw new Error('Missing installed native workspace plugin root');
+    const helpersDir = join(api.rootDir, 'dist');
+    api.registerService(createBrokerService(api.pluginConfig, undefined, helpersDir));
     const unregister = registerSandboxBackend('macos-workspace', {
       capabilities: { readOnlyResourceMounts: true },
       manager: {
         async describeRuntime() {
-          return { running: await workspaceBrokerRunning(api.pluginConfig.brokerStateDir), configLabelMatch: true };
+          return { running: await workspaceBrokerRunning(api.pluginConfig.brokerStateDir, undefined, helpersDir), configLabelMatch: true };
         },
         async removeRuntime() {
-          if (await workspaceBrokerRunning(api.pluginConfig.brokerStateDir)) {
+          if (await workspaceBrokerRunning(api.pluginConfig.brokerStateDir, undefined, helpersDir)) {
             throw new Error('Stop the shared native workspace broker before removing its runtime records');
           }
         },
@@ -22,6 +27,7 @@ export default {
       factory: async p => createMacBackend(p, {
         captureAuthority: captureCliSandboxAuthority,
         sanitizeEnv: sanitizeEnvVars,
+        helpersDir,
         brokerStateDir: api.pluginConfig.brokerStateDir,
         toolchain: api.pluginConfig.toolchain,
         protectedSkills: resolveReadOnlyWorkspaceSkillMounts({

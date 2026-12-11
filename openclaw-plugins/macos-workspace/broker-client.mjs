@@ -3,10 +3,7 @@ import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
 import { ensureWorkspaceBroker } from './broker-lifecycle.mjs';
-
-const relay = fileURLToPath(new URL('./relay.py', import.meta.url));
 
 function ancestorContains(root, path) {
   const identity = statSync(root, { bigint: true });
@@ -17,7 +14,7 @@ function ancestorContains(root, path) {
   }
 }
 
-export function verifyBrokerState(directory, mounts) {
+export function verifyBrokerState(directory, mounts, helpersDir = import.meta.dirname) {
   if (!directory || resolve(directory) !== directory || realpathSync(directory) !== directory) {
     throw new Error('Expected canonical native broker state');
   }
@@ -29,18 +26,19 @@ export function verifyBrokerState(directory, mounts) {
     if (ancestorContains(mount.path, directory) || ancestorContains(directory, mount.path)) {
       throw new Error('Broker state overlaps a workspace mount');
     }
-    if (!mount.readOnly && ancestorContains(mount.path, dirname(relay))) {
+    if (!mount.readOnly && ancestorContains(mount.path, helpersDir)) {
       throw new Error('Native broker helpers overlap a writable workspace mount');
     }
   }
   return stat;
 }
 
-export async function prepareBrokerExec(directory, spec, assertCurrent) {
+export async function prepareBrokerExec(directory, spec, assertCurrent, helpersDir = import.meta.dirname) {
+  const relay = join(helpersDir, 'relay.py');
   const stat = verifyBrokerState(directory, []);
   let row = JSON.parse(readFileSync(join(directory, 'service-generation.json'), 'utf8'));
   if (row.status === 'stopped' && row.admission === 'open') {
-    await ensureWorkspaceBroker(directory);
+    await ensureWorkspaceBroker(directory, undefined, helpersDir);
     row = JSON.parse(readFileSync(join(directory, 'service-generation.json'), 'utf8'));
   }
   if (row.pid !== process.pid || row.status !== 'started' || row.admission !== 'open' || row.stateDir !== directory) {
