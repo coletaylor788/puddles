@@ -1,5 +1,5 @@
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/core";
-import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import {
@@ -40,6 +40,8 @@ interface SecureAppleCalendarConfig {
    * the workspace config; higher than `process.env.APPLE_PIM_CONFIG_DIR`.
    */
   configDir?: string;
+  /** Host-owned, fail-closed calendar profiles keyed by OpenClaw agent id. */
+  agentProfiles?: Record<string, AgentCalendarProfile>;
   trustedAttendeeDomains?: string[];
   /** Override path to the contacts-cli binary. Defaults to "contacts-cli" on PATH. */
   contactsCliPath?: string;
@@ -55,6 +57,14 @@ interface SecureAppleCalendarConfig {
   model?: string;
   /** Override path for the audit log file. */
   auditLogPath?: string;
+}
+
+interface AgentCalendarProfile {
+  configDir: string;
+  mode?: "all" | "allowlist";
+  calendars: string[];
+  defaultCalendar?: string;
+  readOnly?: boolean;
 }
 
 const DEFAULT_AUDIT_LOG_PATH = `${homedir()}/.openclaw/logs/secure-apple-calendar-audit.jsonl`;
@@ -326,10 +336,72 @@ interface PluginToolCtx {
  * agents without per-agent config all share the global bridge — preserves the
  * pre-021 behavior on upgrade.
  */
+function validatedProfileDir(
+  agentId: string,
+  profile: AgentCalendarProfile,
+): string {
+  const mode = profile.mode ?? "allowlist";
+  if (!profile.configDir || !["all", "allowlist"].includes(mode) || !Array.isArray(profile.calendars) ||
+      mode === "allowlist" && profile.calendars.length === 0 || mode === "all" && profile.calendars.length !== 0 ||
+      profile.calendars.some((value) => typeof value !== "string" || value.length === 0) ||
+      new Set(profile.calendars).size !== profile.calendars.length ||
+      profile.readOnly !== true && !profile.defaultCalendar ||
+      mode === "allowlist" && profile.defaultCalendar !== undefined && !profile.calendars.includes(profile.defaultCalendar) ||
+      profile.readOnly === true && profile.defaultCalendar !== undefined) {
+    throw new Error(`[secure-apple-calendar] invalid host profile for agent=${agentId}`);
+  }
+  const path = join(profile.configDir, "config.json");
+  let value: unknown;
+  try { value = JSON.parse(readFileSync(path, "utf8")); }
+  catch { throw new Error(`[secure-apple-calendar] required host profile is missing or malformed for agent=${agentId}`); }
+  const expected = {
+    calendars: { enabled: true, mode, items: profile.calendars },
+    reminders: { enabled: false, mode: "all", items: [] },
+    contacts: { enabled: false, mode: "all", items: [] },
+    mail: { enabled: false },
+    ...(profile.readOnly === true ? {} : { default_calendar: profile.defaultCalendar }),
+  };
+  if (JSON.stringify(value) !== JSON.stringify(expected)) {
+    throw new Error(`[secure-apple-calendar] host profile does not match policy for agent=${agentId}`);
+  }
+  return profile.configDir;
+}
+
+function enforceProfileTarget(
+  agentId: string,
+  profile: AgentCalendarProfile,
+  args: Record<string, unknown>,
+): void {
+  const action = String(args.action ?? "");
+  const requireTarget = (value: unknown, label: string) => {
+    if (typeof value !== "string" || !value.trim()) {
+      throw new Error(`[secure-apple-calendar] ${label} requires an explicit calendar for agent=${agentId}`);
+    }
+    if ((profile.mode ?? "allowlist") === "allowlist" && !profile.calendars.includes(value)) {
+      throw new Error(`[secure-apple-calendar] calendar target is outside the host profile for agent=${agentId}`);
+    }
+  };
+  if (action === "create") requireTarget(args.calendar, action);
+  if (["get", "update", "delete"].includes(action) && args.calendar !== undefined) {
+    requireTarget(args.calendar, action);
+  }
+  if (action === "batch_create") {
+    if (!Array.isArray(args.events) || args.events.length === 0) {
+      throw new Error(`[secure-apple-calendar] batch_create requires explicit events for agent=${agentId}`);
+    }
+    for (const [index, event] of args.events.entries()) {
+      requireTarget(event && typeof event === "object" ? (event as Record<string, unknown>).calendar : undefined,
+        `batch_create event ${index}`);
+    }
+  }
+}
+
 function resolveConfigDirForAgent(
   ctx: PluginToolCtx,
   pluginConfig: Partial<SecureAppleCalendarConfig>,
 ): string | undefined {
+  const profile = ctx.agentId ? pluginConfig.agentProfiles?.[ctx.agentId] : undefined;
+  if (profile) return validatedProfileDir(ctx.agentId!, profile);
   if (ctx.workspaceDir) {
     const candidate = join(ctx.workspaceDir, "apple-pim");
     if (existsSync(join(candidate, "config.json"))) return candidate;
@@ -451,17 +523,22 @@ const secureAppleCalendarPlugin = {
       openclawToolName: string,
       allowedActions: ReadonlySet<CalendarAction>,
     ) => (ctx: PluginToolCtx) => {
-      const configDir = resolveConfigDirForAgent(ctx, config);
+      const protectedProfile = ctx.agentId ? config.agentProfiles?.[ctx.agentId] : undefined;
       api.logger.debug?.(
         `[secure-apple-calendar] resolving ${openclawToolName} for agent=${
           ctx.agentId ?? "<no-id>"
         } workspace=${ctx.workspaceDir ?? "<none>"} configDir=${
-          configDir ?? "<apple-pim default>"
+          protectedProfile?.configDir ?? resolveConfigDirForAgent(ctx, config) ?? "<apple-pim default>"
         }`,
       );
-      const spec = baseBridgeSpec(configDir);
       const lazyCaller: McpCaller = {
         callTool: async (_name: string, args: Record<string, unknown>) => {
+          const configDir = resolveConfigDirForAgent(ctx, config);
+          if (protectedProfile?.readOnly === true && WRITE_ACTIONS.has(String(args.action) as CalendarAction)) {
+            throw new Error(`[secure-apple-calendar] calendar writes are disabled for agent=${ctx.agentId}`);
+          }
+          if (protectedProfile) enforceProfileTarget(ctx.agentId!, protectedProfile, args);
+          const spec = baseBridgeSpec(configDir);
           const bridge = await getBridge(spec);
           // OpenClaw-facing names are calendar_read / calendar_write; the
           // underlying MCP tool is always `calendar`.

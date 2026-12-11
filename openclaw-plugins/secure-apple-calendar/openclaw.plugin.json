@@ -32,6 +32,22 @@
         "description": "Extra env vars passed to the apple-pim MCP subprocess (e.g. APPLE_PIM_PROFILE).",
         "additionalProperties": { "type": "string" }
       },
+      "agentProfiles": {
+        "type": "object",
+        "description": "Host-owned, fail-closed calendar profiles keyed by agent id.",
+        "additionalProperties": {
+          "type": "object",
+          "required": ["configDir", "calendars"],
+          "additionalProperties": false,
+          "properties": {
+            "configDir": { "type": "string" },
+            "mode": { "type": "string", "enum": ["all", "allowlist"], "default": "allowlist" },
+            "calendars": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+            "defaultCalendar": { "type": "string" },
+            "readOnly": { "type": "boolean" }
+          }
+        }
+      },
       "trustedAttendeeDomains": {
         "type": "array",
         "items": { "type": "string" },
