@@ -223,7 +223,8 @@ resource. A Public label on calendar content does not make the calendar public.
 
 | Resource | Accessible by |
 |---|---|
-| Calendars: Personal, Work, US Holidays | Personal |
+| Private calendars and the default calendar | Personal |
+| Explicitly assigned shared calendars | Personal and the assigned shared tier |
 | Reminder list: Shared Shopping List | Personal, Household |
 | Other reminder lists | Personal |
 | Personal workspace and memory | Personal |
@@ -232,7 +233,9 @@ resource. A Public label on calendar content does not make the calendar public.
 
 Access applies to the requesting tier; delegated readers inherit its resource
 limits. Access does not grant every write operation or change content labels.
-Accounts and unlisted resources default to Personal.
+Accounts, calendars, and unlisted resources default to Personal. Shared calendar
+access uses stable provider IDs, not display names, and does not change the
+private default calendar.
 
 ### Runtime flow
 

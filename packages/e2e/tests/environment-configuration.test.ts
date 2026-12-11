@@ -18,6 +18,21 @@ const bindings = [
 const overrides = { "/gateway/port": 18001, "/secrets/providers/local/path": "/test/credentials.json" };
 
 describe("environment configuration", () => {
+  it("allows only the leaf path for host-owned calendar profiles", () => {
+    const config = { plugins: { entries: { "secure-apple-calendar": { config: { agentProfiles: { household: { configDir: "/host/profile", calendars: ["CAL-SHARED-A"] } } } } } } };
+    const path = "/plugins/entries/secure-apple-calendar/config/agentProfiles/household/configDir";
+    expect(renderEnvironmentConfiguration(config, [{ path, category: "path", reason: "Isolated profile" }], { [path]: "/fixture/profile" })
+      .plugins.entries["secure-apple-calendar"].config.agentProfiles.household.configDir).toBe("/fixture/profile");
+  });
+  it("binds native calendar identifiers without changing profile policy", () => {
+    const config = { plugins: { entries: { "secure-apple-calendar": { config: { agentProfiles: { household: { calendars: ["CAL-A", "CAL-B"], defaultCalendar: "CAL-A" } } } } } } };
+    const calendarPath = "/plugins/entries/secure-apple-calendar/config/agentProfiles/household/calendars/0";
+    const defaultPath = "/plugins/entries/secure-apple-calendar/config/agentProfiles/household/defaultCalendar";
+    const rules = [calendarPath, defaultPath].map(path => ({ path, category: "account", reason: "Environment calendar identity" }));
+    const selected = renderEnvironmentConfiguration(config, rules, { [calendarPath]: "DEV-A", [defaultPath]: "DEV-A" });
+    expect(selected.plugins.entries["secure-apple-calendar"].config.agentProfiles.household)
+      .toEqual({ calendars: ["DEV-A", "CAL-B"], defaultCalendar: "DEV-A" });
+  });
   it("binds CLI discovery and execution to a fixture profile", () => {
     const config = {
       env: { vars: { CLAUDE_CONFIG_DIR: "/host/profile", OTHER: "fixed" } },
