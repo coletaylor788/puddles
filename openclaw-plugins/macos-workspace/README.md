@@ -6,7 +6,7 @@ Set the plugin’s `toolchain` to the absolute path of its immutable Darwin bund
 
 ## Command ownership and shutdown
 
-The Gateway starts a per-environment launchd service under its own macOS account. The service records its boot identity and kernel resource coalition before accepting commands. An authenticated Gateway connection supplies the Seatbelt launcher and rechecks session authority when the actual command is ready. A single-use relay carries stdin, stdout and stderr. Filesystem helpers use the same service.
+The Gateway starts a per-environment launchd service under its own macOS account. The service records its boot identity and kernel resource coalition before accepting commands. OpenClaw checks session authority before launching the single-use relay for a supervised command, just as it does before launching Docker exec. The broker binds that relay to the prepared command and checks cancellation and mount identity before starting the shell. A background command can finish after the chat turn ends. Filesystem helpers and callers without supervised process cleanup still check session authority at broker launch.
 
 Interrupt requires current command authority. Termination retains permission to stop the original command, including its foreground session and descendants that retain its execution marker after detaching. A simultaneous command keeps running. A detached process that replaces its environment can discard the marker. Environment shutdown closes admission, removes the launchd job and verifies the entire resource coalition against the kernel. This includes descendants that discarded their marker. Backup must wait for successful shutdown. An unavailable kernel operation or missing receipt for a started generation blocks that proof.
 
