@@ -46,6 +46,18 @@ test('session DEV uses distinct roots and gates while the base and production bi
   assert.equal(digest(config), digest(before));
   assert.equal(developmentEnvironment(config, a.manifest, {}).heldGatewayPort, 20011);
 });
+test('native empty-slot stop and cleanup receive only their registered session ports',t=>{
+  const {config,make}=fixture(t), owner=make(1), other=make(2);
+  assert.equal(resolveDevelopment(config,owner.manifest).dev.stop.env.PUDDLES_CI_EMPTY_SLOT_PORTS,undefined);
+  for(const command of [config.dev.stop,config.devCleanup]) {
+    command.env={...command.env,PUDDLES_CI_EMPTY_SLOT_BACKEND:'macos-workspace'};
+  }
+  for(const {manifest} of [owner,other]) {
+    const slot=resolveDevelopment(config,manifest);
+    const expected=['gateway','held','fixture','embedding'].map(name=>manifest.inputs.development.ports[name]);
+    for(const command of [slot.dev.stop,slot.devCleanup]) assert.deepEqual(JSON.parse(command.env.PUDDLES_CI_EMPTY_SLOT_PORTS),expected);
+  }
+});
 test('recovery resolves immutable candidate data after registration removal, while new admission refuses it', t => {
   const {config, make} = fixture(t), a = make(1);
   const expected = resolveDevelopment(config, a.manifest);
