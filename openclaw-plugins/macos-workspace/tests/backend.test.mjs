@@ -272,7 +272,9 @@ test('broker refuses incomplete admission, cancelled commands and replaced mount
         mkdirSync(file('local'));
       }
       assert.notEqual((await execute(spec)).status, 0);
-      await assert.rejects(backend.finalizeExec({ token: spec.finalizeToken }));
+      const finalized = backend.finalizeExec({ token: spec.finalizeToken });
+      if (stage === 'cancelled') await finalized;
+      else await assert.rejects(finalized);
       assert.equal(existsSync(file('work/ran')), false);
     });
   }

@@ -149,6 +149,11 @@ def serve_connections(listener, generation, gateway, incarnation):
                 with lock:
                     if req['op'] == 'terminate' and token in preparing:
                         preparing[token]['cancelled'] = True
+                        unclaimed = pending.pop(token, None)
+                        if unclaimed is not None:
+                            # Revoking the ticket and waking its owner are atomic
+                            # with attachment. A delayed relay can never launch it.
+                            unclaimed['event'].set()
                     session = sessions.get(token)
                 sent = job_control.signal_command(group, token, session, req['op'] == 'terminate')
                 conn.sendall(b'SENT\n' if sent else b'EMPTY\n')
@@ -168,10 +173,10 @@ def serve_connections(listener, generation, gateway, incarnation):
                 raise ValueError('Only the current Gateway may prepare an execution')
             spec = req['spec']
             child_command(spec)
-            slot = {'event': threading.Event()}
             with lock:
-                if token in pending:
+                if token in preparing:
                     raise ValueError('Duplicate native ticket')
+                slot = {'event': threading.Event()}
                 pending[token] = slot
                 preparing[token] = slot
             conn.sendall(b'READY\n')
@@ -184,6 +189,8 @@ def serve_connections(listener, generation, gateway, incarnation):
                 with lock:
                     pending.pop(token, None)
                     attached = slot.get('attached')
+            if attached is None and slot.get('cancelled'):
+                return
             relay, pipes = attached
             confirmed = False
             code = dispatch(conn, relay, pipes, spec, owner_current, group, token, sessions, lock, slot)

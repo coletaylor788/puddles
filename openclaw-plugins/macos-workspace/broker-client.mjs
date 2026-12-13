@@ -33,7 +33,7 @@ export function verifyBrokerState(directory, mounts, helpersDir = import.meta.di
   return stat;
 }
 
-export async function prepareBrokerExec(directory, spec, assertCurrent, helpersDir = import.meta.dirname) {
+export async function prepareBrokerExec(directory, spec, assertCurrent, helpersDir = import.meta.dirname, isCancelled) {
   const relay = join(helpersDir, 'relay.py');
   const stat = verifyBrokerState(directory, []);
   let row = JSON.parse(readFileSync(join(directory, 'service-generation.json'), 'utf8'));
@@ -80,6 +80,12 @@ export async function prepareBrokerExec(directory, spec, assertCurrent, helpersD
       accept();
     } else if (line === 'CHECK') {
       if (socket.writableEnded || socket.destroyed) return;
+      if (isCancelled?.()) {
+        // Decline a claimed relay without granting dispatch. DONE still has
+        // to arrive before the supervisor acknowledges the requested stop.
+        socket.end();
+        return;
+      }
       try {
         assertCurrent();
         socket.write('GO\n');

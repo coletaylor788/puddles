@@ -106,7 +106,7 @@ export function createMacBackend(params, { protectedSkills, captureAuthority, sa
         if (admitted) assertJobCurrent();
         else assertCurrent();
       };
-      const prepared = prepareBrokerExec(brokerStateDir, spec, assertBrokerLaunch, helpersDir);
+      const prepared = prepareBrokerExec(brokerStateDir, spec, assertBrokerLaunch, helpersDir, () => cleanup?.terminated === true);
       if (!cleanup) return prepared;
       cleanup.spec = prepared;
       return {
