@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test, { after, before } from 'node:test';
@@ -233,4 +233,49 @@ test('native interrupt signals only the admitted, current command', onMac, async
   assert.equal(await cleanup.interrupt(2000), true);
   assert.equal((await running).status, 27);
   await backend.finalizeExec({ token: spec.finalizeToken });
+});
+
+test('a supervised shell admitted by the active turn can finish after the turn ends', onMac, async t => {
+  let active = true;
+  const { backend, file } = setup(t, {
+    captureAuthority: () => ({ assertCurrent() { assert.ok(active, 'ended invocation'); } }),
+  });
+  const cleanup = backend.prepareProcessCleanup({});
+  const spec = await backend.buildExecSpec({ command: 'printf done > result', env: cleanup.env });
+  spec.assertCurrent(); // The supervisor also checks during construction.
+  await spec.prepareCurrent();
+  spec.assertCurrent();
+  active = false;
+  const result = await execute(spec);
+  assert.equal(result.status, 0, result.stderr);
+  await backend.finalizeExec({ token: spec.finalizeToken });
+  assert.equal(readFileSync(file('work/result'), 'utf8'), 'done');
+});
+
+test('broker refuses incomplete admission, cancelled commands and replaced mounts', onMac, async t => {
+  for (const stage of ['construction', 'preparation', 'refused launch', 'cancelled', 'mount replaced']) {
+    await t.test(stage, async t => {
+      let active = true;
+      const { backend, file } = setup(t, {
+        captureAuthority: () => ({ assertCurrent() { assert.ok(active, 'ended invocation'); } }),
+      });
+      const cleanup = backend.prepareProcessCleanup({});
+      const spec = await backend.buildExecSpec({ command: 'touch ran', env: cleanup.env });
+      spec.assertCurrent();
+      if (stage !== 'construction') await spec.prepareCurrent();
+      if (stage === 'cancelled' || stage === 'mount replaced') spec.assertCurrent();
+      active = false;
+      if (stage === 'refused launch') assert.throws(spec.assertCurrent, /ended invocation/);
+      if (stage === 'cancelled') await cleanup.terminate();
+      if (stage === 'mount replaced') {
+        renameSync(file('local'), file('old-local'));
+        mkdirSync(file('local'));
+      }
+      assert.notEqual((await execute(spec)).status, 0);
+      const finalized = backend.finalizeExec({ token: spec.finalizeToken });
+      if (stage === 'cancelled') await finalized;
+      else await assert.rejects(finalized);
+      assert.equal(existsSync(file('work/ran')), false);
+    });
+  }
 });

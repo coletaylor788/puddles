@@ -55,6 +55,9 @@ export function resolveDevelopment(config, manifest, options = {}) {
       env: { ...Object.fromEntries(Object.entries(spec.env ?? {}).map(([key, value]) => [key, substitute(value)])),
         PUDDLES_CI_DEV_ROOT: root, PUDDLES_CI_DEV_SERVICES: profile, PUDDLES_CI_DEV_SESSION: binding.session } };
     validateCommand(result);
+    if (result.env.PUDDLES_CI_EMPTY_SLOT_BACKEND === 'macos-workspace') {
+      result.env.PUDDLES_CI_EMPTY_SLOT_PORTS = JSON.stringify(portNames.map(name=>binding.ports[name]));
+    }
     return result;
   };
   const dev = { ...config.dev, runtime: substitute(config.dev.runtime) };

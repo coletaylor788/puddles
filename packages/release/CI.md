@@ -181,12 +181,19 @@ event messages; report the status, build ID, run reference, and owning task.
 
 ### Target sandbox gate
 
-Every environment imports the frozen candidate sandbox image through the managed
-image path before preparation changes configuration. Installed acceptance
-verifies the runtime archive against an already-present image and exercises a
-cleanup-owned sandbox container. Missing images fail acceptance without an
-implicit load. Recipe and sandbox checks must both pass before the phase receipt
-is recorded.
+A candidate declares its runtime in the frozen build inputs. A native macOS
+candidate includes `ci-runtime.json` in the packaged application. Source and
+target check that the installed format matches the build. DEV and TEST
+exercise the native broker, media tools, browser isolation and writer cleanup.
+The production checks are read-only. Mixed or unrecognized formats fail.
+Native build and test commands use the pinned host toolchain and recorded
+fixtures. They can qualify on a host without Docker.
+
+During retirement, older candidates and backups still use their image
+contract. Before exposing a legacy configuration each target imports its frozen
+image. Installed acceptance verifies the archive against the installed image
+and exercises an owned container. Keep its explicit engine binding until
+the corresponding candidates, slots and recovery point have retired.
 
 ## Qualification and environment parity
 
@@ -235,7 +242,7 @@ fixture and embedding ports. New requests require the matching registered
 owner. Recovery uses the retained binding. The resolved DEV target and cleanup
 command are part of its gate identity.
 
-Keep shared TEST and PROD bindings separate from session DEV. Build and DEV
+Keep shared TEST and PROD bindings separate from session DEV. Legacy build and DEV
 Docker callers must use an explicit engine endpoint. When those share a machine
 with production, give CI separate engine storage and cleanup ownership. Never
 depend on the user's current Docker context.

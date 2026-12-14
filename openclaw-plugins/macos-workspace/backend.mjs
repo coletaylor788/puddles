@@ -88,16 +88,40 @@ export function createMacBackend(params, { protectedSkills, captureAuthority, sa
         const helper = join(helpersDir, 'pty.py');
         spec.argv.unshift(interpreter, '-I', '-B', '-S', helper);
       }
-      const assertCurrent = () => {
+      const assertJobCurrent = () => {
         if (cleanup?.terminated) throw new Error('Native command was cancelled before launch');
-        params.assertRuntimeCurrent?.();
         policy.assertCurrent();
+      };
+      const assertCurrent = () => {
+        assertJobCurrent();
+        params.assertRuntimeCurrent?.();
         authority?.assertCurrent();
       };
       assertCurrent();
-      const prepared = prepareBrokerExec(brokerStateDir, spec, assertCurrent, helpersDir);
-      if (cleanup) cleanup.spec = prepared;
-      return prepared;
+      // The supervisor can check the spec several times during construction.
+      // Only its check after prepareCurrent admits this exact relay for launch.
+      let preparingLaunch = false;
+      let admitted = false;
+      const assertBrokerLaunch = () => {
+        if (admitted) assertJobCurrent();
+        else assertCurrent();
+      };
+      const prepared = prepareBrokerExec(brokerStateDir, spec, assertBrokerLaunch, helpersDir, () => cleanup?.terminated === true);
+      if (!cleanup) return prepared;
+      cleanup.spec = prepared;
+      return {
+        ...await prepared,
+        prepareCurrent: async () => {
+          admitted = false;
+          assertCurrent();
+          preparingLaunch = true;
+        },
+        assertCurrent: () => {
+          admitted = false;
+          assertCurrent();
+          admitted = preparingLaunch;
+        },
+      };
     },
     async finalizeExec({ token }) {
       if (token) await finish(token);
