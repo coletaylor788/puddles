@@ -412,6 +412,21 @@ tail ~/Library/Logs/brew-autoupdate.log
 ```
 
 
+### Standalone Apple updates
+
+A separate system LaunchDaemon checks Apple Software Update at 04:15 local time each day. It selects recommended standalone Safari and Command Line Tools offers with recognized metadata and no restart action. It checks for an active CI build, runner or compiler before each install and defers to the next day if one is active. The check is a snapshot and cannot reserve the machine against new work.
+
+Preview the eligible offers from the checkout. Install the schedule from an administrator account. Loading the schedule does not run an update immediately.
+
+```bash
+/usr/bin/python3 -I scripts/mac-mini/apple-standalone-updates.py --preview
+sudo scripts/mac-mini/install-apple-standalone-updates.sh
+sudo launchctl print system/com.puddles.apple-standalone-updates
+```
+
+The job writes its results to `/var/log/puddles-apple-updates.log`. Use Software Update in System Settings to install macOS when someone is available to handle the restart.
+
+
 ---
 
 ## 14. iCloud backup convention
