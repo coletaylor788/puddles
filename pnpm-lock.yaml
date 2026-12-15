@@ -215,6 +215,18 @@ importers:
         specifier: ^3.0.0
         version: 3.2.4(@types/node@22.19.17)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.9.0)
 
+  openclaw-plugins/macos-workspace:
+    devDependencies:
+      '@openclaw/fs-safe':
+        specifier: 0.28.2
+        version: 0.28.2
+      esbuild:
+        specifier: ^0.25.0
+        version: 0.25.12
+      openclaw:
+        specifier: 2026.12.2
+        version: 2026.12.2(@aws-sdk/credential-provider-node@3.972.36)(@cfworker/json-schema@4.1.6)(@opentelemetry/api@1.10.0)(google-auth-library@10.6.2)
+
   openclaw-plugins/rocket-money:
     dependencies:
       '@modelcontextprotocol/sdk':

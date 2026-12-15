@@ -22,6 +22,8 @@ export function validateConfiguration(config) {
   separate([config.root, config.backup.root, config.test.runtime, config.prod.runtime]);
   if (!config.backup.paths.some(entry => entry.path === config.prod.runtime)) throw new Error('Backup must include production runtime');
   if (config.backup.paths.some(entry => entry.path === config.prod.runtime && entry.allowAbsent)) throw new Error('Production runtime must exist in the backup');
+  if (config.backup.recoveryFormat && config.backup.paths.find(entry => entry.name === config.backup.recoveryFormat.runtimeName)?.path !== config.prod.runtime)
+    throw Error('Recovery format must identify the deployed production runtime');
   for (const entry of config.backup.paths) separate([entry.path, config.test.runtime, config.root]);
   return config;
 }

@@ -1,0 +1,7 @@
+{
+  "name": "puddles-native-image-codecs",
+  "private": true,
+  "dependencies": {
+    "@jsquash/avif": "2.1.1"
+  }
+}

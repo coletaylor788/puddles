@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, symlinkSync, mkdirSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
+import { closeNative } from '../native.mjs';
 import { validateSpec, browserRunArgs, inspectBrowser, containerName, stopBrowser, ensureBrowser } from '../launch.mjs';
 const spec = { version: 1, image: 'sha256:' + 'a'.repeat(64), docker: '/usr/bin/docker',
   dockerHost: 'unix:///host/docker.sock', stateDir: '/protected/vercel',
@@ -159,4 +160,50 @@ test('stop waits for Docker automatic removal after the process exits', () => {
     return execute(binding, args);
   });
   assert.equal(listedAfterStop, 2);
+});
+
+
+test('native specification binds Chrome to a private profile and exact downloads leaf', () => {
+  const native = { version:2, headless:true, executable:'/apps/chrome', stateDir:'/browser/control',
+    profile:'/browser/control/native-profile', downloads:'/browser/control/downloads' };
+  assert.deepEqual(validateSpec(native), native);
+  assert.throws(()=>validateSpec({...native,profile:'/Users/fixture/Library/Application Support/Default'}), /dedicated/);
+  assert.throws(()=>validateSpec({...native,downloads:'/workspace/downloads'}), /dedicated/);
+  assert.throws(()=>validateSpec({...native,connectionProxy:'http://fixture'}), /Unsupported/);
+});
+
+test('the installed primary shutdown selects only the declared second native controller before rollback', async t=>{
+  const {nativeStopOrder}=await import('../native.mjs');
+  const {writeFileSync}=await import('node:fs');
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'browser-stop-order-')));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const native=stateDir=>({version:2,headless:true,executable:'/apps/chrome',stateDir,profile:join(stateDir,'native-profile'),downloads:join(stateDir,'downloads')});
+  const primary=native(join(root,'first')),secondary=native(join(root,'state/second'));
+  const other=join(secondary.stateDir,'config.json');
+  const owned={...primary,additionalStopSpec:other};
+  mkdirSync(primary.stateDir,{recursive:true});mkdirSync(secondary.stateDir,{recursive:true});
+  writeFileSync(other,JSON.stringify(secondary));
+  assert.deepEqual(nativeStopOrder(owned),[secondary,owned]);
+  assert.deepEqual(nativeStopOrder(primary),[primary]);
+  assert.deepEqual(validateSpec(spec),spec);
+  for(const path of [join(root,'config.json'),join(primary.stateDir,'config.json'),join(root,'../outsider/config.json')])
+    assert.throws(()=>nativeStopOrder({...primary,additionalStopSpec:path}),/shutdown spec/);
+  writeFileSync(other,JSON.stringify({...secondary,additionalStopSpec:join(root,'state/third/config.json')}));
+  assert.throws(()=>nativeStopOrder(owned),/identity differs/);
+  writeFileSync(other,JSON.stringify(primary));
+  assert.throws(()=>nativeStopOrder(owned),/identity differs/);
+});
+
+test('shutdown rejects a linked daemon socket before invoking the packaged CLI', t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'browser-socket-')));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const stateDir = join(root, 'controller'), sockets = join(stateDir, 'owner-sockets');
+  mkdirSync(sockets, {recursive:true});
+  const marker = join(root, 'called'), cli = join(root, 'record.mjs');
+  writeFileSync(cli, "import {writeFileSync} from 'node:fs'; writeFileSync("+JSON.stringify(marker)+",'called');");
+  symlinkSync(join(root, 'other-role.sock'), join(sockets, 'default.sock'));
+  const spec = {version:2, headless:true, stateDir, executable:'/fixture/chrome',
+    profile:join(stateDir,'native-profile'), downloads:join(stateDir,'downloads')};
+  assert.throws(() => closeNative(spec,cli), /Unrecognized browser daemon socket/);
+  assert.equal(existsSync(marker),false);
 });

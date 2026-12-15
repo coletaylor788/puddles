@@ -475,3 +475,34 @@ for (const name of ['dev', 'test', 'prod']) test(`${name} rejects invalid post-i
   else assert.throws(() => validateConfiguration(f.config), /Command requires/);
   assert.deepEqual(f.seen, []);
 });
+
+test('failed promotion of a marked native application restores the legacy predecessor from the transaction backup',async t=>{
+  const f=fixture(t),image='sha256:'+'5'.repeat(64),path=join(f.root,'config.json');
+  f.config.backup.paths.push({name:'config',path});
+  f.config.backup.recoveryFormat={runtimeName:'runtime',configName:'config',browserSpecs:[]};
+  const old=JSON.stringify({agents:{defaults:{sandbox:{backend:'docker',docker:{image}}}}});
+  writeFileSync(path,old);
+  mkdirSync(join(f.config.prod.runtime,'sandbox-tools'));
+  writeFileSync(join(f.config.prod.runtime,'sandbox-tools/manifest.json'),JSON.stringify({version:1,image}));
+  writeFileSync(join(f.ticket.artifact,'ci-runtime.json'),JSON.stringify({version:1,backend:'macos-workspace'}));
+  f.config.prod.prepare=f.config.prod.tests;
+  enqueue(f.config.root,f.ticket);
+  const seen=[];
+  const result=await runNext(f.config,async(_command,env)=>{
+    const phase=env.PUDDLES_RELEASE_PHASE;seen.push(phase);
+    if(phase==='prod-prepare') writeFileSync(path,JSON.stringify({agents:{defaults:{sandbox:{backend:'macos-workspace'}}}}));
+    if(phase==='prod-tests') {
+      assert.ok(existsSync(join(f.config.prod.runtime,'ci-runtime.json')));
+      throw Error('Native promotion failed');
+    }
+    if(phase==='restore-health') {
+      assert.equal(readFileSync(path,'utf8'),old);
+      assert.ok(existsSync(join(f.config.prod.runtime,'sandbox-tools/manifest.json')));
+      assert.equal(existsSync(join(f.config.prod.runtime,'ci-runtime.json')),false);
+    }
+  });
+  assert.equal(result.status,'failed');
+  assert.equal(verifyBackup(f.config.backup).backend,'docker');
+  assert.ok(seen.includes('restore-health'));
+  assert.equal(readQueue(f.config.root).active,null);
+});

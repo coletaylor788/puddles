@@ -163,6 +163,7 @@ After enabling, add the config block below.
 | `applePimMcpCwd` | | — | Working directory for the subprocess. |
 | `applePimMcpEnv` | | — | Extra env vars passed to the subprocess. |
 | `configDir` | | — | Gateway-level default `APPLE_PIM_CONFIG_DIR`. Overridden per-agent if `<workspaceDir>/apple-pim/config.json` exists. See [Per-agent calendar filtering](#per-agent-calendar-filtering). |
+| `agentProfiles` | | — | Host-owned, fail-closed profiles keyed by agent ID. A configured profile overrides workspace configuration and is checked before every call. |
 | `trustedAttendeeDomains` | | `[]` | Email domains whose attendees auto-pass the egress guard without a Contacts lookup. Case-insensitive; leading `@` accepted. |
 | `llmProvider` | ✅ | — | Node module specifier whose default export implements `mcp-hooks` `LLMClient` (see [`packages/mcp-hooks/README.md`](../../packages/mcp-hooks/README.md)). |
 | `llmProviderOptions` | | `{}` | Extra opts forwarded to the provider constructor (merged with `{ model }`). |
@@ -195,6 +196,21 @@ After enabling, add the config block below.
 ```
 
 ### Per-agent calendar filtering
+
+For an access boundary, use `agentProfiles` with a host-owned `configDir`,
+`mode`, `calendars`, optional writable `defaultCalendar`, and optional
+`readOnly`. The plugin checks that `config.json` exactly matches this policy
+before every bridge call. A missing, malformed, or stale required profile
+blocks the call. Workspace profiles remain a backward-compatible convenience
+only for agents without an `agentProfiles` entry.
+
+A reusable setup keeps the primary agent in `mode: "all"` with its own
+private default, then assigns specialist agents only the shared calendar IDs
+they need. For example, a household specialist might receive `CAL-SHARED-A`
+and `CAL-SHARED-B`, with one selected as its explicit write default. Use stable
+provider IDs rather than display names, because two calendars can share a name.
+The host profile remains the authority even if a specialist can edit its own
+workspace files.
 
 `secure-apple-calendar` resolves a per-agent `APPLE_PIM_CONFIG_DIR` at tool
 registration time, so each agent can see a different subset of calendars.
