@@ -1,0 +1,386 @@
+diff --git a/extensions/facetime/openclaw.plugin.json b/extensions/facetime/openclaw.plugin.json
+index d16829709..c965b806d 100644
+--- a/extensions/facetime/openclaw.plugin.json
++++ b/extensions/facetime/openclaw.plugin.json
+@@ -32,6 +32,7 @@
+           "model": { "type": "string" },
+           "voice": { "type": "string" },
+           "sessionKey": { "type": "string", "default": "main" },
++          "nativeAgentConsult": { "type": "boolean", "default": false },
+           "toolPolicy": {
+             "type": "string",
+             "enum": ["safe-read-only", "owner", "none"],
+@@ -59,6 +60,11 @@
+     "realtime.model": { "label": "Realtime Model", "advanced": true },
+     "realtime.voice": { "label": "Realtime Voice", "advanced": true },
+     "realtime.sessionKey": { "label": "Agent Session Key", "advanced": true },
++    "realtime.nativeAgentConsult": {
++      "label": "Use Native Agent Consultation",
++      "help": "Use a voice model that delegates requests directly to the agent during a FaceTime call.",
++      "advanced": true
++    },
+     "realtime.toolPolicy": { "label": "Tool Policy", "advanced": true }
+   },
+   "configContracts": {
+diff --git a/extensions/facetime/src/config.ts b/extensions/facetime/src/config.ts
+index e80275c7d..25cba5c61 100644
+--- a/extensions/facetime/src/config.ts
++++ b/extensions/facetime/src/config.ts
+@@ -11,7 +11,12 @@ import {
+ } from "openclaw/plugin-sdk/string-coerce-runtime";
+ 
+ type ProducedFaceTimeConfig = ReturnType<typeof resolveFaceTimeConfig>;
+-type OptionalRealtimeFields = "provider" | "model" | "voice" | "instructions";
++type OptionalRealtimeFields =
++  | "provider"
++  | "model"
++  | "voice"
++  | "instructions"
++  | "nativeAgentConsult";
+ export type FaceTimeConfig = Omit<ProducedFaceTimeConfig, "realtime"> & {
+   realtime: Omit<ProducedFaceTimeConfig["realtime"], OptionalRealtimeFields> &
+     Partial<Pick<ProducedFaceTimeConfig["realtime"], OptionalRealtimeFields>>;
+@@ -63,6 +68,7 @@ export function resolveFaceTimeConfig(input: unknown) {
+       model: normalizeOptionalString(realtime.model),
+       voice: normalizeOptionalString(realtime.voice),
+       sessionKey: normalizeOptionalString(realtime.sessionKey) ?? "main",
++      nativeAgentConsult: realtime.nativeAgentConsult === true,
+       toolPolicy: resolveRealtimeVoiceAgentConsultToolPolicy(realtime.toolPolicy),
+       instructions: normalizeOptionalString(realtime.instructions) ?? DEFAULT_INSTRUCTIONS,
+       providers: resolveProviders(realtime.providers),
+diff --git a/extensions/facetime/src/talk-consult-controller.ts b/extensions/facetime/src/talk-consult-controller.ts
+index 1190b96a1..697d68ff6 100644
+--- a/extensions/facetime/src/talk-consult-controller.ts
++++ b/extensions/facetime/src/talk-consult-controller.ts
+@@ -7,6 +7,7 @@ import {
+   consultRealtimeVoiceAgent,
+   REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME,
+   resolveRealtimeVoiceAgentConsultToolsAllow,
++  type RealtimeVoiceAgentConsultRunner,
+   type RealtimeVoiceBridgeSession,
+   type RealtimeVoiceTranscriptEntry,
+   type RealtimeVoiceToolCallEvent,
+@@ -52,6 +53,45 @@ export function createFaceTimeConsultController(params: {
+ }) {
+   const pending = new Map<string, PendingAgentConsult>();
+   let hangupRequested = false;
++  let callConsultScope = new AbortController();
++
++  const consultAgent = (args: unknown, abortSignal: AbortSignal) =>
++    consultRealtimeVoiceAgent({
++      cfg: params.fullConfig,
++      agentRuntime: params.runtime.agent,
++      logger: params.logger,
++      agentId: params.consultAgentId,
++      sessionKey: params.consultSessionKey,
++      spawnedBy: params.requesterSessionKey,
++      senderId: params.senderId,
++      senderIsOwner: true,
++      contextMode: "fork",
++      messageProvider: AGENT_CONSULT_MESSAGE_PROVIDER,
++      lane: `facetime:${params.normalizedCallUUID}`,
++      runIdPrefix: `facetime:${params.normalizedCallUUID}`,
++      args,
++      transcript: params.transcript,
++      surface: "a private FaceTime call",
++      userLabel: "Caller",
++      assistantLabel: "Assistant",
++      questionSourceLabel: "caller",
++      toolsAllow: resolveRealtimeVoiceAgentConsultToolsAllow(params.config.realtime.toolPolicy),
++      extraSystemPrompt: CONSULT_SYSTEM_PROMPT,
++      thinkLevel: "off",
++      abortSignal,
++    });
++
++  const runAgentConsult: RealtimeVoiceAgentConsultRunner = async ({ prompt, signal }) => {
++    if (params.isUnavailable() || params.config.realtime.toolPolicy === "none") {
++      throw new Error("FaceTime agent consultation is unavailable");
++    }
++    const callSignal = callConsultScope.signal;
++    const abortSignal = signal ? AbortSignal.any([callSignal, signal]) : callSignal;
++    abortSignal.throwIfAborted();
++    const result = await consultAgent({ question: prompt }, abortSignal);
++    abortSignal.throwIfAborted();
++    return result;
++  };
+ 
+   const ownsConsult = (consult: PendingAgentConsult) =>
+     pending.get(consult.callId) === consult &&
+@@ -86,6 +126,8 @@ export function createFaceTimeConsultController(params: {
+     consult.abortController.abort(new Error(`FaceTime agent consult ${reason}`));
+   };
+   const abortForClose = () => {
++    callConsultScope.abort(new Error("FaceTime call closed or reset"));
++    callConsultScope = new AbortController();
+     for (const consult of pending.values()) {
+       consult.cancelRequested = true;
+       pending.delete(consult.callId);
+@@ -307,30 +349,7 @@ export function createFaceTimeConsultController(params: {
+         final: true,
+       });
+     };
+-    void consultRealtimeVoiceAgent({
+-      cfg: params.fullConfig,
+-      agentRuntime: params.runtime.agent,
+-      logger: params.logger,
+-      agentId: params.consultAgentId,
+-      sessionKey: params.consultSessionKey,
+-      spawnedBy: params.requesterSessionKey,
+-      senderId: params.senderId,
+-      senderIsOwner: true,
+-      contextMode: "fork",
+-      messageProvider: AGENT_CONSULT_MESSAGE_PROVIDER,
+-      lane: `facetime:${params.normalizedCallUUID}`,
+-      runIdPrefix: `facetime:${params.normalizedCallUUID}`,
+-      args: event.args,
+-      transcript: params.transcript,
+-      surface: "a private FaceTime call",
+-      userLabel: "Caller",
+-      assistantLabel: "Assistant",
+-      questionSourceLabel: "caller",
+-      toolsAllow: resolveRealtimeVoiceAgentConsultToolsAllow(params.config.realtime.toolPolicy),
+-      extraSystemPrompt: CONSULT_SYSTEM_PROMPT,
+-      thinkLevel: "off",
+-      abortSignal: consult.abortController.signal,
+-    }).then(
++    void consultAgent(event.args, consult.abortController.signal).then(
+       (result) => deliverResult(result),
+       async (error: unknown) => {
+         if (!ownsConsult(consult) || consult.cancelRequested) {
+@@ -342,5 +361,5 @@ export function createFaceTimeConsultController(params: {
+       },
+     );
+   };
+-  return { abortForClose, handleToolCall };
++  return { abortForClose, handleToolCall, runAgentConsult };
+ }
+diff --git a/extensions/facetime/src/talk-driver-config.ts b/extensions/facetime/src/talk-driver-config.ts
+index 2d13b5642..eef085a55 100644
+--- a/extensions/facetime/src/talk-driver-config.ts
++++ b/extensions/facetime/src/talk-driver-config.ts
+@@ -46,10 +46,23 @@ export function agentIdFromSessionKey(sessionKey: string, config: OpenClawConfig
+ }
+ 
+ export function buildRealtimeInstructions(params: {
++  nativeConsult?: boolean;
+   instructions: string | undefined;
+   bootstrapContext: string | undefined;
+   toolPolicy: FaceTimeConfig["realtime"]["toolPolicy"];
+ }): string {
++  if (params.nativeConsult) {
++    return [
++      params.instructions?.trim(),
++      params.bootstrapContext?.trim(),
++      "The caller controls hangup in FaceTime.",
++      params.toolPolicy === "none"
++        ? "Agent consultation is disabled for this call."
++        : "Delegate requests for actions, tools, current facts, memory, or workspace information to the configured agent. Speak its answer to the caller.",
++    ]
++      .filter(Boolean)
++      .join("\n\n");
++  }
+   const callControlInstructions = [
+     "Call control:",
+     `- When the caller asks you to hang up, end, leave, or disconnect the current FaceTime call, call ${FACETIME_END_CALL_TOOL_NAME} immediately.`,
+@@ -124,7 +137,7 @@ export async function resolveFaceTimeRealtimeProvider(params: {
+       }),
+     ),
+   );
+-  return resolveConfiguredRealtimeVoiceProviderAsync({
++  const resolved = await resolveConfiguredRealtimeVoiceProviderAsync({
+     configuredProviderId,
+     providerConfigs: providers,
+     providerConfigOverrides: params.config.realtime.voice
+@@ -136,4 +149,16 @@ export async function resolveFaceTimeRealtimeProvider(params: {
+     surface: "bridge",
+     noRegisteredProviderMessage: "No realtime voice provider registered",
+   });
++  if (params.config.realtime.nativeAgentConsult) {
++    const family = resolved.capabilities?.modelFamilySettings;
++    const model = resolved.providerConfig.model ?? resolved.provider.defaultModel;
++    if (
++      !family?.gatewayRelayHandlesAgentConsult ||
++      typeof model !== "string" ||
++      (model !== family.family && !model.startsWith(`${family.family}-`))
++    ) {
++      throw new Error("The selected FaceTime model does not advertise native agent consultation");
++    }
++  }
++  return resolved;
+ }
+diff --git a/extensions/facetime/src/talk-driver.ts b/extensions/facetime/src/talk-driver.ts
+index 552e2814f..1c68476ae 100644
+--- a/extensions/facetime/src/talk-driver.ts
++++ b/extensions/facetime/src/talk-driver.ts
+@@ -417,6 +417,7 @@ export async function startFaceTimeTalkDriver(params: {
+       if (params.signal?.aborted || stopped || mediaSuspended) {
+         throw new Error("FaceTime talk startup aborted");
+       }
++      const nativeConsult = params.config.realtime.nativeAgentConsult === true;
+       bridge = createRealtimeVoiceBridgeSession({
+         provider: resolved.provider,
+         capabilities: resolved.capabilities,
+@@ -427,6 +428,7 @@ export async function startFaceTimeTalkDriver(params: {
+         // Configured voice/personality instructions remain customizable, but the
+         // authoritative-agent boundary must not disappear when they are replaced.
+         instructions: buildRealtimeInstructions({
++          nativeConsult,
+           instructions: params.config.realtime.instructions,
+           bootstrapContext,
+           toolPolicy: params.config.realtime.toolPolicy,
+@@ -435,9 +437,13 @@ export async function startFaceTimeTalkDriver(params: {
+         triggerGreetingOnReady: false,
+         initialGreetingInstructions: initialGreeting.instructions,
+         markStrategy: "ack-immediately",
+-        tools: resolveRealtimeVoiceAgentConsultTools(params.config.realtime.toolPolicy, [
+-          FACETIME_END_CALL_TOOL,
+-        ]),
++        ...(nativeConsult
++          ? { runAgentConsult: consultController.runAgentConsult }
++          : {
++              tools: resolveRealtimeVoiceAgentConsultTools(params.config.realtime.toolPolicy, [
++                FACETIME_END_CALL_TOOL,
++              ]),
++            }),
+         audioSink: {
+           isOpen: () => !stopped && !mediaSuspended,
+           sendAudio(audio, metadata) {
+diff --git a/extensions/facetime/tests/talk-driver.consult.test.ts b/extensions/facetime/tests/talk-driver.consult.test.ts
+index 7faa358c8..f30eb8723 100644
+--- a/extensions/facetime/tests/talk-driver.consult.test.ts
++++ b/extensions/facetime/tests/talk-driver.consult.test.ts
+@@ -1,5 +1,7 @@
+ import { withTimeout } from "openclaw/plugin-sdk/time-runtime";
+ import { beforeEach, describe, expect, it, vi } from "vitest";
++import { resolveFaceTimeConfig } from "../src/config.js";
++import { resolveFaceTimeRealtimeProvider } from "../src/talk-driver-config.js";
+ import {
+   mocks,
+   resetTalkDriverMocks,
+@@ -22,9 +24,126 @@ function consult(itemId: string, callId: string, question: string) {
+   });
+ }
+ 
++function nativeParams(toolPolicy: "owner" | "none" = "owner") {
++  return startParams({
++    config: resolveFaceTimeConfig({ realtime: { nativeAgentConsult: true, toolPolicy } }),
++  });
++}
++
++function resolveRelayProvider(model = "fixture-live-1") {
++  const resolved = {
++    provider: { id: "fixture" },
++    providerConfig: { model },
++    capabilities: {
++      modelFamilySettings: { family: "fixture-live", gatewayRelayHandlesAgentConsult: true },
++    },
++  };
++  mocks.resolveProvider.mockReturnValueOnce(resolved);
++}
++
+ describe("FaceTime talk driver consult delivery", () => {
+   beforeEach(resetTalkDriverMocks);
+ 
++  it("returns a relay consultation to the provider with the admitted caller's context", async () => {
++    resolveRelayProvider();
++    const settle = deferConsult();
++    const driver = await startReadyFaceTimeTalkDriver(nativeParams());
++    try {
++      mocks.sessionParams?.onTranscript?.("user", "Check my calendar.", true);
++      const runner = mocks.createSession.mock.calls[0][0].runAgentConsult;
++      expect(runner).toBeTypeOf("function");
++      const reply = runner({ prompt: "Find the next meeting" });
++      await vi.waitFor(() => expect(mocks.consult).toHaveBeenCalledOnce());
++      expect(mocks.consult).toHaveBeenCalledWith(
++        expect.objectContaining({
++          args: { question: "Find the next meeting" },
++          agentId: "main",
++          sessionKey: "agent:main:facetime:call-1",
++          spawnedBy: "agent:main:main",
++          senderId: "caller@example.com",
++          senderIsOwner: true,
++          contextMode: "fork",
++          toolsAllow: [],
++          transcript: expect.arrayContaining([
++            expect.objectContaining({ text: "Check my calendar." }),
++          ]),
++        }),
++      );
++      settle({ text: "Your next meeting starts at ten." });
++      await expect(reply).resolves.toEqual({ text: "Your next meeting starts at ten." });
++      expect(mocks.bridge.submitToolResult).not.toHaveBeenCalled();
++    } finally {
++      await driver.close();
++    }
++  });
++
++  it.each(["provider-cancel", "hangup"])("aborts pending relay work on %s", async (cause) => {
++    resolveRelayProvider();
++    mocks.consult.mockImplementationOnce(
++      ({ abortSignal }: { abortSignal: AbortSignal }) =>
++        new Promise((_resolve, reject) => {
++          abortSignal.addEventListener("abort", () => reject(new Error("cancelled")), {
++            once: true,
++          });
++        }),
++    );
++    const driver = await startReadyFaceTimeTalkDriver(nativeParams());
++    try {
++      const controller = new AbortController();
++      const runner = mocks.createSession.mock.calls[0][0].runAgentConsult;
++      const reply = runner({ prompt: "Check the schedule.", signal: controller.signal });
++      const rejected = expect(reply).rejects.toThrow();
++      await vi.waitFor(() => expect(mocks.consult).toHaveBeenCalledOnce());
++      const [{ abortSignal }] = mocks.consult.mock.calls[0];
++      if (cause === "provider-cancel") {
++        controller.abort();
++      } else {
++        await driver.close("carrier-ended");
++      }
++      expect(abortSignal.aborted).toBe(true);
++      await rejected;
++      expect(mocks.bridge.submitToolResult).not.toHaveBeenCalled();
++    } finally {
++      await driver.close();
++    }
++  });
++
++  it("denies relay consultations when agent tools are disabled", async () => {
++    resolveRelayProvider();
++    const driver = await startReadyFaceTimeTalkDriver(nativeParams("none"));
++    try {
++      const session = mocks.createSession.mock.calls[0][0];
++      await expect(session.runAgentConsult({ prompt: "Check my calendar" })).rejects.toThrow();
++      expect(mocks.consult).not.toHaveBeenCalled();
++    } finally {
++      await driver.close();
++    }
++  });
++
++  it("keeps the ordinary tool path even for a relay-capable model without opt-in", async () => {
++    resolveRelayProvider();
++    const driver = await startReadyFaceTimeTalkDriver();
++    try {
++      const session = mocks.createSession.mock.calls[0][0];
++      expect(session.runAgentConsult).toBeUndefined();
++      expect(session.onToolCall).toBeTypeOf("function");
++    } finally {
++      await driver.close();
++    }
++  });
++
++  it("rejects an unsupported model when native consultation is required", async () => {
++    resolveRelayProvider("fixture-realtime-2");
++    const params = nativeParams();
++    await expect(
++      resolveFaceTimeRealtimeProvider({
++        config: params.config,
++        fullConfig: params.fullConfig,
++        agentId: "main",
++      }),
++    ).rejects.toThrow("does not advertise native agent consultation");
++  });
++
+   it("cancels a superseded consult without aborting its successor on late completion", async () => {
+     mocks.consult.mockImplementation(() => new Promise<{ text: string }>(() => {}));
+     const finishFirst = deferConsult();
