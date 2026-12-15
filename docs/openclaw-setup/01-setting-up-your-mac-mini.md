@@ -412,6 +412,12 @@ tail ~/Library/Logs/brew-autoupdate.log
 ```
 
 
+### Notify a service owner about a Node upgrade
+
+On a host that uses the unversioned Homebrew Node formula, the optional installer argument `--publish-node SERVICE_USER` enables a receipt after each successful weekly upgrade. Set this up together with a consumer in that user's launchd domain. The receipt at `/opt/homebrew/var/puddles-node/installed` contains the exact keg path and Node version on separate lines.
+
+The consumer uses its own privileges to restart services that still use a previous runtime. After adoption it atomically writes the same bytes to `acknowledged/installed` under the receipt directory. The job reports an outstanding handoff and preserves old packages if the acknowledgment is missing. The normal installer without arguments uses the original weekly upgrade flow.
+
 ### Standalone Apple updates
 
 A separate system LaunchDaemon checks Apple Software Update at 04:15 local time each day. It selects recommended standalone Safari and Command Line Tools offers with recognized metadata and no restart action. It checks for an active CI build, runner or compiler before each install and defers to the next day if one is active. The check is a snapshot and cannot reserve the machine against new work.
