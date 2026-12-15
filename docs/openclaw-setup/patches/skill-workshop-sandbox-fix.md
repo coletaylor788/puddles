@@ -1,7 +1,21 @@
-# Skill Workshop in sandboxed chats
+# Skill Workshop follows the agent's tool permissions
 
-On OpenClaw 2026.12.2, the bundled Workshop plugin builds the tool for a chat turn. Stock construction hides it from every sandboxed turn. This patch admits a direct owner chat when the agent's effective sandbox policy names `skill_workshop` and permits it. The Gateway still applies ordinary agent and run tool policy.
+On OpenClaw 2026.12.2, stock Workshop construction hides the tool from every
+sandboxed turn. This patch admits an agent whose effective sandbox policy names
+and permits `skill_workshop`. Its ordinary tool policy and explicit denies still
+apply.
 
-Workshop saves to the current agent's learned skills directory. The native tool validates files, records versions and supports undo. The CLI bridge regression exercises discovery, creation and readback with isolated state. It also checks that a sandbox without the grant cannot call the tool.
+The grant belongs to the agent. Direct text, voice, scheduled work, background
+completion and child invocation use the same tool. Invocation source does not
+remove the schema or add an execution denial. The CLI keeps the same effective
+tool catalog across those turns and can reuse its native session. An actual
+permission change still invalidates that catalog normally.
 
-The [repair plan](../../plans/workshop-sandbox-access.md) records the approved scope and release checks.
+Workshop writes the agent's learned-skills library. Native validation, versions,
+undo and review behavior remain in place. A human's personal library still needs
+its own authoring authority. A remembered personal-library presentation cannot
+hide an agent's separately granted learned-skills tool on a later invocation.
+
+The real CLI MCP bridge regression creates and reads synthetic skills from each
+invocation source, checks identical catalogs, and preserves denied-grant and
+personal-authority cases. Tests write only isolated fixture state.
