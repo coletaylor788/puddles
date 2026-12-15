@@ -40,7 +40,7 @@ Messages retains the exchange. OpenClaw also records delivered commands and can 
 
 **Approval:** Production approved for the owner-only sign-in command. **Approval reference:** The requester approved the command for public Puddles on December 14. Private deployment bindings travel with the installation.
 
-The command implementation is in preparation. Privacy of mirrored commands and later quoted replies still requires installed verification.
+The draft implements both commands and builds on the native CI toolchain. Keep the plugin disabled until the installed gateway protects both mirrored commands and later quoted replies.
 
 ## Agent section
 
@@ -70,7 +70,7 @@ Enable only after the installed privacy tests and independent review pass. The p
 
 ### Review log
 
-The earlier review identified a mirrored command input and a later quoted reply that could reach agent context. Both require verification on the release candidate.
+Independent review found two paths that expose the pasted code. The [command delivery mirror](https://github.com/openclaw/openclaw/blob/v2026.12.2/src/config/sessions/transcript.ts) writes unlabelled arguments into the user transcript. A subsequent message can independently include the original text as a [quoted reply in model input](https://github.com/openclaw/openclaw/blob/v2026.12.2/src/auto-reply/reply/inbound-meta.ts). Review of the pinned command API and iMessage adapter found no command-only integration that covers both. A filter at the local iMessage bridge would cover incoming messages before the gateway reads them. That broader scope awaits approval.
 
 ### Checklist
 
