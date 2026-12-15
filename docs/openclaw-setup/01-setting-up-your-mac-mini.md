@@ -392,7 +392,7 @@ Tailscale's Homebrew install can't auto-update itself, and you don't want to be 
 
 ### What's in the repo
 
-- `scripts/mac-mini/brew-autoupdate.sh` — runs `brew update && brew upgrade && brew cleanup`, logging to `~/Library/Logs/brew-autoupdate.log`
+- `scripts/mac-mini/brew-autoupdate.sh` logs installed versions before and after the upgrade, checks that Tailscale reports a running backend on the installed version, then cleans up old packages. A failed step returns a nonzero exit status to launchd.
 - `scripts/mac-mini/com.cole.brew-autoupdate.plist` — system LaunchDaemon, fires Sundays at 03:00 local
 - `scripts/mac-mini/install-brew-autoupdate.sh` — installs both with the right perms
 
@@ -406,11 +406,9 @@ sudo ./scripts/mac-mini/install-brew-autoupdate.sh
 ### Validate
 
 ```bash
-# Trigger immediately to confirm it works
-sudo launchctl kickstart -k system/com.cole.brew-autoupdate
-sleep 60
+# After the scheduled run, check the last exit code and completion line.
+sudo launchctl print system/com.cole.brew-autoupdate
 tail ~/Library/Logs/brew-autoupdate.log
-# Expect to see "=== done @ ... ===" with a freed-disk-space line
 ```
 
 
