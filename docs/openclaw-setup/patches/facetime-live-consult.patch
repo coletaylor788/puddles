@@ -246,25 +246,18 @@ index 552e2814f..1c68476ae 100644
            isOpen: () => !stopped && !mediaSuspended,
            sendAudio(audio, metadata) {
 diff --git a/extensions/facetime/tests/talk-driver.consult.test.ts b/extensions/facetime/tests/talk-driver.consult.test.ts
-index 7faa358c8..f30eb8723 100644
+index 7faa358c8..0bcf4dc90 100644
 --- a/extensions/facetime/tests/talk-driver.consult.test.ts
 +++ b/extensions/facetime/tests/talk-driver.consult.test.ts
-@@ -1,5 +1,7 @@
- import { withTimeout } from "openclaw/plugin-sdk/time-runtime";
- import { beforeEach, describe, expect, it, vi } from "vitest";
-+import { resolveFaceTimeConfig } from "../src/config.js";
-+import { resolveFaceTimeRealtimeProvider } from "../src/talk-driver-config.js";
- import {
-   mocks,
-   resetTalkDriverMocks,
-@@ -22,9 +24,126 @@ function consult(itemId: string, callId: string, question: string) {
+@@ -22,9 +22,128 @@ function consult(itemId: string, callId: string, question: string) {
    });
  }
  
 +function nativeParams(toolPolicy: "owner" | "none" = "owner") {
-+  return startParams({
-+    config: resolveFaceTimeConfig({ realtime: { nativeAgentConsult: true, toolPolicy } }),
-+  });
++  const params = startParams();
++  params.config.realtime.nativeAgentConsult = true;
++  params.config.realtime.toolPolicy = toolPolicy;
++  return params;
 +}
 +
 +function resolveRelayProvider(model = "fixture-live-1") {
@@ -370,6 +363,7 @@ index 7faa358c8..f30eb8723 100644
 +  });
 +
 +  it("rejects an unsupported model when native consultation is required", async () => {
++    const { resolveFaceTimeRealtimeProvider } = await import("../src/talk-driver-config.js");
 +    resolveRelayProvider("fixture-realtime-2");
 +    const params = nativeParams();
 +    await expect(
