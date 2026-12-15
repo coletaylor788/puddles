@@ -30,7 +30,7 @@ sequenceDiagram
 
 #### Owner commands
 
-The Gateway checks the command sender and the direct iMessage route. A pending attempt belongs to one sender, account and conversation. Claude Code selects the subscription account and saves the credential on its own host. The plugin checks the browser destination and OAuth state before accepting the response.
+The Gateway checks the owner and direct iMessage route. The account must use automatic service detection so the route reflects the incoming message’s actual transport. A pending attempt belongs to one sender, account and conversation. Claude Code selects the subscription account and saves the credential on its own host. The plugin checks the browser destination and OAuth state before accepting the response.
 
 #### Message history
 
@@ -68,7 +68,7 @@ Run the installed command checks and independent review before promotion. The pr
 
 ### Review log
 
-Independent review found two paths that expose the pasted code. The [command delivery mirror](https://github.com/openclaw/openclaw/blob/v2026.12.2/src/config/sessions/transcript.ts) writes unlabelled arguments into the user transcript. A subsequent message can independently include the original text as a [quoted reply in model input](https://github.com/openclaw/openclaw/blob/v2026.12.2/src/auto-reply/reply/inbound-meta.ts). The requester accepted both behaviors and declined a local iMessage filter.
+Independent review found two paths that expose the pasted code. The [command delivery mirror](https://github.com/openclaw/openclaw/blob/v2026.12.2/src/config/sessions/transcript.ts) writes unlabelled arguments into the user transcript. A subsequent message can independently include the original text as a [quoted reply in model input](https://github.com/openclaw/openclaw/blob/v2026.12.2/src/auto-reply/reply/inbound-meta.ts). The requester accepted both behaviors and declined a local iMessage filter. A second review found that a forced service can label SMS as iMessage. Both commands now check the effective account configuration before accepting a message.
 
 ### Checklist
 

@@ -13,7 +13,7 @@ Only an explicitly configured owner on a verified iMessage route can start or co
 
 ## Configuration
 
-Enable the plugin, set its `executable` to the absolute path of Claude Code, and set `plugins.entries.anthropic.config.cliConfigDir` to the host profile directory. List the owner's iMessage sender explicitly in `commands.ownerAllowFrom`. The plugin uses the gateway's existing iMessage channel.
+Enable the plugin, set its `executable` to the absolute path of Claude Code, and set `plugins.entries.anthropic.config.cliConfigDir` to the host profile directory. List the owner's iMessage sender explicitly in `commands.ownerAllowFrom`. Use automatic service detection (the default) for that iMessage account. A forced service setting can label an incoming SMS as iMessage, so both commands reject it.
 
 ## Local validation
 

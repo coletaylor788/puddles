@@ -72,6 +72,19 @@ test("deny untrusted senders, groups and other channels before launching a proce
     const ctx = { channel:"imessage", senderId:"owner", from:"imessage:owner", to:"chat_id:1",
       sessionKey:"agent:main:imessage:direct:owner", accountId:"default", isAuthorizedSender:true,
       senderIsOwner:true, assertOwnerCurrent(){}, config:{ commands:{ownerAllowFrom:["owner"]} } };
+    for (const imessage of [
+      { service: "imessage" },
+      { service: "sms", accounts: { default: {} } },
+      { service: "auto", accounts: { DEFAULT: { service: "imessage" } } },
+    ]) {
+      const config = { ...ctx.config, channels: { imessage } };
+      assert.match((await command.handler({ ...ctx, config })).text, /requires the owner's private/);
+    }
+    if (command.name === "claude-login") {
+      const imessage = { service: "imessage", accounts: { default: { service: "auto" } } };
+      const config = { ...ctx.config, channels: { imessage } };
+      assert.match((await command.handler({ ...ctx, config, args: "extra" })).text, /by itself/);
+    }
     for (const change of [{ isAuthorizedSender:false }, { senderIsOwner:false }, { from:"imessage:group:1" }, { from:"sms:owner" }, { from:"auto:owner" },
       { channel:"webchat" }, { from:"imessage:other" }, { config:{commands:{ownerAllowFrom:["*"]}} }]) {
       assert.match((await command.handler({...ctx,...change})).text, /requires the owner's private/);

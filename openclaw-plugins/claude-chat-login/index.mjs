@@ -1,10 +1,16 @@
+import { createAccountListHelpers } from "openclaw/plugin-sdk/account-helpers";
 import { createLogin } from "./login.mjs";
+
+const accounts = createAccountListHelpers("imessage");
 
 function ownerConversation(ctx) {
   // The iMessage adapter sets From to the service-qualified sender for a DM
   // and to imessage:group:<id> in groups. To identifies the actual reply target.
   if (!ctx.isAuthorizedSender || ctx.senderIsOwner !== true || ctx.channel !== "imessage" ||
-      !ctx.senderId || !ctx.sessionKey || !ctx.to || typeof ctx.assertOwnerCurrent !== "function") return;
+      !ctx.accountId || !ctx.senderId || !ctx.sessionKey || !ctx.to || typeof ctx.assertOwnerCurrent !== "function") return;
+  // A forced service setting overrides the observed chat GUID, including on SMS.
+  const { service } = accounts.resolveAccountConfig(ctx.config, ctx.accountId);
+  if (service !== undefined && service !== "auto") return;
   const direct = /^imessage:(.+)$/i.exec(ctx.from ?? "");
   if (!direct || direct[1] !== ctx.senderId) return;
   const owners = ctx.config.commands?.ownerAllowFrom ?? [];
