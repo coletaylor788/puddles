@@ -392,7 +392,7 @@ Tailscale's Homebrew install can't auto-update itself, and you don't want to be 
 
 ### What's in the repo
 
-- `scripts/mac-mini/brew-autoupdate.sh` — runs `brew update && brew upgrade && brew cleanup`, logging to `~/Library/Logs/brew-autoupdate.log`
+- `scripts/mac-mini/brew-autoupdate.sh` logs installed versions before and after the upgrade, checks that Tailscale reports a running backend on the installed version, then cleans up old packages. A failed step returns a nonzero exit status to launchd.
 - `scripts/mac-mini/com.cole.brew-autoupdate.plist` — system LaunchDaemon, fires Sundays at 03:00 local
 - `scripts/mac-mini/install-brew-autoupdate.sh` — installs both with the right perms
 
@@ -406,12 +406,31 @@ sudo ./scripts/mac-mini/install-brew-autoupdate.sh
 ### Validate
 
 ```bash
-# Trigger immediately to confirm it works
-sudo launchctl kickstart -k system/com.cole.brew-autoupdate
-sleep 60
+# After the scheduled run, check the last exit code and completion line.
+sudo launchctl print system/com.cole.brew-autoupdate
 tail ~/Library/Logs/brew-autoupdate.log
-# Expect to see "=== done @ ... ===" with a freed-disk-space line
 ```
+
+
+### Notify a service owner about a Node upgrade
+
+On a host that uses the unversioned Homebrew Node formula, the optional installer argument `--publish-node SERVICE_USER` enables a receipt after each successful weekly upgrade. Set this up together with a consumer in that user's launchd domain. The receipt at `/opt/homebrew/var/puddles-node/installed` contains the exact keg path and Node version on separate lines.
+
+The consumer uses its own privileges to restart services that still use a previous runtime. After adoption it atomically writes the same bytes to `acknowledged/installed` under the receipt directory. The job reports an outstanding handoff and preserves old packages if the acknowledgment is missing. The normal installer without arguments uses the original weekly upgrade flow.
+
+### Standalone Apple updates
+
+A separate system LaunchDaemon checks Apple Software Update at 04:15 local time each day. It selects recommended standalone Safari and Command Line Tools offers with recognized metadata and no restart action. It checks for an active CI build, runner or compiler before each install and defers to the next day if one is active. The check is a snapshot and cannot reserve the machine against new work.
+
+Preview the eligible offers from the checkout. Install the schedule from an administrator account. Loading the schedule does not run an update immediately.
+
+```bash
+/usr/bin/python3 -I scripts/mac-mini/apple-standalone-updates.py --preview
+sudo scripts/mac-mini/install-apple-standalone-updates.sh
+sudo launchctl print system/com.puddles.apple-standalone-updates
+```
+
+The job writes its results to `/var/log/puddles-apple-updates.log`. Use Software Update in System Settings to install macOS when someone is available to handle the restart.
 
 
 ---
