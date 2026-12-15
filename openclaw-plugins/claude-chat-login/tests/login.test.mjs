@@ -66,7 +66,7 @@ test("reject an unexpected provider link and close expired or stopped attempts",
 
 test("deny untrusted senders, groups and other channels before launching a process", async () => {
   const commands = [];
-  register({ registerCommand: def => commands.push(def), registerService() {}, on() {} });
+  register({ registerCommand: def => commands.push(def), registerService() {} });
   for (const command of commands) {
     assert.deepEqual(command.requiredScopes, ["operator.admin"]);
     const ctx = { channel:"imessage", senderId:"owner", from:"imessage:owner", to:"chat_id:1",

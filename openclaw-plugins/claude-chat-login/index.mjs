@@ -13,31 +13,8 @@ function ownerConversation(ctx) {
   return JSON.stringify([ctx.channel, ctx.accountId, ctx.senderId, ctx.from, ctx.to, ctx.sessionKey, ctx.messageThreadId]);
 }
 
-function redactCode(text) {
-  if (typeof text !== "string") return text;
-  return text.replace(/(\/claude-code\b)[^\r\n]*/gi, "$1 [redacted]");
-}
-
 export function register(api) {
   let login;
-  // Also cover the unlabelled paste form. Stock transcript redaction recognizes
-  // the labelled "code:" form shown in the instructions.
-  api.on("before_message_write", ({ message }) => {
-    if (typeof message.content === "string") {
-      const content = redactCode(message.content);
-      if (content !== message.content) return { message: { ...message, content } };
-    } else if (Array.isArray(message.content)) {
-      let changed = false;
-      const content = message.content.map(block => {
-        if (block?.type !== "text") return block;
-        const text = redactCode(block.text);
-        if (text === block.text) return block;
-        changed = true;
-        return { ...block, text };
-      });
-      if (changed) return { message: { ...message, content } };
-    }
-  });
   for (const [name, description] of [
     ["claude-login", "Start Claude Code sign-in in your private iMessage."],
     ["claude-code", "Finish the pending Claude Code sign-in."],

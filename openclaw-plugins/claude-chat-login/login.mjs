@@ -58,7 +58,7 @@ export function createLogin({ executable, configDir, timeoutMs = 5 * 60_000, lau
         attempt.state = link.state;
         output = "";
         clearTimeout(linkTimer);
-        ready.resolve("Open this Claude sign-in link, then send /claude-code code: followed by the full code in this chat.\n" + link.href);
+        ready.resolve("Open this Claude sign-in link, then send /claude-code followed by a space and the full code in this chat.\n" + link.href);
       } catch { stop(); }
     });
     child.stdin.on("error", () => { if (pending === attempt) stop(); });

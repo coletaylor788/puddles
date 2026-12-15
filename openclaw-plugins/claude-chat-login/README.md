@@ -2,14 +2,18 @@
 
 This OpenClaw plugin starts Claude Code's subscription login from an owner's direct iMessage conversation. The Gateway handles the command while the model is signed out. The same Claude process completes the browser handoff and stores the credential in the host's configured profile.
 
-This package is a draft. Keep it disabled on live gateways. The gateway can save an unlabelled code in a command transcript or include it in a later quoted reply. See the [feature plan](../../docs/plans/claude-chat-login.md) for release status.
+The commands use the gateway’s ordinary iMessage and transcript handling. Messages and quoted replies can contain the one-time code. Claude Code keeps the private verifier and stores the resulting credential in its configured host profile.
 
 ## Commands
 
 - `/claude-login` starts a single login attempt and returns Claude's browser link.
-- `/claude-code code: <value>` submits the complete one-time response in the same private conversation. Keep the portion after the hash sign.
+- `/claude-code <value>` submits the complete one-time response in the same private conversation. Keep the portion after the hash sign.
 
 Only an explicitly configured owner on a verified iMessage route can start or complete an attempt. A group, an SMS route or a different conversation cannot finish it. A pending attempt expires after five minutes. Restarting the Gateway closes it.
+
+## Configuration
+
+Enable the plugin, set its `executable` to the absolute path of Claude Code, and set `plugins.entries.anthropic.config.cliConfigDir` to the host profile directory. List the owner's iMessage sender explicitly in `commands.ownerAllowFrom`. The plugin uses the gateway's existing iMessage channel.
 
 ## Local validation
 

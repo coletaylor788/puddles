@@ -1,8 +1,8 @@
 # Renew a Claude Code subscription from a private chat
 
-Status: Draft
+Status: Production approved, preparing release
 Issue: [410](https://github.com/coletaylor788/puddles/issues/410)
-Last updated: 2026-12-14
+Last updated: 2026-12-15
 
 ## Human section
 
@@ -34,13 +34,11 @@ The Gateway checks the command sender and the direct iMessage route. A pending a
 
 #### Message history
 
-Messages retains the exchange. OpenClaw also records delivered commands and can include quoted messages in later model requests. The delivery mirror can persist unlabelled command arguments even when a plugin rewrites ordinary transcript writes. The release requires an installed check proving the code stays out of both paths.
+The commands use ordinary iMessage delivery and transcript handling. Messages and OpenClaw can retain the code or include it in a quoted reply. Claude Code holds the private PKCE verifier. It exchanges the matching code once and stores the resulting credential in its own profile.
 
 ### Status
 
-**Approval:** Production approved for the owner-only sign-in command. **Approval reference:** The requester approved the command for public Puddles on December 14. Private deployment bindings travel with the installation.
-
-The draft implements both commands and builds on the native CI toolchain. Keep the plugin disabled until the installed gateway protects both mirrored commands and later quoted replies.
+**Approval:** Production approved for the owner-only sign-in command. On December 14 the requester approved shipping the command in public Puddles. On December 15 they confirmed the one-time code can follow ordinary chat handling after reviewing retention, quoting and replay. Deployment bindings remain private.
 
 ## Agent section
 
@@ -50,7 +48,7 @@ The plugin lives in `openclaw-plugins/claude-chat-login`. Only setup instruction
 
 ### Scope and acceptance criteria
 
-A verified owner in a direct iMessage conversation can renew one pending Claude Code login with the model unavailable. Reject other senders, groups, SMS, mismatched state, stale codes and concurrent attempts. Keep every accepted code outside agent context and application diagnostics.
+A verified owner in a direct iMessage conversation can renew one pending Claude Code login with the model unavailable. Reject other senders, groups, SMS, mismatched state, stale codes and concurrent attempts. The plugin passes the code to the waiting process through stdin and replies with completion status.
 
 ### Architecture and decisions
 
@@ -62,19 +60,19 @@ Keep the native login child, its pending state and expiry in the plugin process.
 
 ### Validation
 
-Use generated values and a recording CLI. Check transcript mirrors, delayed replies, quoted history and restart through the installed gateway. Exercise denial before starting a process and refusal to complete an unrelated attempt.
+Use generated values and a recording CLI. Check command delivery, replay and restart with the installed gateway. Exercise denial before starting a process and refusal to complete an unrelated attempt.
 
 ### Rollout and rollback
 
-Enable only after the installed privacy tests and independent review pass. The previous application and configuration restore the prior command set. Claude Code owns its saved subscription credential.
+Run the installed command checks and independent review before promotion. The previous application and configuration restore the prior command set. Claude Code owns its saved subscription credential.
 
 ### Review log
 
-Independent review found two paths that expose the pasted code. The [command delivery mirror](https://github.com/openclaw/openclaw/blob/v2026.12.2/src/config/sessions/transcript.ts) writes unlabelled arguments into the user transcript. A subsequent message can independently include the original text as a [quoted reply in model input](https://github.com/openclaw/openclaw/blob/v2026.12.2/src/auto-reply/reply/inbound-meta.ts). Review of the pinned command API and iMessage adapter found no command-only integration that covers both. A filter at the local iMessage bridge would cover incoming messages before the gateway reads them. That broader scope awaits approval.
+Independent review found two paths that expose the pasted code. The [command delivery mirror](https://github.com/openclaw/openclaw/blob/v2026.12.2/src/config/sessions/transcript.ts) writes unlabelled arguments into the user transcript. A subsequent message can independently include the original text as a [quoted reply in model input](https://github.com/openclaw/openclaw/blob/v2026.12.2/src/auto-reply/reply/inbound-meta.ts). The requester accepted both behaviors and declined a local iMessage filter.
 
 ### Checklist
 
 - [x] Record approval and compare stable provider behavior.
-- [ ] Verify the installed private-chat workflow including transcripts and quoted replies.
+- [ ] Verify the installed private-chat workflow with the recording CLI.
 - [ ] Clear independent review and qualify the exact build.
 - [ ] Deploy and verify the source merge.
