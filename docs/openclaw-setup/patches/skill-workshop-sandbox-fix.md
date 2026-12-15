@@ -1,7 +1,24 @@
-# Skill Workshop in sandboxed chats
+# Skill Workshop in sandboxes
 
-On OpenClaw 2026.12.2, the bundled Workshop plugin builds the tool for a chat turn. Stock construction hides it from every sandboxed turn. This patch admits a direct owner chat when the agent's effective sandbox policy names `skill_workshop` and permits it. The Gateway still applies ordinary agent and run tool policy.
+The selected OpenClaw 2026.12.2 source blocks Workshop in sandboxed runs. Stable
+2026.12.12 retains that block. This patch admits Workshop only when the operator
+names `skill_workshop` in the agent's effective sandbox `allow` or `alsoAllow`
+policy, and the effective policy does not deny it. Ordinary agent tool policy
+still applies. Group grants alone do not enable this host-side capability.
 
-Workshop saves to the current agent's learned skills directory. The native tool validates files, records versions and supports undo. The CLI bridge regression exercises discovery, creation and readback with isolated state. It also checks that a sandbox without the grant cannot call the tool.
+That sandbox exception is the patch's only runtime behavior change. It adds no
+owner, channel, child, background or provenance restriction, and does not change
+the CLI's remembered authoring mode. OpenClaw's native authoring selection,
+personal-library permissions, agent and run scope, review guards, version
+history, undo and current-authority checks remain effective. The diagnostic
+recognizes the same explicit sandbox grant.
 
-The [repair plan](../../plans/workshop-sandbox-access.md) records the approved scope and release checks.
+Workshop saves to the current agent's learned skills directory. The native tool
+validates files, records versions and supports undo. The CLI bridge regressions
+exercise owner and non-owner sandboxed turns, separate agent libraries, the
+explicit grant and missing grant, native child policy and remembered personal
+selection. All tests use isolated state and scripted inference.
+
+The companion's approved household self-management design narrows the previous
+[repair](../../plans/workshop-sandbox-access.md) to sandbox compatibility only.
+Build and release use the normal cumulative suite and installed CI lifecycle.
