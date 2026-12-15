@@ -55,10 +55,17 @@ index 5547ba1cb..bd83578f3 100644
  
    it.each([
 diff --git a/src/agents/cli-runner/prepare.ts b/src/agents/cli-runner/prepare.ts
-index a0c8a9698..0185bb888 100644
 --- a/src/agents/cli-runner/prepare.ts
 +++ b/src/agents/cli-runner/prepare.ts
-@@ -669,6 +669,13 @@ async function prepareCliRunContextWithinReadFence(
+@@ -658,6 +658,7 @@
+     });
+   const shouldMaterializeRuntimePolicy =
+     runtimeToolsAllowPolicy !== undefined && canUseGatewayTools && params.disableTools !== true;
++  const admittedParams = await admitCliRunParams(params, workspaceResolution.agentId);
+   const skillLibraryAuthoring: RunCliAgentParams["skillLibraryAuthoring"] =
+     resolveStableCliSkillAuthoring(
+       params.sessionKey,
+@@ -669,6 +670,14 @@
      mcpLoopbackRuntime || shouldMaterializeRuntimePolicy || nodeWorkshopEnabled
        ? buildCliMcpGrantContext({
            run: { ...params, workspaceDir },
@@ -68,10 +75,20 @@ index a0c8a9698..0185bb888 100644
 +            !inputParams.cliToolAvailability &&
 +            (!inputParams.toolsAllow ||
 +              inputParams.toolsAllow.some((name) => normalizeToolPolicyName(name) === "*") ||
-+              Boolean(inputParams.scheduledToolPolicy)),
++              Boolean(inputParams.scheduledToolPolicy) ||
++              admittedParams.admittedRunContext.admissionSource !== undefined),
            config: runConfig,
            requireExplicitMessageTarget,
            agentId: sessionAgentId,
+@@ -686,7 +695,7 @@
+         store: authStore ?? (await loadScopedAuthStore()),
+       }
+     : undefined;
+-  params = await admitCliRunParams(params, workspaceResolution.agentId);
++  params = admittedParams;
+   const sandboxExecution = bundleMcpEnabled
+     ? callerToolAuthorityResources.use(
+         await prepareCliSandboxExecution({
 diff --git a/src/agents/delegated-tool-policy.test.ts b/src/agents/delegated-tool-policy.test.ts
 index 2e53471bf..96cbc2690 100644
 --- a/src/agents/delegated-tool-policy.test.ts
