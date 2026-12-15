@@ -1,7 +1,7 @@
 # Renew a Claude Code subscription from a private chat
 
 Status: Draft
-Issue: Pending
+Issue: [410](https://github.com/coletaylor788/puddles/issues/410)
 Last updated: 2026-12-14
 
 ## Human section
