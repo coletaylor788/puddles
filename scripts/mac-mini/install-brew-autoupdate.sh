@@ -14,11 +14,22 @@ PLIST_DEST="/Library/LaunchDaemons/com.cole.brew-autoupdate.plist"
 [ -f "$SH_SRC" ]    || { echo "!! $SH_SRC not found"; exit 1; }
 [ -f "$PLIST_SRC" ] || { echo "!! $PLIST_SRC not found"; exit 1; }
 
+if [[ "$#" != 0 && ( "$#" != 2 || "${1:-}" != --publish-node ) ]]; then
+  echo "Usage: $0 [--publish-node SERVICE_USER]" >&2
+  exit 2
+fi
 echo "→ Installing $SH_DEST..."
 sudo install -m 0755 "$SH_SRC" "$SH_DEST"
 
 echo "→ Installing LaunchDaemon at $PLIST_DEST..."
 sudo install -m 0644 -o root -g wheel "$PLIST_SRC" "$PLIST_DEST"
+
+if [[ "${1:-}" == --publish-node ]]; then
+  brew_owner=$(/usr/bin/stat -f '%Su' /opt/homebrew/Cellar)
+  sudo -H -u "$brew_owner" /bin/mkdir -p /opt/homebrew/var/puddles-node
+  sudo /usr/bin/install -d -m 0755 -o "$2" /opt/homebrew/var/puddles-node/acknowledged
+  sudo /usr/libexec/PlistBuddy -c 'Add :ProgramArguments:1 string --publish-node' "$PLIST_DEST"
+fi
 
 echo "→ Bootstrap LaunchDaemon..."
 sudo launchctl bootout system "$PLIST_DEST" 2>/dev/null || true
