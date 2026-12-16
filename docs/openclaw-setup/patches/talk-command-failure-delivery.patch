@@ -1,5 +1,5 @@
 diff --git a/src/gateway/server.talk-consult-session-runtime.test.ts b/src/gateway/server.talk-consult-session-runtime.test.ts
-index cec7081ab..6a65c58d4 100644
+index cec7081ab..070b02645 100644
 --- a/src/gateway/server.talk-consult-session-runtime.test.ts
 +++ b/src/gateway/server.talk-consult-session-runtime.test.ts
 @@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
@@ -13,7 +13,7 @@ index cec7081ab..6a65c58d4 100644
  import * as cliRunner from "../agents/cli-runner.js";
  import { createSteeredCliMessageInjection } from "../agents/cli-runner/execute-plugin.steered-transcript.js";
  import { attachCliReplyBackend } from "../agents/cli-runner/execution-target.js";
-@@ -590,3 +594,77 @@ it.each([
+@@ -590,3 +594,78 @@ it.each([
      }
    },
  );
@@ -43,7 +43,8 @@ index cec7081ab..6a65c58d4 100644
 +          expect.objectContaining({
 +            type: "session.commentary.append",
 +            delegation_id: "failed-request",
-+            content: "The agent task failed. Tell the user it did not complete and offer to try again.",
++            content:
++              "The agent task failed. Tell the user it did not complete and offer to try again.",
 +          }),
 +        ),
 +      { timeout: 15_000 },
