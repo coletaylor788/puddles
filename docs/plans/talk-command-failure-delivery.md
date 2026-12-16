@@ -31,13 +31,15 @@ Configuration and plugins cannot repair this internal claim without bypassing th
 
 **Scope and limits:** Deliver terminal command failures through the existing voice response, with current-owner checks and one-shot consumption. No changes to model fallback policy, provider accounts, shared session control, embedded-run registration, provider protocol or OpenClaw version.
 
-Implementation and local validation are in progress. Deployment has not started.
+The narrow patch, native build and focused voice check pass. Full qualification and deployment are pending after refreshing the released base.
 
 ## Agent section
 
 ### State
 
-The feature uses the paired isolated workspace for this chat and branch `codex/voice-failure-fallback-design`. Public base is `e0e4ddd1e86ef0225311e8779aa0fd8044a93404`. Upstream baseline is `8c9b2cb02e839b61a73c9ed0c605fb02f49f51c7` (2026.12.2). The later stable source check was December 16, 2026.
+CI closed the first attempt after an existing installed session-reset check failed. The complete failed group then passed on the unchanged artifact with cleanup closed. The retry was rejected before dispatch because main advanced. The branches are refreshed onto released main, and affected validation will rerun. The approved voice patch is byte-identical.
+
+The feature uses the paired isolated workspace for this chat and branch `codex/voice-failure-fallback-design`. Current public base is `9984f19dc27e25ced121c498592d31ae2f625caa`. Upstream baseline is `8c9b2cb02e839b61a73c9ed0c605fb02f49f51c7` (2026.12.2). The later stable source check was December 16, 2026.
 
 ### Scope and acceptance criteria
 
