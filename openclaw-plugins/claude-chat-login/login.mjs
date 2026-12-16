@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { userInfo } from "node:os";
 import { isAbsolute } from "node:path";
 
 const failed = "Claude sign-in did not finish. Send /claude-login to try again.";
@@ -36,8 +37,16 @@ export function createLogin({ executable, configDir, timeoutMs = 5 * 60_000, lau
     const done = Promise.withResolvers();
     // Inherit only the host identity, executable search path and locale. In particular,
     // a token from the Gateway environment must never substitute for this profile.
-    const env = { HOME: process.env.HOME, PATH: process.env.PATH, LANG: "en_US.UTF-8",
-      CLAUDE_CONFIG_DIR: configDir, BROWSER: "/usr/bin/true", DISABLE_AUTOUPDATER: "1" };
+    const env = {
+      HOME: process.env.HOME,
+      USER: userInfo().username,
+      PATH: process.env.PATH,
+      LANG: "en_US.UTF-8",
+      CLAUDE_CONFIG_DIR: configDir,
+      CLAUDE_SECURESTORAGE_CONFIG_DIR: configDir,
+      BROWSER: "/usr/bin/true",
+      DISABLE_AUTOUPDATER: "1",
+    };
     let child;
     try {
       child = launch(executable, ["auth", "login", "--claudeai"], { env, cwd: configDir, stdio: ["pipe", "pipe", "ignore"] });

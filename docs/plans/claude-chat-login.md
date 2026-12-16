@@ -2,7 +2,7 @@
 
 Status: Production approved, preparing release
 Issue: [410](https://github.com/coletaylor788/puddles/issues/410)
-Last updated: 2026-12-15
+Last updated: 2026-12-16
 
 ## Human section
 
@@ -56,7 +56,7 @@ OpenClaw 2026.12.2 provides plugin commands that bypass model inference and supp
 
 ### Implementation
 
-Keep the native login child, its pending state and expiry in the plugin process. Configure the executable and profile for each installation. The public package must run its tests without an account or a companion checkout.
+Keep the native login child, its pending state and expiry in the plugin process. Run the child with the operating system username and bind both Claude's configuration and credential storage to the configured profile. A read-only check on macOS found that omitting the username hid a saved login from the CLI. The public package tests use a recording child without an account or companion checkout.
 
 ### Validation
 
@@ -73,6 +73,6 @@ Independent review found two paths that expose the pasted code. The [command del
 ### Checklist
 
 - [x] Record approval and compare stable provider behavior.
-- [ ] Verify the installed private-chat workflow with the recording CLI.
+- [x] Verify the installed private-chat workflow with the recording CLI.
 - [ ] Clear independent review and qualify the exact build.
 - [ ] Deploy and verify the source merge.

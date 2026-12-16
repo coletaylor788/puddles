@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
 import { randomBytes } from "node:crypto";
+import { userInfo } from "node:os";
 import { createLogin } from "../login.mjs";
 import { register } from "../index.mjs";
 
@@ -19,6 +20,8 @@ function createFixture(timeoutMs) {
       assert.equal(path, "/recording/claude");
       assert.deepEqual(args, ["auth", "login", "--claudeai"]);
       assert.equal(opts.env.CLAUDE_CONFIG_DIR, opts.cwd);
+      assert.equal(opts.env.CLAUDE_SECURESTORAGE_CONFIG_DIR, opts.cwd);
+      assert.equal(opts.env.USER, userInfo().username);
       const child = new EventEmitter();
       child.stdout = new PassThrough();
       child.stdin = new Writable({ write(chunk, _, next) { inputs.push(chunk.toString()); next(); } });
