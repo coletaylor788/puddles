@@ -21,6 +21,16 @@ context to them without separate permission. Exclude secrets and credentials
 from prompts, attachments, and logs. This does not authorize publishing private
 material or sending it to unrelated services.
 
+## Conversation model providers
+
+An operator may explicitly trust configured model accounts as destinations for an
+agent's authorized conversation. Under that policy, a quota fallback or credential
+change does not change who owns the conversation. The replacement runtime recovers
+only the current host-admitted agent and session, under the existing owner and
+session access controls. Execution credentials and native process reuse remain
+separate decisions. This does not grant another person or agent access to the
+conversation.
+
 ## Overall threat model
 
 The host is trusted; agent tool execution is sandboxed. Each connection below
