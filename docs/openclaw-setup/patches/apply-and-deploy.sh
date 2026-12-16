@@ -20,6 +20,7 @@ PATCHES=(
   cli-sandbox-handoff
   subagent-cross-agent-spawn-fix
   skill-workshop-sandbox-fix
+  facetime-live-consult
 )
 
 if [ -n "${MINI_HOST:-}" ]; then

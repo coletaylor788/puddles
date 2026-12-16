@@ -335,6 +335,13 @@
         "src/gateway/mcp-http.configured-mcp-authority.test.ts",
         "extensions/skill-workshop/src/tool-policy-diagnostic.test.ts"
       ]
+    },
+    {
+      "name": "facetime-live-consult",
+      "tests": [
+        "extensions/facetime/tests/talk-driver.consult.test.ts",
+        "extensions/facetime/tests/talk-driver.provider.test.ts"
+      ]
     }
   ],
   "tests": [
