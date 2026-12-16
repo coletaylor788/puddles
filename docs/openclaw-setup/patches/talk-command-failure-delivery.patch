@@ -1,0 +1,156 @@
+diff --git a/src/gateway/server.talk-consult-session-runtime.test.ts b/src/gateway/server.talk-consult-session-runtime.test.ts
+index cec7081ab..6a65c58d4 100644
+--- a/src/gateway/server.talk-consult-session-runtime.test.ts
++++ b/src/gateway/server.talk-consult-session-runtime.test.ts
+@@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
+ import { expectDefined } from "@openclaw/normalization-core";
+ import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
+ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
++import {
++  createDelegationHarness,
++  parseSent,
++} from "../../extensions/openai/realtime-quicksilver.test-helpers.js";
+ import * as cliRunner from "../agents/cli-runner.js";
+ import { createSteeredCliMessageInjection } from "../agents/cli-runner/execute-plugin.steered-transcript.js";
+ import { attachCliReplyBackend } from "../agents/cli-runner/execution-target.js";
+@@ -590,3 +594,77 @@ it.each([
+     }
+   },
+ );
++
++it("returns a terminal CLI failure to voice and recovers in the same call", async () => {
++  await prepare({});
++  runCliAgent.mockRejectedValueOnce(new Error("synthetic provider failure"));
++  runCliAgent.mockResolvedValueOnce(answer("RECOVERED_WITHOUT_RESTART", "claude-cli"));
++  const runner = await createRunner(() => voiceSessionId);
++  const failureClaim = vi.spyOn(runner.runPrompt, "claimFailureAppend");
++  const h = createDelegationHarness({
++    model: "gpt-live-1",
++    runAgentConsult: runner.runPrompt,
++    claimAppend: runner.runPrompt.claimAppend,
++    claimFailureAppend: failureClaim,
++  });
++  try {
++    h.controller.handleEvent({
++      kind: "transcript-delta",
++      role: "user",
++      text: "Check the calendar.",
++    });
++    h.controller.handleEvent({ kind: "delegation", id: "failed-request" });
++    await vi.waitFor(
++      () =>
++        expect(parseSent(h.socket)).toContainEqual(
++          expect.objectContaining({
++            type: "session.commentary.append",
++            delegation_id: "failed-request",
++            content: "The agent task failed. Tell the user it did not complete and offer to try again.",
++          }),
++        ),
++      { timeout: 15_000 },
++    );
++    expect(failureClaim).toHaveBeenCalledOnce();
++    expect(failureClaim).toHaveReturnedWith(true);
++    expect(
++      parseSent(h.socket).filter((event) => event.delegation_id === "failed-request"),
++    ).toHaveLength(1);
++    expect(runner.runPrompt.claimFailureAppend()).toBe(false);
++    expect(h.onFatalError).not.toHaveBeenCalled();
++    h.controller.handleEvent({ kind: "transcript-delta", role: "user", text: "Try again." });
++    h.controller.handleEvent({ kind: "delegation", id: "recovered-request" });
++    await vi.waitFor(
++      () =>
++        expect(parseSent(h.socket)).toContainEqual({
++          type: "session.commentary.append",
++          delegation_id: "recovered-request",
++          content: "RECOVERED_WITHOUT_RESTART",
++        }),
++      { timeout: 15_000 },
++    );
++    expect(runCliAgent).toHaveBeenCalledTimes(2);
++  } finally {
++    h.controller.stop(new Error("test complete"));
++  }
++});
++
++it.each(["current", "abort", "voice"] as const)(
++  "claims a terminal CLI failure once only for its current voice request (%s)",
++  async (boundary) => {
++    await prepare({});
++    const failure = new Error("synthetic provider failure");
++    runCliAgent.mockRejectedValueOnce(failure);
++    let currentCallId = voiceSessionId;
++    const runner = await createRunner(() => currentCallId);
++    runner.runPrompt.adoptCompletionClaims();
++    const controller = new AbortController();
++    await expect(
++      runner.runPrompt({ prompt: "Check the calendar.", signal: controller.signal }),
++    ).rejects.toBe(failure);
++    if (boundary === "abort") controller.abort();
++    if (boundary === "voice") currentCallId = randomUUID();
++    expect(runner.runPrompt.claimFailureAppend()).toBe(boundary === "current");
++    expect(runner.runPrompt.claimFailureAppend()).toBe(false);
++  },
++);
+diff --git a/src/gateway/talk/client-agent-consult.ts b/src/gateway/talk/client-agent-consult.ts
+index 3f8c5a9bb..688bf7e1b 100644
+--- a/src/gateway/talk/client-agent-consult.ts
++++ b/src/gateway/talk/client-agent-consult.ts
+@@ -133,6 +133,7 @@ export function createTalkClientAgentConsultRunner(params: {
+     completionClaim?: ReturnType<typeof prepareEmbeddedAgentRunCompletionClaim>;
+     commandInstance?: OperationalRunInstanceRef;
+     commandCompleted?: true;
++    commandFailed?: true;
+     operation?: ReplyOperation;
+     backendOwnerReady: Promise<void>;
+     resolveBackendOwner: () => void;
+@@ -249,6 +250,17 @@ export function createTalkClientAgentConsultRunner(params: {
+                 owner.commandCompleted = true;
+               }
+             },
++            onCommandFailed: (instance) => {
++              if (
++                promptOwner === owner &&
++                owner.commandInstance === instance &&
++                owner.requestSignal?.aborted !== true &&
++                isAgentEventLifecycleGenerationCurrent(owner.lifecycleGeneration) &&
++                owner.isCurrent?.(owner.identity?.sessionId, "completion") === true
++              ) {
++                owner.commandFailed = true;
++              }
++            },
+           }
+         : {}),
+     });
+@@ -526,7 +538,7 @@ export function createTalkClientAgentConsultRunner(params: {
+         isAgentEventLifecycleGenerationCurrent(owner.lifecycleGeneration);
+     clearRequesterFinalRegistration(owner, "revoke");
+     clearOwner(owner);
+-    return current && claimed;
++    return current && (owner.commandFailed === true || claimed);
+   };
+   const revokeRequesterFinal = (): void => {
+     requesterFinalRegistration?.revoke();
+diff --git a/src/gateway/talk/client-agent-runtime.ts b/src/gateway/talk/client-agent-runtime.ts
+index edf7fa339..35c96bdca 100644
+--- a/src/gateway/talk/client-agent-runtime.ts
++++ b/src/gateway/talk/client-agent-runtime.ts
+@@ -55,6 +55,7 @@ export function createTalkClientAgentRuntime(params: {
+   bindOperationalRunInstance?: (instance: OperationalRunInstanceRef) => void;
+   onSessionIdChanged?: (sessionId: string) => void;
+   onCommandCompleted?: (instance: OperationalRunInstanceRef) => void;
++  onCommandFailed?: (instance: OperationalRunInstanceRef) => void;
+ }) {
+   const agentRuntime = createPluginRuntime().agent;
+   if (params.assertCurrent) {
+@@ -312,6 +313,11 @@ export function createTalkClientAgentRuntime(params: {
+             }
+             // SAFETY: the command owner returns the embedded run result shape (payloads + meta) it received from the runner.
+             return result as Awaited<ReturnType<typeof agentRuntime.runEmbeddedAgent>>;
++          } catch (error) {
++            if (!runParams.abortSignal?.aborted) {
++              params.onCommandFailed?.(operationalRunInstance);
++            }
++            throw error;
+           } finally {
+             // The command owner closes its admission; join accepted terminal writes here too.
+             try {

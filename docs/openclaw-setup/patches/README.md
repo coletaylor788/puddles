@@ -459,3 +459,12 @@ capabilities. Claude calls native MCP acquisition and materialization directly.
 No maintained runtime or qualifier calls the added helper. Native MCP and stock
 Copilot bridge tests remain in the ordinary cumulative inventory. This removal
 does not claim that stock Copilot provides the old configured-MCP parity.
+
+## Voice command failure delivery
+
+`talk-command-failure-delivery.patch` preserves the right to return a terminal
+command failure after a CLI handoff removes the embedded reply claim. It records
+the exact admitted command and retains the current request, session, call and
+lifecycle checks. The existing generic voice failure reply is claimed once.
+Provider fallback and cancellation policy are unchanged. See the
+[approved design](../../plans/talk-command-failure-delivery.md).
