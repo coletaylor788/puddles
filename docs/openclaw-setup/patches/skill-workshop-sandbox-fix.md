@@ -1,24 +1,23 @@
-# Skill Workshop in sandboxes
+# Skill Workshop follows the agent's tool permissions
 
-The selected OpenClaw 2026.12.2 source blocks Workshop in sandboxed runs. Stable
-2026.12.12 retains that block. This patch admits Workshop only when the operator
-names `skill_workshop` in the agent's effective sandbox `allow` or `alsoAllow`
-policy, and the effective policy does not deny it. Ordinary agent tool policy
-still applies. Group grants alone do not enable this host-side capability.
+On OpenClaw 2026.12.2, stock Workshop construction hides the tool from every
+sandboxed turn. This patch admits an agent whose configured sandbox policy
+explicitly grants `skill_workshop`, either by name or through a literal `*`.
+Its ordinary role and run policies and explicit denies still apply. The default
+sandbox policy without an explicit grant remains refused.
 
-That sandbox exception is the patch's only runtime behavior change. It adds no
-owner, channel, child, background or provenance restriction, and does not change
-the CLI's remembered authoring mode. OpenClaw's native authoring selection,
-personal-library permissions, agent and run scope, review guards, version
-history, undo and current-authority checks remain effective. The diagnostic
-recognizes the same explicit sandbox grant.
+The grant belongs to the agent. Direct text, voice, scheduled work, background
+completion and child invocation use the same tool. Invocation source does not
+remove the schema or add an execution denial. The CLI keeps the same effective
+tool catalog across those turns and can reuse its native session. An actual
+permission change still invalidates that catalog normally.
 
-Workshop saves to the current agent's learned skills directory. The native tool
-validates files, records versions and supports undo. The CLI bridge regressions
-exercise owner and non-owner sandboxed turns, separate agent libraries, the
-explicit grant and missing grant, native child policy and remembered personal
-selection. All tests use isolated state and scripted inference.
+Workshop writes the agent's learned-skills library. Native validation, versions,
+undo and review behavior remain in place. A human's personal library still needs
+its own authoring authority. A remembered personal-library presentation cannot
+hide an agent's separately granted learned-skills tool on a later invocation.
 
-The companion's approved household self-management design narrows the previous
-[repair](../../plans/workshop-sandbox-access.md) to sandbox compatibility only.
-Build and release use the normal cumulative suite and installed CI lifecycle.
+The real CLI MCP bridge regression creates and reads synthetic skills from each
+invocation source, checks identical catalogs, and preserves denied-grant and
+personal-authority cases. The inherited wildcard cases also check role restrictions
+and explicit sandbox denies. Tests write only isolated fixture state.
