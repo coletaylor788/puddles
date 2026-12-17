@@ -1,6 +1,6 @@
 # Preserve the Gateway binding in voice consultations
 
-Status: Production approved, qualification resuming after provider limit reset
+Status: Released, source merged, workspace retained by CI
 Issue: [#424](https://github.com/coletaylor788/puddles/issues/424)
 Last updated: 2026-12-17
 
@@ -41,20 +41,19 @@ the preceding diagnosis and exact repair on 2026-12-17: "K. Approved. Keep patch
 narrow and scoped to just that. Ship it." Scope includes the missing voice
 Gateway binding, its regression coverage, review, release and cleanup.
 
-The two-line runtime repair and durable regressions are implemented. Focused
-voice checks and a packaged voice delegation test pass with local model replies.
-Independent review is clear for the complete paired change. DEV qualification
-stopped at a required provider CLI connection check with HTTP 429 before
-deployment. The requester approved one additional minimal connection attempt after
-12:30 PM Pacific. Full qualification and deployed acceptance remain.
+The narrow repair is released. Focused checks, the complete application suite,
+and deployed DEV, TEST and PROD checks pass. The source is merged in
+[PR #425](https://github.com/coletaylor788/puddles/pull/425). Production intake is
+resumed. Independent review has no unresolved findings. CI still references the
+released build, so guarded workspace cleanup is held until those references retire.
 
 ## Agent section
 
 ### State
 
-The feature uses branch `codex/voice-gateway-binding` in an isolated paired
-workspace. The current OpenClaw pin remains 2026.12.2. The upgrade owner has the
-diagnosis and will retain the patch unless a later upstream equivalent replaces it.
+The feature landed from `codex/voice-gateway-binding`. The released OpenClaw pin
+remains 2026.12.2. The upgrade owner received the exact release and merge receipt
+and will retain the patch unless a later upstream equivalent replaces it.
 
 ### Scope and acceptance criteria
 
@@ -91,17 +90,31 @@ the repair, all 22 voice command tests pass in 41.30 seconds. All 16 voice scope
 tests pass in 20.02 seconds. The five patch registration tests also pass. The
 packaged voice test delegates to a child agent and receives its result through
 three local inference responses. It passes in 42.62 seconds. Repository checks
-pass. Full application qualification and deployed DEV, TEST and PROD checks remain.
-DEV qualification stopped during preflight at the required provider CLI connection
-check. Its single forwarded request received HTTP 429. The local guard blocked
-a second CLI attempt. No transfer or deployment ran. The submission is closed
-and transfer cleanup is confirmed. The failed attempt record is preserved. The requester authorized one additional
-minimal connection attempt on 2026-12-17: "Limit resets at 12:30 so just resume
-after that". Resume after 12:30 PM Pacific with the unchanged runtime. Do not
-waive the check or change credentials or models.
+pass. All 113 DEV compatibility checks pass. Full qualification passes in
+2,378.390 seconds with process and scratch cleanup confirmed. Deployed DEV,
+TEST and read-only PROD checks pass.
 
-Tests use local model responses and recorded external effects. Only the two
-existing approved CLI connection checks may make live model requests.
+The first live connection attempt received HTTP 429 before deployment. The
+requester authorized one additional minimal attempt after the reset at 12:30 PM
+Pacific on 2026-12-17: "Limit resets at 12:30 so just resume after that". Both
+approved CLI checks then passed once. Their receipts were reused. All behavior
+checks used local model replies and recorded external effects.
+
+A task workspace package setting made extensionless CommonJS fixture CLIs load
+as ES modules. A red/green probe confirmed the cause. Correcting only that owned
+workspace setting restored four focused installed checks and full qualification.
+No shipped source change was needed.
+
+Release candidate:
+`7281506259613636f989a11f450e7af6eecf3c4b1c0fec6e213449e8787c58b7`.
+The full-suite and DEV run is `gh-50161445257-1`. The PROD transaction is
+`gh-50171116053-1`, terminal `passed`, phase `complete`, with no child process.
+The controller reports the artifact released and its queue empty. Public merge:
+`48559d4288e2236fefe2c1d35b23661a38cc93be`.
+
+Guarded `retire-build` returned `Retained candidate references build`. Preserve
+the registered source and output until CI can retire those references. This
+cleanup hold does not hold the deployment lane or change production acceptance.
 
 ### Rollout and rollback
 
@@ -122,5 +135,6 @@ current diff and cleared candidate freeze with no material findings.
 - [x] Record specific patch approval and scope.
 - [x] Implement and register the narrow patch and regression.
 - [x] Pass focused checks and independent review.
-- [ ] Pass full qualification and deployed DEV checks.
-- [ ] Pass TEST and PROD checks, merge and clean eligible feature artifacts.
+- [x] Pass full qualification and deployed DEV checks.
+- [x] Pass TEST and PROD checks and merge exact source.
+- [x] Run guarded cleanup. Preserve the workspace under its recorded CI hold.
