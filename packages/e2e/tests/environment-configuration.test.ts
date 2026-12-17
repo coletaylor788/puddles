@@ -18,6 +18,18 @@ const bindings = [
 const overrides = { "/gateway/port": 18001, "/secrets/providers/local/path": "/test/credentials.json" };
 
 describe("environment configuration", () => {
+  it("binds the sign-in command to its recording CLI only for the declared plugin", () => {
+    const config = { plugins: { entries: {
+      "claude-chat-login": { config: { executable: "/host/claude" } },
+      other: { config: { executable: "/host/other" } },
+    } } };
+    const rule = { path: "/plugins/entries/claude-chat-login/config/executable", category: "fixture", reason: "Recording sign-in CLI" };
+    const selected = renderEnvironmentConfiguration(config, [rule], { [rule.path]: "/fixture/claude" });
+    expect(selected.plugins.entries["claude-chat-login"].config.executable).toBe("/fixture/claude");
+    const path = "/plugins/entries/other/config/executable";
+    expect(() => renderEnvironmentConfiguration(config, [{ ...rule, path }], { [path]: "/fixture/other" }))
+      .toThrow(/Unsupported environment binding/);
+  });
   it("allows only the leaf path for host-owned calendar profiles", () => {
     const config = { plugins: { entries: { "secure-apple-calendar": { config: { agentProfiles: { household: { configDir: "/host/profile", calendars: ["CAL-SHARED-A"] } } } } } } };
     const path = "/plugins/entries/secure-apple-calendar/config/agentProfiles/household/configDir";

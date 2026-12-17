@@ -344,6 +344,12 @@
         "extensions/facetime/tests/talk-driver.consult.test.ts",
         "extensions/facetime/tests/talk-driver.provider.test.ts"
       ]
+    },
+    {
+      "name": "talk-command-failure-delivery",
+      "tests": [
+        "src/gateway/server.talk-consult-session-runtime.test.ts"
+      ]
     }
   ],
   "tests": [

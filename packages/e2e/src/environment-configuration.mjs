@@ -11,6 +11,7 @@ function environmentLeaf(path, category) {
   if (category === "fixture" && (joined === "env/vars/CLAUDE_CONFIG_DIR" ||
       joined === "plugins/entries/anthropic/config/cliConfigDir")) return true;
   if (category === "fixture" && joined === "mcp/servers/liftosaur/url") return true;
+  if (category === "fixture" && joined === "plugins/entries/claude-chat-login/config/executable") return true;
   if (/^mcp\/servers\/link_(?:financial|payments)\//.test(joined)) {
     if (category === "path") return /\/(?:command|env\/LINK_AUTH_FILE)$/.test(joined);
     if (category === "fixture") return /\/env\/LINK_(?:API|AUTH)_BASE_URL$/.test(joined);

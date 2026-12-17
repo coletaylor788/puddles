@@ -21,6 +21,7 @@ PATCHES=(
   subagent-cross-agent-spawn-fix
   skill-workshop-sandbox-fix
   facetime-live-consult
+  talk-command-failure-delivery
 )
 
 if [ -n "${MINI_HOST:-}" ]; then
