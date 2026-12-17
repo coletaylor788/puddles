@@ -41,9 +41,10 @@ the preceding diagnosis and exact repair on 2026-12-17: "K. Approved. Keep patch
 narrow and scoped to just that. Ship it." Scope includes the missing voice
 Gateway binding, its regression coverage, review, release and cleanup.
 
-The two-line runtime repair and durable regression are implemented. The complete
-voice command tests and patch registration checks pass. Independent review,
-full application qualification and deployed DEV, TEST and PROD checks remain.
+The two-line runtime repair and durable regressions are implemented. Focused
+voice checks and a packaged voice delegation test pass with local model replies.
+The runtime review is clear. Review of the added installed coverage, full
+application qualification and deployed DEV, TEST and PROD checks remain.
 
 ## Agent section
 
@@ -78,14 +79,17 @@ retained the binding. Model execution was replaced with a local fixture.
 
 Add the runtime hunk and focused Gateway regression as one maintained public
 patch. Register its targets in the cumulative manifest and visible application
-order. Refresh the companion's public manifest compatibility metadata only.
+order. Refresh the companion's public manifest compatibility metadata and add
+an installed regression using its existing local inference fixture.
 
 ### Validation
 
 The regression failed at the missing-binding assertion before the repair. With
-the repair, all 22 voice command tests pass in 41.30 seconds. The five patch
-registration tests also pass. Retained independent review, repository checks,
-full application qualification and installed DEV, TEST and PROD checks remain.
+the repair, all 22 voice command tests pass in 41.30 seconds. All 16 voice scope
+tests pass in 20.02 seconds. The five patch registration tests also pass. The
+packaged voice test delegates to a child agent and receives its result through
+three local inference responses. It passes in 42.62 seconds. Repository checks
+pass. Full application qualification and deployed DEV, TEST and PROD checks remain.
 Tests use local model responses and recorded external effects. Only the two
 existing approved CLI connection checks may make live model requests.
 
@@ -97,7 +101,10 @@ normal transaction if activation or acceptance fails. Do not edit installed code
 
 ### Review log
 
-Pending one retained independent adversarial reviewer for the complete diff.
+The retained independent reviewer found no material runtime or metadata issues.
+Its release-validation finding requested an installed voice delegation test.
+That test is implemented and passes. The same reviewer is checking the complete
+current diff and its added coverage.
 
 ### Checklist
 
