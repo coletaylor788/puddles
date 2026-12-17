@@ -356,6 +356,13 @@
       "tests": [
         "src/gateway/server.talk-consult-session-runtime.test.ts"
       ]
+    },
+    {
+      "name": "talk-gateway-binding",
+      "tests": [
+        "src/gateway/server.talk-consult-session-runtime.test.ts",
+        "src/gateway/talk/client-agent-runtime.scope.test.ts"
+      ]
     }
   ],
   "tests": [

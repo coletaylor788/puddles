@@ -1,0 +1,157 @@
+diff --git a/src/gateway/server.talk-consult-session-runtime.test.ts b/src/gateway/server.talk-consult-session-runtime.test.ts
+index 070b02645..24ab166e7 100644
+--- a/src/gateway/server.talk-consult-session-runtime.test.ts
++++ b/src/gateway/server.talk-consult-session-runtime.test.ts
+@@ -6,6 +6,7 @@ import {
+   createDelegationHarness,
+   parseSent,
+ } from "../../extensions/openai/realtime-quicksilver.test-helpers.js";
++import { agentCommandFromGatewayIngress } from "../agents/agent-command.js";
+ import * as cliRunner from "../agents/cli-runner.js";
+ import { createSteeredCliMessageInjection } from "../agents/cli-runner/execute-plugin.steered-transcript.js";
+ import { attachCliReplyBackend } from "../agents/cli-runner/execution-target.js";
+@@ -21,11 +22,19 @@ import {
+   finalizeRequesterFinalAttachment,
+   promoteRequesterFinalAttachment,
+ } from "../agents/subagents/requester-final-attachment.js";
+-import { withGatewayToolCallerIdentity } from "../agents/tools/gateway-caller-context.js";
++import { spawnSubagentDirect } from "../agents/subagents/spawn/subagent-spawn.js";
++import { supportedSpawnModelChoice } from "../agents/subagents/spawn/subagent-spawn.test-helpers.js";
++import { testing as spawnTesting } from "../agents/subagents/spawn/subagent-spawn.test-support.js";
++import {
++  createAdmittedGatewayToolCallerIdentity,
++  withGatewayToolCallerIdentity,
++} from "../agents/tools/gateway-caller-context.js";
++import { callAgentToolGatewayRequest } from "../agents/tools/in-process-gateway.js";
+ import { getReplyFromConfig } from "../auto-reply/reply/get-reply.js";
+ import { clearConfigCache, getRuntimeConfig } from "../config/config.js";
+ import { resolveSessionStorePathCore } from "../config/sessions/paths.js";
+ import type { SessionEntry } from "../config/sessions/types.js";
++import { getGatewayContextResolver } from "../plugins/runtime/gateway-context-binding.js";
+ import {
+   captureSessionControllerSettlement,
+   getCurrentSessionControllerOwner,
+@@ -36,10 +45,12 @@ import { controlTalkAgentRun } from "../talk/agent-run-control.js";
+ import { createOrResumeClientVoiceSession } from "../talk/client-voice-session.js";
+ import { clientVoiceSessionTesting } from "../talk/client-voice-session.test-support.js";
+ import { observeGatewayRunExecution } from "./agent-command.test-helpers.js";
++import { createInternalAgentTurnFacade } from "./agent-turn/internal-facade.js";
+ import { createDirectChatContext } from "./server-chat.agent-events.test-helpers.js";
+ import { handleGatewayRequest } from "./server-methods.js";
+ import type { GatewayClient, GatewayRequestContext, RespondFn } from "./server-methods/types.js";
+ import { gatewayConnect, gatewayProfile } from "./server/client-fixtures.test-support.js";
++import { resolveSessionRequestTargets } from "./session-request-targets.js";
+ import { createTalkClientAgentConsultRunner } from "./talk/client-agent-consult.js";
+ import { retainTalkClientRunAuthority } from "./talk/client-run-authority.js";
+ import { resolveTalkAgentConsultAuthority } from "./talk/client-tool-authority.js";
+@@ -53,6 +64,7 @@ import {
+   testState,
+   writeSessionStore,
+ } from "./test-helpers.js";
++import { agentCommandMock } from "./test-helpers.runtime-state.js";
+ 
+ // mock-isolation: Declare a Claude CLI backend without loading the bundled Anthropic plugin;
+ // runtime selection, admission and dispatch stay real, and the CLI process is never spawned.
+@@ -669,3 +681,82 @@ it.each(["current", "abort", "voice"] as const)(
+     expect(runner.runPrompt.claimFailureAppend()).toBe(false);
+   },
+ );
++
++it("retains the voice Gateway binding through child delegation and refuses a retired Gateway", async () => {
++  await prepare({});
++  let liveGateway: GatewayRequestContext | undefined = context;
++  context.resolveGatewayContext = () => liveGateway;
++  context.resolveSessionRequestTargets = (request) =>
++    resolveSessionRequestTargets({ ...request, context });
++  context.createAgentTurnFacade = (principal) =>
++    createInternalAgentTurnFacade({ ...principal, getContext: () => context });
++  // Mock only provider availability and execution. Admission and child dispatch stay real.
++  spawnTesting.setDepsForTest({ prepareModelChoice: supportedSpawnModelChoice });
++  agentCommandMock.mockImplementation(agentCommandFromGatewayIngress);
++  let caller: ReturnType<typeof createAdmittedGatewayToolCallerIdentity>;
++  let childSessionKey: string | undefined;
++  runCliAgent.mockImplementation(async (params) => {
++    const admitted = await params.preparedRunAdmission!.admit("embedded");
++    if (params.sessionKey !== sessionKey) {
++      expect(params.sessionKey).toMatch(/^agent:main:subagent:/);
++      return answer("CHILD_LOOKUP_RESULT", "claude-cli");
++    }
++    expect(getGatewayContextResolver(admitted)?.()).toBe(context);
++    caller = createAdmittedGatewayToolCallerIdentity({
++      agentId: "main",
++      sessionKey,
++      admittedRunContext: admitted,
++    });
++    expect(caller?.operatorAuthority).toBeDefined();
++    expect(caller?.gatewayContextResolver?.()).toBe(context);
++    await withGatewayToolCallerIdentity(caller, async () => {
++      const spawned = await spawnSubagentDirect(
++        {
++          task: "Return the synthetic lookup result",
++          agentId: "main",
++          mode: "run",
++          expectsCompletionMessage: false,
++        },
++        {
++          agentSessionKey: sessionKey,
++          expectedParentSessionId: params.sessionId,
++          requesterTurnRunId: params.runId,
++          senderIsOwner: true,
++        },
++      );
++      expect(spawned, JSON.stringify(spawned)).toMatchObject({ status: "accepted" });
++      childSessionKey = spawned.childSessionKey;
++      expect(childSessionKey).toMatch(/^agent:main:subagent:/);
++      const result = await callAgentToolGatewayRequest({
++        method: "agent.wait",
++        params: { runId: spawned.runId, timeoutMs: 5_000 },
++      });
++      expect(result).toMatchObject({ status: "ok" });
++    });
++    return answer("VOICE_DELEGATION_COMPLETE", "claude-cli");
++  });
++  const runAuthority = await retainTalkClientRunAuthority({ client, context });
++  const runner = await createRunner(() => voiceSessionId, runAuthority);
++  try {
++    await expect(runner.runArgs({ question: "Run a synthetic delegated lookup" })).resolves.toEqual(
++      {
++        text: "VOICE_DELEGATION_COMPLETE",
++      },
++    );
++    expect(runCliAgent).toHaveBeenCalledTimes(2);
++    liveGateway = undefined;
++    expect(caller?.gatewayContextResolver?.()).toBeUndefined();
++    await expect(
++      withGatewayToolCallerIdentity(caller, () =>
++        callAgentToolGatewayRequest({
++          method: "agent.wait",
++          params: { runId: "ended-voice-run", timeoutMs: 1 },
++        }),
++      ),
++    ).rejects.toThrow();
++    expect(runCliAgent).toHaveBeenCalledTimes(2);
++  } finally {
++    runAuthority.release();
++    spawnTesting.setDepsForTest();
++  }
++});
+diff --git a/src/gateway/talk/client-agent-runtime.ts b/src/gateway/talk/client-agent-runtime.ts
+index 35c96bdca..5c932596f 100644
+--- a/src/gateway/talk/client-agent-runtime.ts
++++ b/src/gateway/talk/client-agent-runtime.ts
+@@ -6,6 +6,7 @@ import type { SessionEntry } from "../../config/sessions/types.js";
+ import type { OpenClawConfig } from "../../config/types.openclaw.js";
+ import { drainAgentRunTerminalWrites } from "../../infra/agent-run-terminal-writes.js";
+ import { adoptExecRequestSession } from "../../infra/exec-request-context.js";
++import { bindGatewayContextResolver } from "../../plugins/runtime/gateway-context-binding.js";
+ import { createPluginRuntime } from "../../plugins/runtime/index.js";
+ import { withSessionTurn } from "../../sessions/session-controller.admission.js";
+ import {
+@@ -262,6 +263,7 @@ export function createTalkClientAgentRuntime(params: {
+                     },
+                     onAdmittedRunContext: (context) => {
+                       admitted = context;
++                      bindGatewayContextResolver(context, params.resolveGatewayContext);
+                       // Closes the admission-to-listener race.
+                       if (runParams.abortSignal?.aborted) {
+                         revoke();
