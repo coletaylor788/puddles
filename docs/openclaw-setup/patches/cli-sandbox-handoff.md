@@ -16,6 +16,21 @@ Adapted from upstream PR #163238 head
 3033c7d66ef3f2b500abe406e0e4ca4666eb15ff. All 13 accessible review-comment versions
 were assessed on 2026-11-15. The following ledger records each concrete finding.
 
+## Native 12.14 preparation
+
+OpenClaw 2026.12.14 now prepares CLI workspaces in its MCP projection stage and
+registers disposal in the caller's resource stack. Reuse that owner instead of
+keeping a separate preparation helper. Pass the effective tool selection into
+this stage so non-coding selections do not require a filesystem sandbox. Keep
+the complete prepared workspace beside the raw sandbox in the host grant store.
+It supplies the working directory, permission root and execution report without
+serializing the owner into model or CLI input.
+
+The retained patch still checks each invocation and buffered process launch,
+requires a backend that supports those checks, and admits the approved Claude
+child and cron cases. Preparation failure, projection failure, cancellation and
+normal completion release the same native owner once.
+
 ## Port to 2026.12.2
 
 The CLI stays on the host. A run with eligible coding tools prepares OpenClaw's native sandbox and retains it with its Gateway grant. File tools use the mounted filesystem bridge. Shell and background jobs use the same backend as embedded turns. If the required backend is missing or cannot check the grant at launch, the Gateway withholds those coding tools.

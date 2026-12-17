@@ -1,5 +1,5 @@
 diff --git a/src/gateway/server.talk-consult-session-runtime.test.ts b/src/gateway/server.talk-consult-session-runtime.test.ts
-index cec7081ab..070b02645 100644
+index 0f870e7f4b3..715bb8e82e3 100644
 --- a/src/gateway/server.talk-consult-session-runtime.test.ts
 +++ b/src/gateway/server.talk-consult-session-runtime.test.ts
 @@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
@@ -93,7 +93,7 @@ index cec7081ab..070b02645 100644
 +  },
 +);
 diff --git a/src/gateway/talk/client-agent-consult.ts b/src/gateway/talk/client-agent-consult.ts
-index 3f8c5a9bb..688bf7e1b 100644
+index 3f8c5a9bb0a..688bf7e1bfb 100644
 --- a/src/gateway/talk/client-agent-consult.ts
 +++ b/src/gateway/talk/client-agent-consult.ts
 @@ -133,6 +133,7 @@ export function createTalkClientAgentConsultRunner(params: {
@@ -132,7 +132,7 @@ index 3f8c5a9bb..688bf7e1b 100644
    const revokeRequesterFinal = (): void => {
      requesterFinalRegistration?.revoke();
 diff --git a/src/gateway/talk/client-agent-runtime.ts b/src/gateway/talk/client-agent-runtime.ts
-index edf7fa339..35c96bdca 100644
+index e1c4c601b6e..75712854dcf 100644
 --- a/src/gateway/talk/client-agent-runtime.ts
 +++ b/src/gateway/talk/client-agent-runtime.ts
 @@ -55,6 +55,7 @@ export function createTalkClientAgentRuntime(params: {
