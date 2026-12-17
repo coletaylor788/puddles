@@ -490,6 +490,61 @@ index e1b7e8cf625..a70b0ea7fc0 100644
        systemPrompt,
        injectedWorkspaceFiles: bootstrapInjectionStats,
        skillsPrompt: preparedSkills.prompt,
+diff --git a/src/agents/cli-runtime-execution.ts b/src/agents/cli-runtime-execution.ts
+index efb9d38d44e..48d7dd3fc4e 100644
+--- a/src/agents/cli-runtime-execution.ts
++++ b/src/agents/cli-runtime-execution.ts
+@@ -13,6 +13,19 @@ import { resolveSessionRuntimeOverrideForProvider } from "./session-runtime-comp
+ import { resolveEffectiveAgentRuntime } from "./thinking-runtime.js";
+ import { resolveEffectiveToolFsWorkspaceOnly } from "./tool-fs-policy.js";
+ 
++function supportsRequiredSandbox(
++  backend: ResolvedCliBackend,
++  toolExecutionMediated: boolean,
++): boolean {
++  // Only the bundled Claude adapter has the sandbox-bound MCP handoff contract.
++  return (
++    backend.id === "claude-cli" &&
++    backend.bundleMcp &&
++    cliBackendSupportsExactToolAvailability(backend) &&
++    toolExecutionMediated
++  );
++}
++
+ export function cliRuntimeExecutionMetadata(
+   backend: ResolvedCliBackend,
+   execution: {
+@@ -32,6 +45,8 @@ export function cliRuntimeExecutionMetadata(
+     executionEnvironment: "host-only",
+     conversationToolPolicySupport: exactToolAvailability ? "exact" : undefined,
+     toolExecutionMediated,
++    sandboxedToolExecutionSupported:
++      execution.nodePlacement !== true && supportsRequiredSandbox(backend, toolExecutionMediated),
+     remoteExecutionSupported:
+       execution.nodePlacement === true || (backend.bundleMcp && toolExecutionMediated),
+   };
+@@ -81,14 +96,16 @@ export function resolveSessionRuntimeExecutionMetadata(params: {
+       execHost: params.sessionEntry?.execHost,
+       execNode: params.sessionEntry?.execNode,
+     });
++  const toolExecutionMediated =
++    params.sessionEntry?.execHost !== "node" &&
++    ((metadata.toolExecutionMediated &&
++      !resolveEffectiveToolFsWorkspaceOnly({ cfg: params.cfg, agentId: params.agentId })) ||
++      canMediateExecution);
+   return {
+     ...metadata,
+     remoteExecutionSupported:
+       metadata.remoteExecutionSupported || nodePlacement || canMediateExecution,
+-    toolExecutionMediated:
+-      params.sessionEntry?.execHost !== "node" &&
+-      ((metadata.toolExecutionMediated &&
+-        !resolveEffectiveToolFsWorkspaceOnly({ cfg: params.cfg, agentId: params.agentId })) ||
+-        canMediateExecution),
++    toolExecutionMediated,
++    sandboxedToolExecutionSupported: supportsRequiredSandbox(backend, toolExecutionMediated),
+   };
+ }
 diff --git a/src/agents/command/attempt-execution.sandbox-cli.test-support.ts b/src/agents/command/attempt-execution.sandbox-cli.test-support.ts
 index e1fe14d4515..5cc83b73a5b 100644
 --- a/src/agents/command/attempt-execution.sandbox-cli.test-support.ts
@@ -564,6 +619,124 @@ index 7fbd4dffb5c..1dd1d036397 100644
      return;
    }
    // Spawn provenance only: hidden children carry a subagent key and spawnedBy;
+diff --git a/src/agents/harness/execution-environment.test.ts b/src/agents/harness/execution-environment.test.ts
+index fe602b37c1e..e00c6bb19cf 100644
+--- a/src/agents/harness/execution-environment.test.ts
++++ b/src/agents/harness/execution-environment.test.ts
+@@ -4,6 +4,8 @@ import { resolveSessionStorePathCore } from "../../config/sessions/paths.js";
+ import { replaceSessionEntry } from "../../config/sessions/session-accessor.js";
+ import type { OpenClawConfig } from "../../config/types.openclaw.js";
+ import { withOpenClawTestState } from "../../test-utils/openclaw-test-state.js";
++import type { ResolvedCliBackend } from "../cli-backends.js";
++import { cliRuntimeExecutionMetadata } from "../cli-runtime-execution.js";
+ import {
+   assertAgentHarnessExecutionEnvironment,
+   resolveAgentHarnessSessionExecutionRestriction,
+@@ -198,3 +200,82 @@ it.each([
+     expect(restriction).toBeUndefined();
+   });
+ });
++
++const mediatedClaude: ResolvedCliBackend = {
++  id: "claude-cli",
++  config: { command: "claude" },
++  bundleMcp: true,
++  nativeToolMode: "selectable",
++  toolAvailabilityEnforcement: "execution-args",
++  resolveExecutionArgs: ({ baseArgs }) => [...baseArgs],
++};
++
++it.each([
++  ["fully mediated bundled Claude", {}, { nativeTools: [] }, undefined],
++  ["native tools still enabled", {}, { nativeTools: ["Bash"] }, "sandbox-required"],
++  ["unknown native tool selection", {}, {}, "sandbox-required"],
++  ["no MCP bridge", { bundleMcp: false }, { nativeTools: [] }, "sandbox-required"],
++  [
++    "no exact enforcement",
++    { resolveExecutionArgs: undefined },
++    { nativeTools: [] },
++    "sandbox-required",
++  ],
++  ["another CLI", { id: "fixture-cli" }, { nativeTools: [] }, "sandbox-required"],
++  ["node placement", {}, { nativeTools: [], nodePlacement: true }, "sandbox-required"],
++] as const)("keeps required sandbox admission narrow: %s", (_label, backend, execution, reason) => {
++  const restriction = resolveAgentHarnessSessionExecutionRestriction({
++    harness: cliRuntimeExecutionMetadata({ ...mediatedClaude, ...backend }, execution),
++    cfg: {},
++    agentId: "main",
++    sessionKey: "agent:main:subagent:required",
++    entry: { sandbox: "required" },
++    preparedSessionCapabilityEntry: {
++      sessionKey: "agent:main:subagent:required",
++      entry: { sessionId: "required", updatedAt: 1, sandbox: "required" },
++    },
++  });
++  expect(restriction?.reason).toBe(reason);
++});
++
++it("rejects configured remote execution even when the CLI tool surface is mediated", () => {
++  const restriction = resolveAgentHarnessSessionExecutionRestriction({
++    harness: cliRuntimeExecutionMetadata(mediatedClaude, { nativeTools: [] }),
++    cfg: { tools: { exec: { host: "node" } } },
++    agentId: "main",
++    sessionKey: "agent:main:subagent:required",
++    entry: { sandbox: "required" },
++  });
++  expect(restriction?.reason).toBe("sandbox-required");
++});
++
++it("revalidates required sandbox support at invocation and preserves other restrictions", async () => {
++  await withOpenClawTestState({ label: "mediated-required-sandbox" }, async (state) => {
++    const sessionKey = "agent:main:subagent:required";
++    const config: OpenClawConfig = {};
++    setRuntimeConfigSnapshot(config);
++    const storePath = resolveSessionStorePathCore(undefined, { agentId: "main", env: state.env });
++    await replaceSessionEntry(
++      { agentId: "main", sessionKey, storePath, env: state.env },
++      { sessionId: "required", updatedAt: 1, sandbox: "required" },
++    );
++    const harness = cliRuntimeExecutionMetadata(mediatedClaude, { nativeTools: [] });
++    const params = { config, agentId: "main", sessionKey, sessionId: "required" };
++    await expect(assertAgentHarnessExecutionEnvironment(harness, params)).resolves.toBe(false);
++    await expect(
++      assertAgentHarnessExecutionEnvironment(
++        { ...harness, sandboxedToolExecutionSupported: false },
++        params,
++      ),
++    ).rejects.toThrow("requires a sandbox");
++    await expect(
++      assertAgentHarnessExecutionEnvironment(harness, { ...params, requireWorkspaceOnly: true }),
++    ).rejects.toThrow("required workspace boundary");
++    await expect(
++      assertAgentHarnessExecutionEnvironment(harness, {
++        ...params,
++        execOverrides: { host: "node" },
++      }),
++    ).rejects.toThrow("requires a sandbox");
++  });
++});
+diff --git a/src/agents/harness/execution-environment.ts b/src/agents/harness/execution-environment.ts
+index 14b56d2c811..90fde127603 100644
+--- a/src/agents/harness/execution-environment.ts
++++ b/src/agents/harness/execution-environment.ts
+@@ -62,6 +62,8 @@ export type AgentHarnessExecutionMetadata = Pick<
+ > & {
+   remoteExecutionSupported?: boolean;
+   toolExecutionMediated?: boolean;
++  /** Bundled CLI enforces required sandbox execution through bound MCP tools. */
++  sandboxedToolExecutionSupported?: boolean;
+ };
+ 
+ type ExecutionEnvironmentFacts = {
+@@ -94,7 +96,7 @@ function resolveAgentHarnessExecutionRestriction(
+     [applies: boolean | undefined, reason: ExecutionRestriction["reason"], message: string]
+   > = [
+     [
+-      facts.sandboxRequired,
++      facts.sandboxRequired && (!harness.sandboxedToolExecutionSupported || facts.remoteExecution),
+       "sandbox-required",
+       " runs on the Gateway host, but this chat requires a sandbox. Choose another runtime; this requirement cannot be removed.",
+     ],
 diff --git a/src/agents/sandbox/backend-handle.types.ts b/src/agents/sandbox/backend-handle.types.ts
 index 5adea06c9c3..deaef8c3a28 100644
 --- a/src/agents/sandbox/backend-handle.types.ts

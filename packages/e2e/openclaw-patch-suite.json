@@ -242,7 +242,8 @@
     "src/agents/tools/agents-wait-tool.test.ts": "agents-tools",
     "src/agents/tools/sessions-history-tool.exec-view.test.ts": "agents-tools",
     "src/agents/cli-runner/prepare-mcp.selection.test.ts": "agents-support",
-    "src/agents/command/cli-compaction.test.ts": "agents-support"
+    "src/agents/command/cli-compaction.test.ts": "agents-support",
+    "src/agents/harness/execution-environment.test.ts": "unit-fast"
   },
   "patches": [
     {
@@ -324,7 +325,8 @@
         "src/cron/isolated-agent/run.sandbox-admission.test.ts",
         "src/agents/bash-tools.exec-background-followup.test.ts",
         "src/process/spawn-broker/execa.test.ts",
-        "src/agents/cli-runner/prepare-mcp.selection.test.ts"
+        "src/agents/cli-runner/prepare-mcp.selection.test.ts",
+        "src/agents/harness/execution-environment.test.ts"
       ]
     },
     {

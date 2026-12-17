@@ -31,6 +31,13 @@ requires a backend that supports those checks, and admits the approved Claude
 child and cron cases. Preparation failure, projection failure, cancellation and
 normal completion release the same native owner once.
 
+The new generic CLI preflight must recognize that required-sandbox contract.
+Only bundled Claude with exact tool enforcement and no native tools can declare
+sandboxed tool execution. Effective remote execution, including configuration
+and turn overrides, remains refused. This changes only the required-sandbox
+admission check. Actual sandbox preparation and backend authority checks still
+run before coding tools become usable. Other CLI backends keep their refusal.
+
 ## Port to 2026.12.2
 
 The CLI stays on the host. A run with eligible coding tools prepares OpenClaw's native sandbox and retains it with its Gateway grant. File tools use the mounted filesystem bridge. Shell and background jobs use the same backend as embedded turns. If the required backend is missing or cannot check the grant at launch, the Gateway withholds those coding tools.
