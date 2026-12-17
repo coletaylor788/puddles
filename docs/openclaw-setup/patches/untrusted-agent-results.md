@@ -39,3 +39,13 @@ uses the installed harness and SDK, with external delivery recorded locally.
 See [the plan](../../plans/configurable-untrusted-agent-results.md) for acceptance
 and rollout. Disable with an empty list. Before rolling back to a binary without
 this schema field, remove the leaf through the normal configuration rollback.
+
+## Native 12.14 result paths
+
+Child collection now uses `agents_wait`; the removed `subagents` wait action is
+not restored. Apply source classification after the native collector selects
+and expands a completion. Preserve native ownership, cancellation and taint
+metadata while enclosing child-controlled text and structured reports.
+Matched activity history is projected after native matching, so its scan and
+cursor semantics remain intact. Child replies delivered to a requester use the
+same source formatting. Normal external self-send routing stays native.

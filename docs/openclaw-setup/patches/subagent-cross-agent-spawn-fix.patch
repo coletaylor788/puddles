@@ -105,7 +105,7 @@ index a70b0ea7fc0..41472e0a6bb 100644
      mcpProjection.params,
      managedNativeTools,
 diff --git a/src/agents/delegated-tool-policy.test.ts b/src/agents/delegated-tool-policy.test.ts
-index 49e62a19634..cc204e53711 100644
+index 49e62a19634..6aa012e1a4d 100644
 --- a/src/agents/delegated-tool-policy.test.ts
 +++ b/src/agents/delegated-tool-policy.test.ts
 @@ -12,6 +12,7 @@ import {
@@ -116,7 +116,7 @@ index 49e62a19634..cc204e53711 100644
    readDelegatedToolPolicy,
    selectDelegatedToolPolicy,
  } from "./delegated-tool-policy.js";
-@@ -375,3 +376,63 @@ describe("deny-only native tool delegation", () => {
+@@ -375,3 +376,65 @@ describe("deny-only native tool delegation", () => {
      expect(assertCurrent).toThrow("authorization changed");
    });
  });
@@ -151,7 +151,9 @@ index 49e62a19634..cc204e53711 100644
 +        preparedSessionCapabilityStore: store,
 +      }).inheritedToolPolicy,
 +    ).toEqual({ deny: ["portal", "write"] });
-+    expect(completionPolicy(cfg, child, requester, "front-id", store).inheritedToolPolicy).toEqual({
++    expect(
++      completionProfile(cfg, child, requester, "front-id", store).policy.inheritedToolPolicy,
++    ).toEqual({
 +      allow: ["sessions_spawn"],
 +      deny: ["lookup"],
 +    });

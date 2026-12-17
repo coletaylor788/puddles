@@ -246,7 +246,7 @@ index 552e2814f27..1c68476ae71 100644
            isOpen: () => !stopped && !mediaSuspended,
            sendAudio(audio, metadata) {
 diff --git a/extensions/facetime/tests/talk-driver.consult.test.ts b/extensions/facetime/tests/talk-driver.consult.test.ts
-index f64f94329d4..c9eff4a4f2e 100644
+index f64f94329d4..5ecbe6f7825 100644
 --- a/extensions/facetime/tests/talk-driver.consult.test.ts
 +++ b/extensions/facetime/tests/talk-driver.consult.test.ts
 @@ -22,9 +22,128 @@ function consult(itemId: string, callId: string, question: string) {
@@ -291,7 +291,7 @@ index f64f94329d4..c9eff4a4f2e 100644
 +          sessionKey: "agent:main:facetime:call-1",
 +          spawnedBy: "agent:main:main",
 +          senderId: "caller@example.com",
-+          senderIsOwner: true,
++          runner: "agent-turn",
 +          contextMode: "fork",
 +          toolsAllow: [],
 +          transcript: expect.arrayContaining([
