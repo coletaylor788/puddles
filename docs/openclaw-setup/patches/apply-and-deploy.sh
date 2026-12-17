@@ -22,6 +22,7 @@ PATCHES=(
   skill-workshop-sandbox-fix
   facetime-live-consult
   talk-command-failure-delivery
+  talk-gateway-binding
 )
 
 if [ -n "${MINI_HOST:-}" ]; then
