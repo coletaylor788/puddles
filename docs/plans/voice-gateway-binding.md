@@ -1,6 +1,6 @@
 # Preserve the Gateway binding in voice consultations
 
-Status: Production approved, implementation in progress
+Status: Production approved, release blocked by a provider connection check
 Issue: [#424](https://github.com/coletaylor788/puddles/issues/424)
 Last updated: 2026-12-17
 
@@ -43,8 +43,10 @@ Gateway binding, its regression coverage, review, release and cleanup.
 
 The two-line runtime repair and durable regressions are implemented. Focused
 voice checks and a packaged voice delegation test pass with local model replies.
-Independent review is clear for the complete paired change. Full application
-qualification and deployed DEV, TEST and PROD checks remain.
+Independent review is clear for the complete paired change. DEV qualification
+stopped at a required provider CLI connection check with HTTP 429 before
+deployment. Another live connection attempt needs requester approval under the
+existing no-retry limit. Full qualification and deployed acceptance remain.
 
 ## Agent section
 
@@ -90,6 +92,13 @@ tests pass in 20.02 seconds. The five patch registration tests also pass. The
 packaged voice test delegates to a child agent and receives its result through
 three local inference responses. It passes in 42.62 seconds. Repository checks
 pass. Full application qualification and deployed DEV, TEST and PROD checks remain.
+DEV qualification stopped during preflight at the required provider CLI connection
+check. Its single forwarded request received HTTP 429. The local guard blocked
+a second CLI attempt. No transfer or deployment ran. The submission is closed
+and transfer cleanup is confirmed. Preserve the failed attempt record. Request
+one additional minimal connection attempt, then repeat qualification with the
+unchanged runtime. Do not waive the check or change credentials or models.
+
 Tests use local model responses and recorded external effects. Only the two
 existing approved CLI connection checks may make live model requests.
 
