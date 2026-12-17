@@ -238,7 +238,9 @@
     "extensions/anthropic/cli-backend.managed-native-tools.test.ts": "extension-providers",
     "src/gateway/session-history-worker.integration.test.ts": "gateway-database-workers",
     "src/agents/delegated-tool-policy.test.ts": "unit-fast",
-    "src/agents/cli-runner/prepare-native-history.test.ts": "agents-support"
+    "src/agents/cli-runner/prepare-native-history.test.ts": "agents-support",
+    "src/gateway/server-methods/cron-caller-scope.test.ts": "gateway-methods",
+    "src/gateway/server-methods/cron.list-scoped.test.ts": "gateway-database-workers"
   },
   "patches": [
     {
@@ -544,7 +546,9 @@
     "src/talk/agent-run-control.test.ts",
     "src/test-utils/ports.test.ts",
     "test/scripts/protocol-schema-artifact.test.ts",
-    "src/agents/delegated-tool-policy.test.ts"
+    "src/agents/delegated-tool-policy.test.ts",
+    "src/gateway/server-methods/cron-caller-scope.test.ts",
+    "src/gateway/server-methods/cron.list-scoped.test.ts"
   ],
   "candidateTests": [
     "tests/candidate.gmail-approval.test.ts",
