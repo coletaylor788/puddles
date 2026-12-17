@@ -43,8 +43,8 @@ Gateway binding, its regression coverage, review, release and cleanup.
 
 The two-line runtime repair and durable regressions are implemented. Focused
 voice checks and a packaged voice delegation test pass with local model replies.
-The runtime review is clear. Review of the added installed coverage, full
-application qualification and deployed DEV, TEST and PROD checks remain.
+Independent review is clear for the complete paired change. Full application
+qualification and deployed DEV, TEST and PROD checks remain.
 
 ## Agent section
 
@@ -103,14 +103,14 @@ normal transaction if activation or acceptance fails. Do not edit installed code
 
 The retained independent reviewer found no material runtime or metadata issues.
 Its release-validation finding requested an installed voice delegation test.
-That test is implemented and passes. The same reviewer is checking the complete
-current diff and its added coverage.
+That test is implemented and passes. The same reviewer checked the complete
+current diff and cleared candidate freeze with no material findings.
 
 ### Checklist
 
 - [x] Diagnose stock behavior and check later stable source.
 - [x] Record specific patch approval and scope.
 - [x] Implement and register the narrow patch and regression.
-- [ ] Pass focused checks and independent review.
+- [x] Pass focused checks and independent review.
 - [ ] Pass full qualification and deployed DEV checks.
 - [ ] Pass TEST and PROD checks, merge and clean eligible feature artifacts.
