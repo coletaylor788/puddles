@@ -214,7 +214,7 @@
     "src/agents/tool-replay-safety.test.ts": "unit-fast",
     "src/agents/subagents/registry/subagent-registry.persistence.test.ts": "infra",
     "src/agents/subagents/registry/subagent-yielded-run-settlement.integration.test.ts": "agents-support",
-    "src/agents/tool-surface-plan.test.ts": "unit-fast",
+    "src/agents/tool-surface-plan.test.ts": "agents-core",
     "src/agents/command/attempt-execution.cli.test.ts": "agents-support",
     "src/cron/isolated-agent/run.sandbox-admission.test.ts": "cron",
     "src/agents/bash-tools.exec-background-followup.test.ts": "infra",
