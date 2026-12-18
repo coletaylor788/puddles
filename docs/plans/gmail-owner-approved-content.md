@@ -1,6 +1,7 @@
 # Owner-approved Gmail content
 
 **Status:** Focused validation and review passed; release preparation
+**Issue:** [#429](https://github.com/coletaylor788/puddles/issues/429)
 **Last updated:** 2026-12-18
 
 ## Human section
@@ -43,8 +44,8 @@ available without a patch, then review, validate, land, deploy and clean up.
 **Limits:** No new OpenClaw patch, version upgrade, or live test email.
 
 Implementation removes the classifier from the send tool. All 92 Gmail tests,
-TypeScript lint and plugin build pass. Independent review is clear. Native
-wrapper validation and the application release gates are pending. The security
+TypeScript lint and plugin build pass. Independent review is clear. The recording-only native wrapper regression passes with two synthetic sends
+and zero external writes. The application release gates are pending. The security
 architecture documents this specifically approved exception.
 
 ## Agent section
@@ -77,8 +78,8 @@ runtime, schema parity, invalid input and unknown-result coverage.
 
 All 92 focused plugin tests, TypeScript lint and plugin build pass. The retained
 independent reviewer cleared the complete behavior diff after an unrelated
-Liftosaur architecture paragraph was restored. Native wrapper regression and
-full CI qualification are pending. Automated delivery uses recordings.
+Liftosaur architecture paragraph was restored. The native wrapper regression passes with two recorded sends and no classifier
+calls. Full CI qualification is pending. Automated delivery uses recordings.
 No production email is sent as validation.
 
 ### Rollout and rollback
@@ -93,7 +94,7 @@ An email already accepted by Gmail cannot be recalled.
 
 - [x] Record the specific owner approval and architecture exception.
 - [x] Remove Gmail send classification and update expected behavior tests.
-- [ ] Pass focused tests, lint and native approval integration.
+- [x] Pass focused tests, lint and native approval integration.
 - [x] Complete retained independent review.
 - [ ] Publish source and pass DEV, TEST and PROD through CI.
 - [ ] Verify exact merges and retire eligible generated resources.
