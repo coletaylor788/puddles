@@ -1,5 +1,5 @@
 diff --git a/extensions/anthropic/cli-backend.managed-native-tools.test.ts b/extensions/anthropic/cli-backend.managed-native-tools.test.ts
-index 72f750bc7..e5f8d590a 100644
+index 72f750bc7c0..e5f8d590a85 100644
 --- a/extensions/anthropic/cli-backend.managed-native-tools.test.ts
 +++ b/extensions/anthropic/cli-backend.managed-native-tools.test.ts
 @@ -63,3 +63,43 @@ describe("Claude CLI managed native tools", () => {
@@ -47,7 +47,7 @@ index 72f750bc7..e5f8d590a 100644
 +  });
 +});
 diff --git a/extensions/anthropic/cli-backend.ts b/extensions/anthropic/cli-backend.ts
-index b967336a1..04b946ace 100644
+index d3a78aa07d7..57644a5b960 100644
 --- a/extensions/anthropic/cli-backend.ts
 +++ b/extensions/anthropic/cli-backend.ts
 @@ -1,6 +1,8 @@
@@ -59,7 +59,7 @@ index b967336a1..04b946ace 100644
    CliBackendPlugin,
    CliBackendPreparedExecution,
  } from "openclaw/plugin-sdk/cli-backend";
-@@ -140,6 +142,21 @@ function createClaudeCliAuthInput(params: {
+@@ -141,6 +143,21 @@ function createClaudeCliAuthInput(params: {
    };
  }
  
@@ -81,7 +81,7 @@ index b967336a1..04b946ace 100644
  function resolveClaudeCliAuthInput(
    credential: ClaudeCliAuthCredential | undefined,
    isOAuthToken: (value: string) => boolean,
-@@ -274,7 +291,17 @@ export function buildAnthropicCliBackend(
+@@ -275,7 +292,17 @@ export function buildAnthropicCliBackend(
        clearEnv: [...CLAUDE_CLI_CLEAR_ENV],
        serialize: true,
      },
@@ -100,7 +100,7 @@ index b967336a1..04b946ace 100644
      // Bare ids keep the CLI default; an explicit 1M selection must override
      // Claude's settings.json 200K limit. The 200K choice is enforced by env below.
      resolveModelId: ({ modelId, contextWindow }) =>
-@@ -288,6 +315,9 @@ export function buildAnthropicCliBackend(
+@@ -289,6 +316,9 @@ export function buildAnthropicCliBackend(
          isolatedCompletionSystemPrompt?: string;
        };
        const prepare = (isOAuthToken: (value: string) => boolean = () => false) => {
@@ -111,10 +111,10 @@ index b967336a1..04b946ace 100644
          const isolatedCompletion = credentialContext.isolatedCompletionPrompt !== undefined;
          const cliExecution =
 diff --git a/extensions/anthropic/openclaw.plugin.json b/extensions/anthropic/openclaw.plugin.json
-index c165c3030..3aeb78c93 100644
+index d629e6c4f9d..4bd92a0fd8a 100644
 --- a/extensions/anthropic/openclaw.plugin.json
 +++ b/extensions/anthropic/openclaw.plugin.json
-@@ -418,6 +418,8 @@
+@@ -422,6 +422,8 @@
            "attestNativeLogin": { "type": "boolean", "default": false }
          }
        },
@@ -124,10 +124,10 @@ index c165c3030..3aeb78c93 100644
          "type": "object",
          "additionalProperties": false,
 diff --git a/src/agents/cli-runner.ts b/src/agents/cli-runner.ts
-index 3a49d3239..c342234bd 100644
+index 31614cfc0f8..52f04172045 100644
 --- a/src/agents/cli-runner.ts
 +++ b/src/agents/cli-runner.ts
-@@ -103,7 +103,7 @@ export async function isCliBindingFlushed(
+@@ -107,7 +107,7 @@ export async function isCliBindingFlushed(
    sessionId: string | undefined,
    provider: string | undefined,
    workspaceDir?: string,
@@ -136,7 +136,7 @@ index 3a49d3239..c342234bd 100644
  ): Promise<boolean> {
    if (!provider || !isClaudeCliBackend(provider)) {
      return true;
-@@ -120,7 +120,13 @@ export async function isCliBindingFlushed(
+@@ -124,7 +124,13 @@ export async function isCliBindingFlushed(
      if (delayMs > 0) {
        await sleep(delayMs);
      }
@@ -151,7 +151,7 @@ index 3a49d3239..c342234bd 100644
        return true;
      }
    }
-@@ -358,7 +364,9 @@ async function runPreparedCliAgentOwned(
+@@ -381,7 +387,9 @@ async function runPreparedCliAgentOwned(
        resolveCliSessionId(context.reusableCliSession) ||
        sessionBindingDisabled ||
        !isClaudeCliBackend(params.provider) ||
@@ -162,7 +162,7 @@ index 3a49d3239..c342234bd 100644
      ) {
        return;
      }
-@@ -586,7 +594,10 @@ async function runPreparedCliAgentOwned(
+@@ -636,7 +644,10 @@ async function runPreparedCliAgentOwned(
                effectiveCliSessionId,
                params.provider,
                context.cwd ?? context.workspaceDir,
@@ -172,11 +172,11 @@ index 3a49d3239..c342234bd 100644
 +                configDir: context.backendResolved.config.env?.CLAUDE_CONFIG_DIR,
 +              },
              );
-         const pricedUsage = await buildCliAssistantTranscriptUsage({
-           runParams: params,
+         let childUsage: Awaited<ReturnType<typeof readClaudeChildUsage>> | undefined;
+         if (
 diff --git a/src/agents/cli-runner/execution-env.profile.test.ts b/src/agents/cli-runner/execution-env.profile.test.ts
 new file mode 100644
-index 000000000..b956539c9
+index 00000000000..b956539c933
 --- /dev/null
 +++ b/src/agents/cli-runner/execution-env.profile.test.ts
 @@ -0,0 +1,22 @@
@@ -203,10 +203,10 @@ index 000000000..b956539c9
 +  );
 +});
 diff --git a/src/agents/cli-runner/execution-env.ts b/src/agents/cli-runner/execution-env.ts
-index 84646aa85..55e262875 100644
+index 190dc300787..5f3e6dfc170 100644
 --- a/src/agents/cli-runner/execution-env.ts
 +++ b/src/agents/cli-runner/execution-env.ts
-@@ -75,8 +75,13 @@ export function resolveCliChildEnv(
+@@ -35,8 +35,13 @@ export function resolveCliChildEnv(
      Object.entries(backend.env ?? {}).filter(([key]) => !selectedClaudeClearEnv?.has(key)),
    );
    const backendEnv = { ...configuredBackendEnv, ...preparedBackendEnv };
@@ -222,18 +222,18 @@ index 84646aa85..55e262875 100644
    });
    const preservedEnv = parseCliBackendPreserveEnv(process.env[CLI_BACKEND_PRESERVE_ENV]);
 diff --git a/src/agents/cli-runner/prepare.ts b/src/agents/cli-runner/prepare.ts
-index cedf871dc..a0c8a9698 100644
+index e6397f404fd..e1b7e8cf625 100644
 --- a/src/agents/cli-runner/prepare.ts
 +++ b/src/agents/cli-runner/prepare.ts
-@@ -1064,6 +1064,7 @@ async function prepareCliRunContextWithinReadFence(
-     );
-     cleanupPreparedResources = cleanupPreparedBackend;
+@@ -1177,6 +1177,7 @@ async function prepareCliRunContextWithinReadFence(
+     });
+     transportCleanup = sequenceCliCleanups(preparedBackend.cleanup, grant?.cleanup);
      const prepareExecutionContext = {
 +      agentId: workspaceResolution.agentId,
        config: params.config,
        workspaceDir,
        agentDir,
-@@ -1282,6 +1283,7 @@ async function prepareCliRunContextWithinReadFence(
+@@ -1404,6 +1405,7 @@ async function prepareCliRunContextWithinReadFence(
        !(await claudeCliSessionTranscriptHasContent({
          sessionId: candidateClaudeCliSessionId,
          workspaceDir: cwd,
@@ -241,19 +241,19 @@ index cedf871dc..a0c8a9698 100644
        }));
      const managedClaudeLiveSessionGeneration =
        claudeCliTranscriptMissing &&
-@@ -1303,6 +1305,7 @@ async function prepareCliRunContextWithinReadFence(
+@@ -1425,6 +1427,7 @@ async function prepareCliRunContextWithinReadFence(
        (await claudeCliSessionTranscriptHasOrphanedToolUse({
          sessionId: candidateClaudeCliSessionId,
          workspaceDir: cwd,
 +        configDir: backendResolved.config.env?.CLAUDE_CONFIG_DIR,
+         throughCheckpointId: params.forkCliSessionOnResume ? params.cliSessionResumeAt : undefined,
        }));
      const claudeCliInvalidatedReason: "missing-transcript" | "orphaned-tool-use" | undefined =
-       claudeCliTranscriptMissing && !hasManagedClaudeLiveSession
 diff --git a/src/agents/command/attempt-execution.helpers.ts b/src/agents/command/attempt-execution.helpers.ts
-index ac9d286d9..9ea0ce2fc 100644
+index c14841aa778..4dc7c244a9b 100644
 --- a/src/agents/command/attempt-execution.helpers.ts
 +++ b/src/agents/command/attempt-execution.helpers.ts
-@@ -138,6 +138,7 @@ function claudeCliSessionTranscriptPath(params: {
+@@ -141,6 +141,7 @@ function claudeCliSessionTranscriptPath(params: {
    sessionId: string | undefined;
    workspaceDir: string | undefined;
    homeDir?: string;
@@ -261,7 +261,7 @@ index ac9d286d9..9ea0ce2fc 100644
  }): string | null {
    const sessionId = normalizeClaudeCliSessionId(params.sessionId);
    if (!sessionId) {
-@@ -151,6 +152,7 @@ function claudeCliSessionTranscriptPath(params: {
+@@ -154,6 +155,7 @@ function claudeCliSessionTranscriptPath(params: {
      resolveClaudeCliProjectDirForWorkspace({
        workspaceDir,
        homeDir: params.homeDir,
@@ -269,29 +269,26 @@ index ac9d286d9..9ea0ce2fc 100644
      }),
      `${sessionId}.jsonl`,
    );
-@@ -350,12 +352,16 @@ function formatFallbackTurns(
+@@ -364,12 +366,13 @@ function formatFallbackTurns(
  /** Prefer the harvested summary, then retain recent turns within the fallback prompt budget. */
- export async function buildClaudeCliFallbackContextPrelude(params: {
-   cliSessionId: string | undefined;
-+  projectsDir?: string;
- }): Promise<string> {
-   const sessionId = params.cliSessionId?.trim();
-   if (!sessionId) {
+ export async function buildClaudeCliFallbackContextPrelude(
+   entry: Parameters<typeof resolveClaudeCliHistoryBinding>[0],
++  projectsDir?: string,
+ ): Promise<string> {
+   const binding = resolveClaudeCliHistoryBinding(entry);
+   if (!binding) {
      return "";
    }
--  const seed = await readClaudeCliFallbackSeed({ cliSessionId: sessionId });
-+  const seed = await readClaudeCliFallbackSeed({
-+    cliSessionId: sessionId,
-+    projectsDir: params.projectsDir,
-+  });
+-  const seed = await readClaudeCliFallbackSeed(binding);
++  const seed = await readClaudeCliFallbackSeed({ ...binding, ...(projectsDir ? { projectsDir } : {}) });
    if (!seed) {
      return "";
    }
 diff --git a/src/agents/command/attempt-execution.test.ts b/src/agents/command/attempt-execution.test.ts
-index e716c01f7..a114ce589 100644
+index d43bf6166a3..76701a9b5a3 100644
 --- a/src/agents/command/attempt-execution.test.ts
 +++ b/src/agents/command/attempt-execution.test.ts
-@@ -228,6 +228,21 @@ describe("Claude CLI transcript probes", () => {
+@@ -235,6 +235,21 @@ describe("Claude CLI transcript probes", () => {
      expect(await probe("summary-fork")).toBe(true);
    });
  
@@ -314,7 +311,7 @@ index e716c01f7..a114ce589 100644
  
    it("returns false when workspaceDir is missing (path cannot be computed)", async () => {
 diff --git a/src/agents/command/attempt-execution.ts b/src/agents/command/attempt-execution.ts
-index 356860955..c50f38c88 100644
+index 58c18c1f73a..37477225c6a 100644
 --- a/src/agents/command/attempt-execution.ts
 +++ b/src/agents/command/attempt-execution.ts
 @@ -79,6 +79,10 @@ import type { AgentAttemptParams } from "./attempt-execution.types.js";
@@ -328,15 +325,16 @@ index 356860955..c50f38c88 100644
  
  const log = createSubsystemLogger("agents/agent-command");
  
-@@ -167,6 +171,7 @@ export async function runAgentAttempt(params: AgentAttemptParams) {
+@@ -170,7 +174,7 @@ export async function runAgentAttempt(params: AgentAttemptParams) {
+     params.isFallbackRetry &&
      isClaudeCliProvider(params.originalProvider) &&
      !isClaudeCliProvider(params.providerOverride)
-       ? await buildClaudeCliFallbackContextPrelude({
-+          projectsDir: resolveClaudeCliOwnerProjectsDir(params.cfg, params.sessionAgentId),
-           cliSessionId: getCliSessionBinding(params.sessionEntry, "claude-cli")?.sessionId,
-         })
+-      ? await buildClaudeCliFallbackContextPrelude(params.sessionEntry)
++      ? await buildClaudeCliFallbackContextPrelude(params.sessionEntry, resolveClaudeCliOwnerProjectsDir(params.cfg, params.sessionAgentId))
        : "";
-@@ -442,6 +447,7 @@ export async function runAgentAttempt(params: AgentAttemptParams) {
+   const resolvedPrompt = resolveFallbackRetryPrompt({
+     body: params.body,
+@@ -434,6 +438,7 @@ export async function runAgentAttempt(params: AgentAttemptParams) {
              (await claudeCliSessionTranscriptHasContent({
                sessionId: cliSessionBinding.sessionId,
                workspaceDir: cliProcessCwd,
@@ -346,7 +344,7 @@ index 356860955..c50f38c88 100644
              return;
 diff --git a/src/agents/command/claude-cli-owner-directory.ts b/src/agents/command/claude-cli-owner-directory.ts
 new file mode 100644
-index 000000000..a51dbeaf6
+index 00000000000..a51dbeaf644
 --- /dev/null
 +++ b/src/agents/command/claude-cli-owner-directory.ts
 @@ -0,0 +1,29 @@
@@ -380,7 +378,7 @@ index 000000000..a51dbeaf6
 +    : undefined;
 +}
 diff --git a/src/agents/command/claude-cli-project-dir.ts b/src/agents/command/claude-cli-project-dir.ts
-index 9854fd4ce..fc304b377 100644
+index 806e6f5f3d4..fc304b37752 100644
 --- a/src/agents/command/claude-cli-project-dir.ts
 +++ b/src/agents/command/claude-cli-project-dir.ts
 @@ -5,9 +5,11 @@ import { normalizeOptionalString } from "@openclaw/normalization-core/string-coe
@@ -397,21 +395,19 @@ index 9854fd4ce..fc304b377 100644
    const configDir = configuredDir
      ? path.resolve(configuredDir)
      : path.join(normalizeOptionalString(homeDir) || process.env.HOME || os.homedir(), ".claude");
-@@ -46,10 +48,11 @@ function canonicalizeWorkspaceDir(workspaceDir: string): string {
- export function resolveClaudeCliProjectDirForWorkspace(params: {
-   workspaceDir: string;
-   homeDir?: string;
-+  configDir?: string;
+@@ -50,9 +52,7 @@ export function resolveClaudeCliProjectDirForWorkspace(params: {
  }): string {
    const canonicalWorkspaceDir = canonicalizeWorkspaceDir(params.workspaceDir);
    return path.join(
--    resolveClaudeCliProjectsDir(params.homeDir),
+-    params.configDir
+-      ? path.resolve(params.configDir, "projects")
+-      : resolveClaudeCliProjectsDir(params.homeDir),
 +    resolveClaudeCliProjectsDir(params.homeDir, params.configDir),
      sanitizeClaudeCliProjectKey(canonicalWorkspaceDir),
    );
  }
 diff --git a/src/agents/tools/embedded-gateway-stub.runtime.ts b/src/agents/tools/embedded-gateway-stub.runtime.ts
-index b0aa73585..904fad3b2 100644
+index b0aa735854d..904fad3b28b 100644
 --- a/src/agents/tools/embedded-gateway-stub.runtime.ts
 +++ b/src/agents/tools/embedded-gateway-stub.runtime.ts
 @@ -24,3 +24,5 @@ export { resolveRequestedSessionAgentId } from "../../gateway/session-request-ag
@@ -421,10 +417,10 @@ index b0aa73585..904fad3b2 100644
 +
 +export { resolveBoundClaudeCliProjectsDir } from "../command/claude-cli-owner-directory.js";
 diff --git a/src/agents/tools/embedded-gateway-stub.ts b/src/agents/tools/embedded-gateway-stub.ts
-index 54f7d5bc3..bdd149821 100644
+index 4d9617e1957..8e885c36065 100644
 --- a/src/agents/tools/embedded-gateway-stub.ts
 +++ b/src/agents/tools/embedded-gateway-stub.ts
-@@ -270,6 +270,7 @@ async function handleChatHistory(params: Record<string, unknown>) {
+@@ -278,6 +278,7 @@ async function handleChatHistory(params: Record<string, unknown>) {
    );
    const pageParams = {
      entry: historyEntry,
@@ -433,7 +429,7 @@ index 54f7d5bc3..bdd149821 100644
      sessionId,
      storePath,
 diff --git a/src/commands/doctor-claude-cli.ts b/src/commands/doctor-claude-cli.ts
-index 947c2e59d..12436546f 100644
+index 947c2e59dd6..12436546f9d 100644
 --- a/src/commands/doctor-claude-cli.ts
 +++ b/src/commands/doctor-claude-cli.ts
 @@ -116,6 +116,8 @@ export function noteClaudeCliHealth(
@@ -446,10 +442,10 @@ index 947c2e59d..12436546f 100644
      return {
        agentId,
 diff --git a/src/gateway/server-methods/chat-history-handler.ts b/src/gateway/server-methods/chat-history-handler.ts
-index 793e22254..fd977f12c 100644
+index 4322ed99223..4660e9483ff 100644
 --- a/src/gateway/server-methods/chat-history-handler.ts
 +++ b/src/gateway/server-methods/chat-history-handler.ts
-@@ -11,6 +11,7 @@ import {
+@@ -15,6 +15,7 @@ import {
  import type { ChatHistoryParams } from "../../../packages/gateway-protocol/src/schema/logs-chat.js";
  import { readAcpSessionMetaForEntries } from "../../acp/runtime/session-meta-readonly.js";
  import { resolveAgentConfig, resolveAgentVerboseDefault } from "../../agents/agent-scope.js";
@@ -457,20 +453,16 @@ index 793e22254..fd977f12c 100644
  import { findModelCatalogEntry } from "../../agents/model-catalog-lookup.js";
  import { resolveConfiguredThinkingDefault } from "../../agents/model-thinking-default.js";
  import {
-@@ -251,6 +252,11 @@ export async function handleChatHistoryRequest({
-                     deflateResponse,
-                     includePluginSteering,
-                     entry: historyEntry,
-+                    cliHistoryProjectsDir: resolveBoundClaudeCliProjectsDir(
-+                      cfg,
-+                      sessionAgentId,
-+                      historyEntry,
-+                    ),
-                     provider: resolvedSessionModel?.provider,
-                     sessionId,
-                     storePath,
+@@ -224,6 +225,7 @@ export async function handleChatHistoryRequest({
+             GATEWAY_CLIENT_CAPS.SESSION_SEARCH_MATCH_LINES,
+           ),
+           entry: historyEntry,
++          cliHistoryProjectsDir: resolveBoundClaudeCliProjectsDir(cfg, sessionAgentId, historyEntry),
+           provider: resolvedSessionModel?.provider,
+           sessionId,
+           storePath,
 diff --git a/src/gateway/server-methods/chat-history-pages.ts b/src/gateway/server-methods/chat-history-pages.ts
-index 5be974914..8772fc6f2 100644
+index 5be9749149c..8772fc6f2cf 100644
 --- a/src/gateway/server-methods/chat-history-pages.ts
 +++ b/src/gateway/server-methods/chat-history-pages.ts
 @@ -23,7 +23,10 @@ import * as sessionTranscriptReaders from "../session-transcript-readers.js";
@@ -486,7 +478,7 @@ index 5be974914..8772fc6f2 100644
  }
  
 diff --git a/src/gateway/server-methods/chat-message-get-handler.ts b/src/gateway/server-methods/chat-message-get-handler.ts
-index 64136b50b..2f48a7413 100644
+index 049005ce580..0e1d5c5994f 100644
 --- a/src/gateway/server-methods/chat-message-get-handler.ts
 +++ b/src/gateway/server-methods/chat-message-get-handler.ts
 @@ -3,6 +3,7 @@ import { normalizeOptionalString } from "@openclaw/normalization-core/string-coe
@@ -496,8 +488,8 @@ index 64136b50b..2f48a7413 100644
 +import { resolveBoundClaudeCliProjectsDir } from "../../agents/command/claude-cli-owner-directory.js";
  import { getCliSessionBinding } from "../../config/sessions/cli-session-binding.js";
  import { readSessionPendingInput } from "../../config/sessions/session-accessor.js";
- import { jsonUtf8Bytes } from "../../infra/json-utf8-bytes.js";
-@@ -121,6 +122,11 @@ export const chatMessageGetHandlers: GatewayRequestHandlers = {
+ import { isPendingInputVisibleToProfile } from "../../config/sessions/session-pending-input-audience.js";
+@@ -124,6 +125,11 @@ export const chatMessageGetHandlers: GatewayRequestHandlers = {
          const resolved = await readChatHistoryMessageById({
            includePluginSteering,
            entry: historyEntry,
@@ -510,7 +502,7 @@ index 64136b50b..2f48a7413 100644
              ? resolveSessionModelRef(cfg, historyEntry, sessionAgentId, {
                  allowPluginNormalization: false,
 diff --git a/src/plugins/cli-backend.types.ts b/src/plugins/cli-backend.types.ts
-index 322ad82ef..194bdda11 100644
+index 7e9688c2678..43e4431bc34 100644
 --- a/src/plugins/cli-backend.types.ts
 +++ b/src/plugins/cli-backend.types.ts
 @@ -29,6 +29,8 @@ export type CliBackendConfig = {
@@ -531,7 +523,7 @@ index 322ad82ef..194bdda11 100644
    workspaceDir: string;
    agentDir?: string;
 diff --git a/src/tui/embedded-backend.ts b/src/tui/embedded-backend.ts
-index fdb3980b0..8acfde433 100644
+index fc2b18fd9a4..27b252a33e0 100644
 --- a/src/tui/embedded-backend.ts
 +++ b/src/tui/embedded-backend.ts
 @@ -17,6 +17,7 @@ import {

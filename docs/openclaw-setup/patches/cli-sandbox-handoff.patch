@@ -1,29 +1,27 @@
-diff --git a/src/agents/cli-runner/prepare-mcp.ts b/src/agents/cli-runner/prepare-mcp.ts
-index 32dfeb1c3..c2aae75fc 100644
---- a/src/agents/cli-runner/prepare-mcp.ts
-+++ b/src/agents/cli-runner/prepare-mcp.ts
-@@ -70,6 +70,7 @@ export async function prepareCliMcpToolProjection(
-     scope: Pick<
-       McpScope,
-       | "cfg"
-+      | "sandboxExecution"
-       | "skillLibraryAuthoring"
-       | "bundledTools"
-       | "authProfileStore"
-diff --git a/src/agents/cli-runner/prepare-sandbox.test.ts b/src/agents/cli-runner/prepare-sandbox.test.ts
+diff --git a/src/agents/cli-runner/prepare-mcp.selection.test.ts b/src/agents/cli-runner/prepare-mcp.selection.test.ts
 new file mode 100644
-index 000000000..90f83737a
+index 00000000000..57cdd93a180
 --- /dev/null
-+++ b/src/agents/cli-runner/prepare-sandbox.test.ts
-@@ -0,0 +1,106 @@
++++ b/src/agents/cli-runner/prepare-mcp.selection.test.ts
+@@ -0,0 +1,198 @@
 +import { beforeEach, describe, expect, it, vi } from "vitest";
 +import { createSandboxTestContext } from "../sandbox/test-fixtures.js";
-+import { prepareCliSandboxExecution } from "./prepare-sandbox.js";
++import { prepareCliMcpToolProjection } from "./prepare-mcp.js";
 +import type { RunCliAgentParams } from "./types.js";
 +
 +const mocks = vi.hoisted(() => ({ prepare: vi.fn(), status: vi.fn() }));
-+vi.mock("../workspace-sandbox.js", () => ({ resolveAttemptWorkspaceSandbox: mocks.prepare }));
-+vi.mock("../sandbox/runtime-status.js", () => ({ resolveSandboxRuntimeStatusAsync: mocks.status }));
++vi.mock("../workspace-sandbox.js", async (original) => ({
++  ...(await original<typeof import("../workspace-sandbox.js")>()),
++  preparePluginHarnessWorkspace: mocks.prepare,
++}));
++vi.mock("../sandbox/runtime-status.js", async (original) => ({
++  ...(await original<typeof import("../sandbox/runtime-status.js")>()),
++  resolveSandboxRuntimeStatusAsync: mocks.status,
++}));
++vi.mock("./run-admission.js", async (original) => ({
++  ...(await original<typeof import("./run-admission.js")>()),
++  admitCliRunParams: async (run: RunCliAgentParams) => run,
++}));
 +
 +const run: RunCliAgentParams = {
 +  sessionId: "sandbox-cli",
@@ -36,198 +34,308 @@ index 000000000..90f83737a
 +  runId: "sandbox-cli",
 +  timeoutMs: 1000,
 +};
-+const options = {
-+  run,
-+  config: {},
-+  agentId: "main",
-+  policyAgentId: "main",
-+  policySessionKey: run.sessionKey,
-+  modelProvider: "fixture",
-+  modelId: "fixture",
-+  workspaceDir: "/workspace",
-+  cwd: "/workspace",
-+  hostOwnedTools: ["exec", "process"],
-+};
++type Options = Parameters<typeof prepareCliMcpToolProjection>[1];
++
++function fixture() {
++  const resources = new DisposableStack();
++  const resolveTools = vi.fn<Options["resolveScopedTools"]>(async () => ({
++    agentId: "main",
++    workspaceDir: "/workspace",
++    tools: [],
++    toolSchema: [],
++    sessionFacts: undefined,
++    reusable: true,
++  }));
++  const options: Options = {
++    agentId: "main",
++    context: {
++      sessionKey: run.sessionKey!,
++      workspaceDir: run.workspaceDir,
++      sessionPermissionPolicy: { root: "/workspace", mode: "workspace" },
++    },
++    cwd: "/workspace",
++    policyAgentId: "main",
++    policySessionKey: run.sessionKey,
++    defaultMediatedToolNames: ["exec", "process"],
++    scope: { cfg: {} },
++    resources,
++    forGrant: async () => ({}),
++    resolvePolicyTools: resolveTools,
++    resolveScopedTools: resolveTools,
++  };
++  return { resources, options, resolveTools };
++}
 +
 +beforeEach(() => {
 +  vi.clearAllMocks();
 +  mocks.status.mockResolvedValue({ sandboxed: true, mode: "all", toolPolicy: {} });
 +  mocks.prepare.mockImplementation(async () => ({
-+    sandbox: createSandboxTestContext(),
-+    effectiveWorkspace: "/projected",
-+    effectiveCwd: "/projected",
-+    effectiveFsWorkspaceOnly: true,
-+    sessionPermissionRoot: "/projected",
++    workspace: {
++      sandbox: createSandboxTestContext(),
++      effectiveWorkspace: "/projected",
++      effectiveCwd: "/projected",
++      effectiveFsWorkspaceOnly: true,
++      sessionPermissionRoot: "/projected",
++      sessionPermissionPolicy: { root: "/projected", mode: "workspace" },
++      sandboxReport: { mode: "all", sandboxed: true },
++    },
 +    [Symbol.dispose]: vi.fn(),
 +  }));
 +});
 +
-+describe("managed CLI sandbox preparation", () => {
++describe("native CLI sandbox projection", () => {
 +  it.each([
 +    { runtimeToolsAllowPolicy: [] },
 +    { runtimeToolsAllowPolicy: ["message"] },
-+    { run: { ...run, cliToolAvailability: { native: [], openClaw: [] } } },
-+    { run: { ...run, disableTools: true } },
 +    { runtimeToolsAllowPolicy: ["write"], promptBuildToolsAllow: ["message"] },
-+    { config: { tools: { deny: ["exec", "process"] } } },
-+  ])("does not provision unavailable Docker for non-coding authority: %j", async (overrides) => {
-+    mocks.prepare.mockRejectedValue(new Error("Docker unavailable"));
-+    expect(await prepareCliSandboxExecution({ ...options, ...overrides })).toBeUndefined();
++    { scope: { cfg: { tools: { deny: ["exec", "process"] } } } },
++  ])("does not require an unavailable sandbox for non-coding selections: %j", async (overrides) => {
++    const f = fixture();
++    using resources = f.resources;
++    mocks.prepare.mockRejectedValue(new Error("Sandbox unavailable"));
++    const result = await prepareCliMcpToolProjection(run, { ...f.options, ...overrides });
++    expect(result.preparedSandbox).toBeUndefined();
 +    expect(mocks.prepare).not.toHaveBeenCalled();
++    expect(f.resolveTools).toHaveBeenCalledOnce();
 +  });
 +
 +  it.each([
-+    {},
-+    { runtimeToolsAllowPolicy: ["write"] },
-+    { runtimeToolsAllowPolicy: ["group:fs"] },
-+    { runtimeToolsAllowPolicy: ["*"] },
-+    { run: { ...run, cliToolAvailability: { native: [], openClaw: ["read"] } } },
-+  ])("prepares coding selections and retains the complete native owner: %j", async (overrides) => {
-+    const prepared = await prepareCliSandboxExecution({ ...options, ...overrides });
-+    expect(prepared?.effectiveCwd).toBe("/projected");
-+    expect(prepared?.sessionPermissionRoot).toBe("/projected");
-+    expect(prepared?.[Symbol.dispose]).not.toHaveBeenCalled();
-+    using owner = prepared;
-+    expect(mocks.prepare).toHaveBeenCalledTimes(1);
-+  });
-+
-+  it("fails before tools launch when provisioning fails", async () => {
-+    mocks.prepare.mockRejectedValue(new Error("Sandbox image not found"));
-+    await expect(prepareCliSandboxExecution(options)).rejects.toThrow("Sandbox image not found");
-+  });
-+
-+  it("releases the native lease if authority expires during preparation", async () => {
-+    const abort = new AbortController();
-+    const dispose = vi.fn();
-+    mocks.prepare.mockImplementation(async () => {
-+      abort.abort(new Error("run replaced"));
-+      return { sandbox: createSandboxTestContext(), [Symbol.dispose]: dispose };
-+    });
-+    await expect(
-+      prepareCliSandboxExecution({ ...options, run: { ...run, abortSignal: abort.signal } }),
-+    ).rejects.toThrow("run replaced");
-+    expect(dispose).toHaveBeenCalledTimes(1);
-+  });
-+
-+  it("does not turn a changed sandbox classification into host fallback", async () => {
-+    const dispose = vi.fn();
-+    mocks.prepare.mockResolvedValue({ sandbox: null, [Symbol.dispose]: dispose });
-+    await expect(prepareCliSandboxExecution(options)).rejects.toThrow("require a prepared sandbox");
-+    expect(dispose).toHaveBeenCalledTimes(1);
-+  });
-+
-+  it("leaves deliberately unsandboxed runs with their existing owner", async () => {
-+    mocks.status.mockResolvedValue({ sandboxed: false });
-+    expect(await prepareCliSandboxExecution(options)).toBeUndefined();
++    { ...run, cliToolAvailability: { native: [], openClaw: [] } },
++    { ...run, disableTools: true },
++  ])("skips preparation for a disabled CLI tool selection: %j", async (params) => {
++    const f = fixture();
++    using resources = f.resources;
++    mocks.prepare.mockRejectedValue(new Error("Sandbox unavailable"));
++    await prepareCliMcpToolProjection(params, f.options);
 +    expect(mocks.prepare).not.toHaveBeenCalled();
 +  });
-+});
-diff --git a/src/agents/cli-runner/prepare-sandbox.ts b/src/agents/cli-runner/prepare-sandbox.ts
-new file mode 100644
-index 000000000..0add308c0
---- /dev/null
-+++ b/src/agents/cli-runner/prepare-sandbox.ts
-@@ -0,0 +1,95 @@
-+import type { McpLoopbackRequestContext } from "../../gateway/mcp-grant-store.js";
-+import { selectMediatedCodingTools } from "../../gateway/mcp-http.runtime.js";
-+import { projectConversationToolNames } from "../conversation-tool-policy-pipeline.js";
-+import { applyEmbeddedAttemptToolsAllow } from "../embedded-agent-runner/run/attempt-tool-construction-plan.js";
-+import { resolveSandboxRuntimeStatusAsync } from "../sandbox/runtime-status.js";
-+import { resolveAttemptWorkspaceSandbox } from "../workspace-sandbox.js";
-+import { resolveCliNativeMcpPolicy } from "./prepare-mcp.js";
-+import type { RunCliAgentParams } from "./types.js";
 +
-+/** Host-owned native workspace lease. Never serialize this onto a CLI request. */
-+export type PreparedCliSandboxExecution = Awaited<
-+  ReturnType<typeof resolveAttemptWorkspaceSandbox>
-+>;
-+
-+/** Prepare the ordinary session sandbox only for admitted mediated coding tools. */
-+export async function prepareCliSandboxExecution(options: {
-+  run: RunCliAgentParams;
-+  config: NonNullable<RunCliAgentParams["config"]>;
-+  agentId: string;
-+  policyAgentId: string;
-+  policySessionKey: string | undefined;
-+  modelProvider: string;
-+  modelId: string;
-+  workspaceDir: string;
-+  cwd: string;
-+  runtimeToolsAllowPolicy?: string[];
-+  hostOwnedTools?: readonly string[];
-+  promptBuildToolsAllow?: string[];
-+  sessionPermissionPolicy?: McpLoopbackRequestContext["sessionPermissionPolicy"];
-+}): Promise<PreparedCliSandboxExecution | undefined> {
-+  const { run } = options;
-+  if (run.disableTools === true) {
-+    return undefined;
-+  }
-+  // An explicit empty/non-coding cap must not provision a sandbox merely because
-+  // the backend normally owns exec/process. Match the projection's precedence.
-+  const selected = selectMediatedCodingTools(
-+    options.runtimeToolsAllowPolicy ??
-+      run.cliToolAvailability?.openClaw ??
-+      (options.hostOwnedTools ? [...options.hostOwnedTools] : undefined),
++  it.each([undefined, ["write"], ["group:fs"], ["*"], ["view_image"]])(
++    "retains one complete native owner for selection %j",
++    async (runtimeToolsAllowPolicy) => {
++      const f = fixture();
++      const result = await prepareCliMcpToolProjection(run, {
++        ...f.options,
++        runtimeToolsAllowPolicy,
++      });
++      const owner = await mocks.prepare.mock.results[0]!.value;
++      expect(mocks.prepare).toHaveBeenCalledOnce();
++      expect(result.sandboxExecution).toBe(owner.workspace);
++      expect(result.preparedSandbox).toBe(owner.workspace.sandbox);
++      expect(f.resolveTools).toHaveBeenCalledWith(
++        expect.objectContaining({
++          preparedSandbox: owner.workspace.sandbox,
++          sandboxExecution: owner.workspace,
++        }),
++      );
++      expect(mocks.prepare).toHaveBeenCalledWith(
++        expect.objectContaining({
++          cwd: "/workspace",
++          sessionRoot: "/workspace",
++          permissionMode: "workspace",
++        }),
++      );
++      expect(owner[Symbol.dispose]).not.toHaveBeenCalled();
++      f.resources.dispose();
++      expect(owner[Symbol.dispose]).toHaveBeenCalledOnce();
++    },
 +  );
-+  const candidates = applyEmbeddedAttemptToolsAllow(
-+    selected.map((name) => ({ name })),
-+    options.promptBuildToolsAllow,
-+  ).map((tool) => tool.name);
-+  if (candidates.length === 0) {
-+    return undefined;
-+  }
-+  const sandboxStatus = await resolveSandboxRuntimeStatusAsync({
-+    cfg: options.config,
-+    sessionKey: options.policySessionKey,
-+    agentId: options.policyAgentId,
++
++  it("releases the native owner after tool projection fails", async () => {
++    const f = fixture();
++    f.resolveTools.mockRejectedValue(new Error("projection failed"));
++    await expect(prepareCliMcpToolProjection(run, f.options)).rejects.toThrow("projection failed");
++    const owner = await mocks.prepare.mock.results[0]!.value;
++    f.resources.dispose();
++    expect(owner[Symbol.dispose]).toHaveBeenCalledOnce();
 +  });
-+  if (!sandboxStatus.sandboxed) {
-+    return undefined;
-+  }
-+  const capabilityProfile = await resolveCliNativeMcpPolicy(run, options);
-+  if (
++
++  it("releases prepared ownership after cancellation without projecting tools", async () => {
++    const f = fixture();
++    const controller = new AbortController();
++    const prepare = mocks.prepare.getMockImplementation()!;
++    mocks.prepare.mockImplementation(async () => {
++      const owner = await prepare();
++      controller.abort(new Error("cancelled after preparation"));
++      return owner;
++    });
++    await expect(
++      prepareCliMcpToolProjection({ ...run, abortSignal: controller.signal }, f.options),
++    ).rejects.toThrow("cancelled after preparation");
++    const owner = await mocks.prepare.mock.results[0]!.value;
++    f.resources.dispose();
++    expect(owner[Symbol.dispose]).toHaveBeenCalledOnce();
++    expect(f.resolveTools).not.toHaveBeenCalled();
++  });
++
++  it("uses an existing prepared sandbox without taking another lease", async () => {
++    const f = fixture();
++    using resources = f.resources;
++    const sandbox = createSandboxTestContext();
++    const result = await prepareCliMcpToolProjection(run, {
++      ...f.options,
++      preparedSandbox: sandbox,
++    });
++    expect(result.preparedSandbox).toBe(sandbox);
++    expect(result.sandboxExecution).toBeUndefined();
++    expect(mocks.prepare).not.toHaveBeenCalled();
++  });
++
++  it("refuses unavailable preparation for coding tools", async () => {
++    const f = fixture();
++    using resources = f.resources;
++    mocks.prepare.mockRejectedValue(new Error("Sandbox unavailable"));
++    await expect(prepareCliMcpToolProjection(run, f.options)).rejects.toThrow(
++      "Sandbox unavailable",
++    );
++    expect(f.resolveTools).not.toHaveBeenCalled();
++  });
++
++  it("refuses lost sandbox placement without constructing host tools", async () => {
++    const f = fixture();
++    mocks.prepare.mockResolvedValue({ workspace: { sandbox: null }, [Symbol.dispose]: vi.fn() });
++    await expect(prepareCliMcpToolProjection(run, f.options)).rejects.toThrow(
++      "could not be prepared",
++    );
++    expect(f.resolveTools).not.toHaveBeenCalled();
++    f.resources.dispose();
++    expect((await mocks.prepare.mock.results[0]!.value)[Symbol.dispose]).toHaveBeenCalledOnce();
++  });
++});
+diff --git a/src/agents/cli-runner/prepare-mcp.ts b/src/agents/cli-runner/prepare-mcp.ts
+index 7845ab39808..489644f7fdb 100644
+--- a/src/agents/cli-runner/prepare-mcp.ts
++++ b/src/agents/cli-runner/prepare-mcp.ts
+@@ -4,6 +4,7 @@ import { getActiveMcpLoopbackRuntime } from "../../gateway/mcp-http.loopback-run
+ import type { resolveMcpLoopbackScopedTools } from "../../gateway/mcp-http.runtime.js";
+ import type { ResolvedCliBackend } from "../cli-backends.js";
+ import { prepareConversationCapabilityProfile } from "../conversation-capability-profile.js";
++import { projectConversationToolNames } from "../conversation-tool-policy-pipeline.js";
+ import { applyEmbeddedAttemptToolsAllow } from "../embedded-agent-runner/run/attempt-tool-construction-plan.js";
+ import { resolveExecConfigState } from "../exec-defaults.js";
+ import { resolveSandboxRuntimeStatusAsync } from "../sandbox/runtime-status.js";
+@@ -19,6 +20,10 @@ import type { RunCliAgentParams } from "./types.js";
+ type ResolveMcpTools = typeof resolveMcpLoopbackScopedTools;
+ type McpScope = Parameters<ResolveMcpTools>[0];
+ 
++export type PreparedCliSandboxExecution = Awaited<
++  ReturnType<typeof import("../workspace-sandbox.js").preparePluginHarnessWorkspace>
++>["workspace"];
++
+ /** Project native MCP from the same requester and runtime cap as mediated tools. */
+ export async function resolveCliNativeMcpPolicy(
+   run: RunCliAgentParams,
+@@ -73,6 +78,8 @@ export async function prepareCliMcpToolProjection(
+     defaultMediatedToolNames?: readonly string[];
+     resources: DisposableStack;
+     preparedSandbox?: SandboxContext;
++    cwd?: string;
++    promptBuildToolsAllow?: string[];
+     policySessionKey: string | undefined;
+     policyAgentId: string;
+     scope: Pick<
+@@ -105,10 +112,35 @@ export async function prepareCliMcpToolProjection(
+       isCoreCodingSurfaceToolName(name) ||
+       ["view_image", "pdf", "image_generate", "video_generate", "music_generate"].includes(name),
+   );
++  const selected = params.disableTools
++    ? []
++    : applyEmbeddedAttemptToolsAllow(
++        applyEmbeddedAttemptToolsAllow(
++          filesystemTools,
++          requestedToolsAllow ??
++            (options.defaultMediatedToolNames ? [...options.defaultMediatedToolNames] : undefined),
++        ),
++        options.promptBuildToolsAllow,
++      );
++  const capabilityProfile = selected.length
++    ? await resolveCliNativeMcpPolicy(admittedParams, {
++        config: options.scope.cfg,
++        policySessionKey: options.policySessionKey,
++        policyAgentId: options.policyAgentId,
++        modelProvider: context.modelProvider ?? params.modelProvider ?? params.provider,
++        modelId: context.modelId ?? params.model ?? "",
++        workspaceDir: context.workspaceDir ?? params.workspaceDir,
++        cwd: options.cwd ?? context.workspaceDir ?? params.workspaceDir,
++        runtimeToolsAllowPolicy: options.runtimeToolsAllowPolicy,
++      })
++    : undefined;
+   const needsSandbox =
+-    options.defaultMediatedToolNames?.some(isCoreCodingSurfaceToolName) ||
+-    requestedToolsAllow === undefined ||
+-    applyEmbeddedAttemptToolsAllow(filesystemTools, [...requestedToolsAllow]).length > 0;
++    capabilityProfile !== undefined &&
 +    projectConversationToolNames({
 +      capabilityProfile,
-+      toolNames: candidates,
++      toolNames: selected.map(({ name }) => name),
 +      warn: () => undefined,
-+    }).length === 0
-+  ) {
-+    return undefined;
-+  }
-+  run.assertCurrent?.();
-+  const prepared = await resolveAttemptWorkspaceSandbox({
-+    config: options.config,
-+    agentId: options.agentId,
-+    workspaceDir: options.workspaceDir,
-+    cwd: options.cwd,
-+    sessionId: run.sessionId,
-+    sessionKey: run.sessionKey,
-+    sandboxSessionKey: options.policySessionKey,
-+    sandboxAgentId: options.policyAgentId,
-+    sessionRoot: options.sessionPermissionPolicy?.root,
-+    permissionMode: options.sessionPermissionPolicy?.mode,
-+    execOverrides: run.execOverrides,
-+    skillsSnapshot: run.skillsSnapshot,
-+    abortSignal: run.abortSignal,
-+    admittedRunContext: run.admittedRunContext,
-+  });
-+  try {
-+    run.assertCurrent?.();
-+    run.abortSignal?.throwIfAborted();
-+    if (!prepared.sandbox?.enabled) {
-+      throw new Error("Mediated CLI coding tools require a prepared sandbox for this session");
-+    }
-+    return prepared;
-+  } catch (error) {
-+    prepared[Symbol.dispose]();
-+    throw error;
-+  }
-+}
++    }).length > 0;
+   const sandboxStatus = needsSandbox
+     ? await resolveSandboxRuntimeStatusAsync({
+         cfg: options.scope.cfg,
+@@ -123,10 +155,9 @@ export async function prepareCliMcpToolProjection(
+             : undefined,
+       })
+     : undefined;
+-  const preparedSandbox =
+-    options.preparedSandbox ??
+-    (sandboxStatus?.sandboxed
+-      ? (options.resources.use(
++  const sandboxExecution =
++    !options.preparedSandbox && sandboxStatus?.sandboxed
++      ? options.resources.use(
+           await (
+             await import("../workspace-sandbox.js")
+           ).preparePluginHarnessWorkspace({
+@@ -137,20 +168,26 @@ export async function prepareCliMcpToolProjection(
+             sandboxSessionKey: options.policySessionKey,
+             sandboxAgentId: options.policyAgentId,
+             execOverrides: admittedParams.execOverrides,
+-            permissionMode: admittedParams.sessionEntry?.permissionMode,
++            cwd: options.cwd,
++            sessionRoot:
++              context.sessionPermissionPolicy?.root ?? admittedParams.sessionEntry?.sessionRoot,
++            permissionMode:
++              context.sessionPermissionPolicy?.mode ?? admittedParams.sessionEntry?.permissionMode,
+             skillsSnapshot: admittedParams.skillsSnapshot,
+             workspaceDir: options.context.workspaceDir ?? admittedParams.workspaceDir,
+             abortSignal: admittedParams.abortSignal,
+             admittedRunContext: admittedParams.admittedRunContext,
+           }),
+-        ).workspace.sandbox ?? undefined)
+-      : undefined);
++        ).workspace
++      : undefined;
++  const preparedSandbox = options.preparedSandbox ?? sandboxExecution?.sandbox ?? undefined;
+   if (sandboxStatus?.sandboxed && !preparedSandbox?.enabled) {
+     throw new Error(
+       "The session sandbox could not be prepared. Choose a compatible runtime or repair the sandbox.",
+     );
+   }
+   admittedParams.assertCurrent?.();
++  admittedParams.abortSignal?.throwIfAborted();
+   // The projected names become the grant's allowlist, so audience-gated tools are
+   // built with the audience the grant will carry; the grant mints with this same value.
+   const grantAudience = await options.forGrant(context.sessionKey);
+@@ -162,11 +199,12 @@ export async function prepareCliMcpToolProjection(
+       : {}),
+     defaultMediatedToolNames: options.defaultMediatedToolNames,
+     preparedSandbox,
++    sandboxExecution,
+     signal: admittedParams.abortSignal,
+     context,
+     admittedRunContext: admittedParams.admittedRunContext,
+   });
+-  return { params: admittedParams, tools, grantAudience, preparedSandbox };
++  return { params: admittedParams, tools, grantAudience, preparedSandbox, sandboxExecution };
+ }
+ 
+ /** Resolve native-tool and configured-MCP ownership for this CLI run. */
 diff --git a/src/agents/cli-runner/prepare.test.ts b/src/agents/cli-runner/prepare.test.ts
-index c874e944b..5547ba1cb 100644
+index f796306e89c..8903f393d0b 100644
 --- a/src/agents/cli-runner/prepare.test.ts
 +++ b/src/agents/cli-runner/prepare.test.ts
-@@ -120,6 +120,7 @@ import { claimPendingAgentQuestionAnswerFromCaller } from "../harness/gateway-qu
+@@ -123,6 +123,7 @@ import { claimPendingAgentQuestionAnswerFromCaller } from "../harness/gateway-qu
  import { withQuestionGateway } from "../harness/gateway-question.test-support.js";
  import { buildMediaTaskRuntimeContext } from "../media-generation-task-status.js";
  import { createAgentCleanupScope } from "../run-cleanup-timeout.js";
@@ -235,7 +343,7 @@ index c874e944b..5547ba1cb 100644
  import type { SandboxWorkspaceInfo } from "../sandbox/types.js";
  import {
    beginForegroundSessionMaintenance,
-@@ -131,6 +132,7 @@ import {
+@@ -134,6 +135,7 @@ import {
    createModelRoutingTestAdmission,
  } from "../test-helpers/model-routing-decision-e2e-fixtures.js";
  import type { SystemAgentToolOptions } from "../tools/system-agent-tool.js";
@@ -243,7 +351,7 @@ index c874e944b..5547ba1cb 100644
  import { prepareCliBundleMcpCaptureAttempt, prepareCliBundleMcpConfig } from "./bundle-mcp.js";
  import { prepareClaudeCliSkillsPlugin } from "./claude-skills-plugin.js";
  import { finalizeCliContextEngineTurn } from "./cli-run-transcript.js";
-@@ -466,6 +468,99 @@ describe("prepareCliRunContext", () => {
+@@ -465,6 +467,99 @@ describe("prepareCliRunContext", () => {
      });
    });
  
@@ -268,8 +376,8 @@ index c874e944b..5547ba1cb 100644
 +        [Symbol.dispose]: dispose,
 +      };
 +      const prepareOwner = vi
-+        .spyOn(workspaceSandbox, "resolveAttemptWorkspaceSandbox")
-+        .mockResolvedValue(owner);
++        .spyOn(workspaceSandbox, "preparePluginHarnessWorkspace")
++        .mockResolvedValue({ workspace: owner, [Symbol.dispose]: dispose });
 +      const project = vi.fn(async () => {
 +        if (failProjection) throw new Error("projection failed after sandbox preparation");
 +        return {
@@ -344,71 +452,101 @@ index c874e944b..5547ba1cb 100644
      getFixture: () => fixture,
      setBackend: setCliBackendForPrepareTest,
 diff --git a/src/agents/cli-runner/prepare.ts b/src/agents/cli-runner/prepare.ts
-index ca2c60474..cedf871dc 100644
+index e1b7e8cf625..a70b0ea7fc0 100644
 --- a/src/agents/cli-runner/prepare.ts
 +++ b/src/agents/cli-runner/prepare.ts
-@@ -130,6 +130,7 @@ import { resolveCliModelCapabilities } from "./model-capabilities.js";
- import { detectNodeClaudePlacement } from "./prepare-claude.js";
- import { prepareCliTurnHookContext, runCliAuthorizedPromptBuild } from "./prepare-hook-context.js";
- import * as mcp from "./prepare-mcp.js";
-+import { prepareCliSandboxExecution } from "./prepare-sandbox.js";
- import { runWithCliPreparationSource } from "./prepare-source.js";
- import {
-   capCliToolAvailability,
-@@ -685,6 +686,26 @@ async function prepareCliRunContextWithinReadFence(
-         store: authStore ?? (await loadScopedAuthStore()),
-       }
-     : undefined;
-+  params = await admitCliRunParams(params, workspaceResolution.agentId);
-+  const sandboxExecution = bundleMcpEnabled
-+    ? callerToolAuthorityResources.use(
-+        await prepareCliSandboxExecution({
-+          run: params,
-+          config: runConfig,
-+          agentId: workspaceResolution.agentId,
-+          policyAgentId,
-+          policySessionKey,
-+          modelProvider,
-+          modelId,
-+          workspaceDir,
-+          cwd,
-+          runtimeToolsAllowPolicy,
-+          hostOwnedTools,
-+          promptBuildToolsAllow,
-+          sessionPermissionPolicy: mcpContextBase?.sessionPermissionPolicy,
-+        }),
-+      )
-+    : undefined;
-   params.assertCurrent?.();
-   const resolveNativeMcpCapabilityProfile = () =>
-     mcp.resolveCliNativeMcpPolicy(params, {
-@@ -729,6 +750,7 @@ async function prepareCliRunContextWithinReadFence(
+@@ -820,6 +820,8 @@ async function prepareCliRunContextWithinReadFence(
+         context: mcpContextBase,
+         runtimeToolsAllowPolicy,
          defaultMediatedToolNames: hostOwnedTools,
-         scope: {
-           cfg: runConfig,
-+          ...(sandboxExecution ? { sandboxExecution } : {}),
-           ...(skillLibraryAuthoring ? { skillLibraryAuthoring } : {}),
-           ...(loopbackBundleMcp ? { bundledTools: loopbackBundleMcp.tools } : {}),
-           ...(mcpToolAuth ? { authProfileStore: mcpToolAuth.store } : {}),
-@@ -872,6 +894,7 @@ async function prepareCliRunContextWithinReadFence(
-       mcpLoopbackRuntime && mcpGrant
-         ? await mintCliMcpClientGrant({ ...params, config: runConfig }, sessionAgentId, {
-             ...mcpGrant,
-+            ...(sandboxExecution ? { sandboxExecution } : {}),
-             sessionEventSourcePolicy,
-             runtimeOwnerToken: mcpLoopbackRuntime.ownerToken,
-             bindQuestionAnswerAuthority: (assertActive) =>
-@@ -1508,7 +1531,7 @@ async function prepareCliRunContextWithinReadFence(
++        cwd,
++        promptBuildToolsAllow,
+         resources: callerToolAuthorityResources,
+         policySessionKey,
+         policyAgentId,
+@@ -834,7 +836,7 @@ async function prepareCliRunContextWithinReadFence(
+         resolvePolicyTools: resolveMcpLoopbackPolicyTools,
+         resolveScopedTools: resolveMcpLoopbackScopedTools,
+       })
+-    : { params, tools: [], grantAudience: undefined, preparedSandbox: undefined };
++    : { params, tools: [], grantAudience: undefined, preparedSandbox: undefined, sandboxExecution: undefined };
+   params = await retainPolicyAllowedManagedNativeTools(
+     mcpProjection.params,
+     managedNativeTools,
+@@ -1006,6 +1008,7 @@ async function prepareCliRunContextWithinReadFence(
+         ...projection,
+         sessionEventSourcePolicy,
+         preparedSandbox: mcpProjection.preparedSandbox,
++        sandboxExecution: mcpProjection.sandboxExecution,
+         runtimeOwnerToken: runtime.ownerToken,
+         bindQuestionAnswerAuthority: (assertActive) =>
+           bindQuestionAnswerAuthorityForSession(projection.context.sessionKey, assertActive),
+@@ -1701,7 +1704,7 @@ async function prepareCliRunContextWithinReadFence(
          analysis: bootstrapAnalysis,
          warning: bootstrapPromptWarning,
        }),
 -      sandbox: { mode: "off", sandboxed: false },
-+      sandbox: sandboxExecution?.sandboxReport ?? { mode: "off", sandboxed: false },
++      sandbox: mcpProjection.sandboxExecution?.sandboxReport ?? { mode: "off", sandboxed: false },
        systemPrompt,
        injectedWorkspaceFiles: bootstrapInjectionStats,
        skillsPrompt: preparedSkills.prompt,
+diff --git a/src/agents/cli-runtime-execution.ts b/src/agents/cli-runtime-execution.ts
+index efb9d38d44e..48d7dd3fc4e 100644
+--- a/src/agents/cli-runtime-execution.ts
++++ b/src/agents/cli-runtime-execution.ts
+@@ -13,6 +13,19 @@ import { resolveSessionRuntimeOverrideForProvider } from "./session-runtime-comp
+ import { resolveEffectiveAgentRuntime } from "./thinking-runtime.js";
+ import { resolveEffectiveToolFsWorkspaceOnly } from "./tool-fs-policy.js";
+ 
++function supportsRequiredSandbox(
++  backend: ResolvedCliBackend,
++  toolExecutionMediated: boolean,
++): boolean {
++  // Only the bundled Claude adapter has the sandbox-bound MCP handoff contract.
++  return (
++    backend.id === "claude-cli" &&
++    backend.bundleMcp &&
++    cliBackendSupportsExactToolAvailability(backend) &&
++    toolExecutionMediated
++  );
++}
++
+ export function cliRuntimeExecutionMetadata(
+   backend: ResolvedCliBackend,
+   execution: {
+@@ -32,6 +45,8 @@ export function cliRuntimeExecutionMetadata(
+     executionEnvironment: "host-only",
+     conversationToolPolicySupport: exactToolAvailability ? "exact" : undefined,
+     toolExecutionMediated,
++    sandboxedToolExecutionSupported:
++      execution.nodePlacement !== true && supportsRequiredSandbox(backend, toolExecutionMediated),
+     remoteExecutionSupported:
+       execution.nodePlacement === true || (backend.bundleMcp && toolExecutionMediated),
+   };
+@@ -81,14 +96,16 @@ export function resolveSessionRuntimeExecutionMetadata(params: {
+       execHost: params.sessionEntry?.execHost,
+       execNode: params.sessionEntry?.execNode,
+     });
++  const toolExecutionMediated =
++    params.sessionEntry?.execHost !== "node" &&
++    ((metadata.toolExecutionMediated &&
++      !resolveEffectiveToolFsWorkspaceOnly({ cfg: params.cfg, agentId: params.agentId })) ||
++      canMediateExecution);
+   return {
+     ...metadata,
+     remoteExecutionSupported:
+       metadata.remoteExecutionSupported || nodePlacement || canMediateExecution,
+-    toolExecutionMediated:
+-      params.sessionEntry?.execHost !== "node" &&
+-      ((metadata.toolExecutionMediated &&
+-        !resolveEffectiveToolFsWorkspaceOnly({ cfg: params.cfg, agentId: params.agentId })) ||
+-        canMediateExecution),
++    toolExecutionMediated,
++    sandboxedToolExecutionSupported: supportsRequiredSandbox(backend, toolExecutionMediated),
+   };
+ }
 diff --git a/src/agents/command/attempt-execution.sandbox-cli.test-support.ts b/src/agents/command/attempt-execution.sandbox-cli.test-support.ts
-index e1fe14d45..5cc83b73a 100644
+index e1fe14d4515..5cc83b73a5b 100644
 --- a/src/agents/command/attempt-execution.sandbox-cli.test-support.ts
 +++ b/src/agents/command/attempt-execution.sandbox-cli.test-support.ts
 @@ -1,7 +1,6 @@
@@ -444,7 +582,7 @@ index e1fe14d45..5cc83b73a 100644
    it.each([
      {
 diff --git a/src/agents/command/attempt-sandbox-cli-admission.ts b/src/agents/command/attempt-sandbox-cli-admission.ts
-index 7fbd4dffb..1dd1d0363 100644
+index 7fbd4dffb5c..1dd1d036397 100644
 --- a/src/agents/command/attempt-sandbox-cli-admission.ts
 +++ b/src/agents/command/attempt-sandbox-cli-admission.ts
 @@ -5,20 +5,9 @@ import { AgentHarnessPreflightError } from "../harness/errors.js";
@@ -481,8 +619,126 @@ index 7fbd4dffb..1dd1d0363 100644
      return;
    }
    // Spawn provenance only: hidden children carry a subagent key and spawnedBy;
+diff --git a/src/agents/harness/execution-environment.test.ts b/src/agents/harness/execution-environment.test.ts
+index fe602b37c1e..e00c6bb19cf 100644
+--- a/src/agents/harness/execution-environment.test.ts
++++ b/src/agents/harness/execution-environment.test.ts
+@@ -4,6 +4,8 @@ import { resolveSessionStorePathCore } from "../../config/sessions/paths.js";
+ import { replaceSessionEntry } from "../../config/sessions/session-accessor.js";
+ import type { OpenClawConfig } from "../../config/types.openclaw.js";
+ import { withOpenClawTestState } from "../../test-utils/openclaw-test-state.js";
++import type { ResolvedCliBackend } from "../cli-backends.js";
++import { cliRuntimeExecutionMetadata } from "../cli-runtime-execution.js";
+ import {
+   assertAgentHarnessExecutionEnvironment,
+   resolveAgentHarnessSessionExecutionRestriction,
+@@ -198,3 +200,82 @@ it.each([
+     expect(restriction).toBeUndefined();
+   });
+ });
++
++const mediatedClaude: ResolvedCliBackend = {
++  id: "claude-cli",
++  config: { command: "claude" },
++  bundleMcp: true,
++  nativeToolMode: "selectable",
++  toolAvailabilityEnforcement: "execution-args",
++  resolveExecutionArgs: ({ baseArgs }) => [...baseArgs],
++};
++
++it.each([
++  ["fully mediated bundled Claude", {}, { nativeTools: [] }, undefined],
++  ["native tools still enabled", {}, { nativeTools: ["Bash"] }, "sandbox-required"],
++  ["unknown native tool selection", {}, {}, "sandbox-required"],
++  ["no MCP bridge", { bundleMcp: false }, { nativeTools: [] }, "sandbox-required"],
++  [
++    "no exact enforcement",
++    { resolveExecutionArgs: undefined },
++    { nativeTools: [] },
++    "sandbox-required",
++  ],
++  ["another CLI", { id: "fixture-cli" }, { nativeTools: [] }, "sandbox-required"],
++  ["node placement", {}, { nativeTools: [], nodePlacement: true }, "sandbox-required"],
++] as const)("keeps required sandbox admission narrow: %s", (_label, backend, execution, reason) => {
++  const restriction = resolveAgentHarnessSessionExecutionRestriction({
++    harness: cliRuntimeExecutionMetadata({ ...mediatedClaude, ...backend }, execution),
++    cfg: {},
++    agentId: "main",
++    sessionKey: "agent:main:subagent:required",
++    entry: { sandbox: "required" },
++    preparedSessionCapabilityEntry: {
++      sessionKey: "agent:main:subagent:required",
++      entry: { sessionId: "required", updatedAt: 1, sandbox: "required" },
++    },
++  });
++  expect(restriction?.reason).toBe(reason);
++});
++
++it("rejects configured remote execution even when the CLI tool surface is mediated", () => {
++  const restriction = resolveAgentHarnessSessionExecutionRestriction({
++    harness: cliRuntimeExecutionMetadata(mediatedClaude, { nativeTools: [] }),
++    cfg: { tools: { exec: { host: "node" } } },
++    agentId: "main",
++    sessionKey: "agent:main:subagent:required",
++    entry: { sandbox: "required" },
++  });
++  expect(restriction?.reason).toBe("sandbox-required");
++});
++
++it("revalidates required sandbox support at invocation and preserves other restrictions", async () => {
++  await withOpenClawTestState({ label: "mediated-required-sandbox" }, async (state) => {
++    const sessionKey = "agent:main:subagent:required";
++    const config: OpenClawConfig = {};
++    setRuntimeConfigSnapshot(config);
++    const storePath = resolveSessionStorePathCore(undefined, { agentId: "main", env: state.env });
++    await replaceSessionEntry(
++      { agentId: "main", sessionKey, storePath, env: state.env },
++      { sessionId: "required", updatedAt: 1, sandbox: "required" },
++    );
++    const harness = cliRuntimeExecutionMetadata(mediatedClaude, { nativeTools: [] });
++    const params = { config, agentId: "main", sessionKey, sessionId: "required" };
++    await expect(assertAgentHarnessExecutionEnvironment(harness, params)).resolves.toBe(false);
++    await expect(
++      assertAgentHarnessExecutionEnvironment(
++        { ...harness, sandboxedToolExecutionSupported: false },
++        params,
++      ),
++    ).rejects.toThrow("requires a sandbox");
++    await expect(
++      assertAgentHarnessExecutionEnvironment(harness, { ...params, requireWorkspaceOnly: true }),
++    ).rejects.toThrow("required workspace boundary");
++    await expect(
++      assertAgentHarnessExecutionEnvironment(harness, {
++        ...params,
++        execOverrides: { host: "node" },
++      }),
++    ).rejects.toThrow("requires a sandbox");
++  });
++});
+diff --git a/src/agents/harness/execution-environment.ts b/src/agents/harness/execution-environment.ts
+index 14b56d2c811..90fde127603 100644
+--- a/src/agents/harness/execution-environment.ts
++++ b/src/agents/harness/execution-environment.ts
+@@ -62,6 +62,8 @@ export type AgentHarnessExecutionMetadata = Pick<
+ > & {
+   remoteExecutionSupported?: boolean;
+   toolExecutionMediated?: boolean;
++  /** Bundled CLI enforces required sandbox execution through bound MCP tools. */
++  sandboxedToolExecutionSupported?: boolean;
+ };
+ 
+ type ExecutionEnvironmentFacts = {
+@@ -94,7 +96,7 @@ function resolveAgentHarnessExecutionRestriction(
+     [applies: boolean | undefined, reason: ExecutionRestriction["reason"], message: string]
+   > = [
+     [
+-      facts.sandboxRequired,
++      facts.sandboxRequired && (!harness.sandboxedToolExecutionSupported || facts.remoteExecution),
+       "sandbox-required",
+       " runs on the Gateway host, but this chat requires a sandbox. Choose another runtime; this requirement cannot be removed.",
+     ],
 diff --git a/src/agents/sandbox/backend-handle.types.ts b/src/agents/sandbox/backend-handle.types.ts
-index 5adea06c9..deaef8c3a 100644
+index 5adea06c9c3..deaef8c3a28 100644
 --- a/src/agents/sandbox/backend-handle.types.ts
 +++ b/src/agents/sandbox/backend-handle.types.ts
 @@ -21,6 +21,7 @@ export type SandboxBackendWorkdirValidator = (workdir: string) => Promise<string
@@ -503,7 +759,7 @@ index 5adea06c9..deaef8c3a 100644
    };
 diff --git a/src/agents/sandbox/cli-dispatch-authority.ts b/src/agents/sandbox/cli-dispatch-authority.ts
 new file mode 100644
-index 000000000..01a6f2d63
+index 00000000000..01a6f2d63fc
 --- /dev/null
 +++ b/src/agents/sandbox/cli-dispatch-authority.ts
 @@ -0,0 +1,41 @@
@@ -549,7 +805,7 @@ index 000000000..01a6f2d63
 +  );
 +}
 diff --git a/src/agents/sandbox/container-engine.ts b/src/agents/sandbox/container-engine.ts
-index 5ae7cdfee..113cd6be7 100644
+index fcb9eb1caaf..f66b636101a 100644
 --- a/src/agents/sandbox/container-engine.ts
 +++ b/src/agents/sandbox/container-engine.ts
 @@ -6,12 +6,14 @@ import { toErrorObject } from "../../infra/errors.js";
@@ -567,8 +823,8 @@ index 5ae7cdfee..113cd6be7 100644
    allowFailure?: boolean;
    input?: Buffer | string;
    signal?: AbortSignal;
-@@ -105,6 +107,7 @@ export async function execContainerRaw(
-     opts?.assertCurrent?.();
+@@ -115,6 +117,7 @@ export async function execContainerRaw(
+   try {
      result = await spawnCommand(buildSandboxContainerEngineArgv(engine, args), {
        baseEnv,
 +      initiateSpawn: opts?.initiateSpawn,
@@ -576,7 +832,7 @@ index 5ae7cdfee..113cd6be7 100644
        encoding: "buffer",
        input: opts?.input ?? Buffer.alloc(0),
 diff --git a/src/agents/sandbox/docker-backend.test.ts b/src/agents/sandbox/docker-backend.test.ts
-index 6af29bf11..bc27ecbd2 100644
+index 4710f056f4d..72d9abaae74 100644
 --- a/src/agents/sandbox/docker-backend.test.ts
 +++ b/src/agents/sandbox/docker-backend.test.ts
 @@ -1,6 +1,7 @@
@@ -595,7 +851,7 @@ index 6af29bf11..bc27ecbd2 100644
  import { resolveSandboxConfigForAgent } from "./config.js";
  import type { SandboxContainerEngineTarget } from "./container-engine.js";
  import { writeFakeSystemdScope } from "./container-engine.scope.test-support.js";
-@@ -854,3 +856,44 @@ it("rejects browser sandboxing on the explicit Podman backend", async () => {
+@@ -868,3 +870,44 @@ it("rejects browser sandboxing on the explicit Podman backend", async () => {
  
    expect(mocks.ensureSandboxContainer).not.toHaveBeenCalled();
  });
@@ -641,18 +897,18 @@ index 6af29bf11..bc27ecbd2 100644
 +  },
 +);
 diff --git a/src/agents/sandbox/docker-backend.ts b/src/agents/sandbox/docker-backend.ts
-index 76d516dc4..a81e23239 100644
+index 4961bc8c5d0..7a9c197ed42 100644
 --- a/src/agents/sandbox/docker-backend.ts
 +++ b/src/agents/sandbox/docker-backend.ts
-@@ -4,6 +4,7 @@ import { AGENT_GIT_SANDBOX_BIN, AGENT_GIT_SANDBOX_SCRIPT } from "../../infra/age
- import { createContainerEnvFile } from "../../infra/container-env-file.js";
+@@ -5,6 +5,7 @@ import { createContainerEnvFile } from "../../infra/container-env-file.js";
  import { observeDiagnosticsTimelinePhases } from "../../infra/diagnostics-timeline.js";
+ import { carryShellScript, SHELL_SCRIPT_ENV } from "../../infra/shell-script-carrier.js";
  import { stripGatewayAllocatorEnv } from "../../process/child-env.js";
 +import type { SpawnInitiation } from "../../process/spawn-initiation.js";
  import type { AdmittedRunOperatorAuthority } from "../admitted-run-context.js";
  import { buildGitHubExecLaunchArgv } from "../github-exec-launch.js";
  import { CLEARED_GITHUB_CREDENTIALS } from "../github-host.js";
-@@ -15,6 +16,7 @@ import type {
+@@ -16,6 +17,7 @@ import type {
    SandboxBackendHandle,
    SandboxBackendManager,
  } from "./backend.types.js";
@@ -660,7 +916,7 @@ index 76d516dc4..a81e23239 100644
  import { resolveSandboxConfigForAgent } from "./config.js";
  import { SANDBOX_GITHUB_CONFIG_DIR } from "./constants.js";
  import { buildSandboxContainerEngineArgv } from "./container-engine.js";
-@@ -147,6 +149,7 @@ async function createContainerSandboxBackend(
+@@ -148,6 +150,7 @@ async function createContainerSandboxBackend(
        const run = async (
          command: SandboxBackendCommandParams,
          assertCommandCurrent?: () => void,
@@ -668,7 +924,7 @@ index 76d516dc4..a81e23239 100644
        ) => {
          if (boundEngine.id === "docker") {
            await validateSandboxContainerEngineTarget(boundEngine, engineTarget);
-@@ -169,6 +172,7 @@ async function createContainerSandboxBackend(
+@@ -170,6 +173,7 @@ async function createContainerSandboxBackend(
              allowFailure: command.allowFailure,
              signal: command.signal,
              assertCurrent: assertCommandCurrent,
@@ -676,7 +932,7 @@ index 76d516dc4..a81e23239 100644
            },
          );
        };
-@@ -190,10 +194,12 @@ async function createContainerSandboxBackend(
+@@ -191,10 +195,12 @@ async function createContainerSandboxBackend(
          configLabel: image,
          configLabelKind: "Image",
          capabilities: {
@@ -689,7 +945,7 @@ index 76d516dc4..a81e23239 100644
            if (boundEngine.id === "docker") {
              await validateSandboxContainerEngineTarget(boundEngine, engineTarget);
            }
-@@ -277,7 +283,10 @@ async function createContainerSandboxBackend(
+@@ -285,7 +291,10 @@ async function createContainerSandboxBackend(
                env: hostEnv,
                stdinMode: usePty || stdin ? "pipe-open" : "pipe-closed",
                prepareCurrent: stateGuard?.prepareHost,
@@ -701,7 +957,7 @@ index 76d516dc4..a81e23239 100644
                finalizeToken: envFile.cleanup satisfies ContainerExecFinalizeToken,
              };
            } catch (error) {
-@@ -333,8 +342,34 @@ async function createContainerSandboxBackend(
+@@ -341,8 +350,34 @@ async function createContainerSandboxBackend(
              },
            );
          },
@@ -739,10 +995,10 @@ index 76d516dc4..a81e23239 100644
        };
        handle.createFsBridge = ({ sandbox }) => {
 diff --git a/src/agents/sandbox/fs-bridge.ts b/src/agents/sandbox/fs-bridge.ts
-index 4eb5c3014..879fa938e 100644
+index f9e010af70e..ff6bea3add5 100644
 --- a/src/agents/sandbox/fs-bridge.ts
 +++ b/src/agents/sandbox/fs-bridge.ts
-@@ -167,6 +167,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
+@@ -171,6 +171,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
      });
      this.ensureWriteAccess(destination, "copy files");
      await this.runCheckedCommand({
@@ -750,7 +1006,7 @@ index 4eb5c3014..879fa938e 100644
        ...buildPinnedMutationPlan({
          kind: "copy",
          sourceTarget: source,
-@@ -224,6 +225,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
+@@ -228,6 +229,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
        : Buffer.from(params.data, params.encoding ?? "utf8");
      const pinned = await this.resolveMutationPin(target, params.pinnedPath, action, params.signal);
      const result = await this.runCheckedCommand({
@@ -758,7 +1014,7 @@ index 4eb5c3014..879fa938e 100644
        ...buildPinnedMutationPlan({
          kind,
          target,
-@@ -241,6 +243,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
+@@ -245,6 +247,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
      const target = this.resolveResolvedPath(params);
      this.ensureWriteAccess(target, "create directories");
      await this.runCheckedCommand({
@@ -766,7 +1022,7 @@ index 4eb5c3014..879fa938e 100644
        ...buildPinnedMutationPlan({
          kind: "mkdirp",
          target,
-@@ -261,6 +264,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
+@@ -265,6 +268,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
      const target = this.resolveResolvedPath(params);
      this.ensureWriteAccess(target, "remove files");
      await this.runCheckedCommand({
@@ -774,7 +1030,7 @@ index 4eb5c3014..879fa938e 100644
        ...buildPinnedMutationPlan({
          kind: "remove",
          target,
-@@ -283,6 +287,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
+@@ -287,6 +291,7 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
      this.ensureWriteAccess(from, "rename files");
      this.ensureWriteAccess(to, "rename files");
      await this.runCheckedCommand({
@@ -782,7 +1038,7 @@ index 4eb5c3014..879fa938e 100644
        ...buildPinnedMutationPlan({
          kind: "rename",
          sourceTarget: from,
-@@ -418,11 +423,12 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
+@@ -422,11 +427,12 @@ class SandboxFsBridgeImpl implements SandboxFsBridge {
    }
  
    private async runCheckedCommand(
@@ -797,39 +1053,24 @@ index 4eb5c3014..879fa938e 100644
        stdin: plan.stdin,
        allowFailure: plan.allowFailure,
 diff --git a/src/agents/subagents/spawn/subagent-spawn-child-plan.ts b/src/agents/subagents/spawn/subagent-spawn-child-plan.ts
-index e5dd6ea68..f5a4043c1 100644
+index c450f4b2133..2e7293c2fba 100644
 --- a/src/agents/subagents/spawn/subagent-spawn-child-plan.ts
 +++ b/src/agents/subagents/spawn/subagent-spawn-child-plan.ts
-@@ -205,12 +205,8 @@ export async function resolveSubagentChildPlan(params: {
-     };
-   }
-   const { resolvedModel } = modelPlan;
--  // A sandbox-classified child must not dispatch to a host-executed CLI backend:
--  // the CLI runs as the Gateway OS user outside the configured container while
--  // the session would still be reported sandboxed. The spawn sandbox gate above
--  // decides before model resolution, so re-check admission once the runtime is
--  // knowable, mirroring the cron seam guard. The run seam enforces the same
--  // invariant for fallback candidates and post-spawn runtime overrides.
-+  // Keep unsupported CLI backends out of sandboxed children after model resolution.
-+  // Bundled Claude reaches the existing sandbox-bound MCP coding tools instead.
-   if (childRuntimeSandboxed) {
-     const { useCliExecution, cliExecutionProvider } = resolveRunEntryCliRuntime({
-       config: params.cfg,
-@@ -219,7 +215,8 @@ export async function resolveSubagentChildPlan(params: {
+@@ -224,7 +224,8 @@ export async function resolveSubagentChildPlan(params: {
        agentId: params.targetAgentId,
        authProfileId: modelPlan.initialSessionPatch.authProfileOverride,
      });
 -    if (useCliExecution) {
 +    // The existing CLI sandbox handoff mediates bundled Claude coding tools.
-+    if (useCliExecution && cliExecutionProvider !== "claude-cli") {
++    if (useCliExecution && (cliExecutionProvider !== "claude-cli" || !childRuntimeSandboxed)) {
        return rejectSubagentSpawnRequest(
          "forbidden",
-         `This spawn targets a sandboxed child, but model "${resolvedModel}" runs on host-executed CLI backend "${cliExecutionProvider}" and cannot honor the sandbox. Choose a sandbox-compatible (embedded/API) model for the child, or change the agent's sandbox policy explicitly.`,
+         params.operatorAuthority?.participationCeiling
 diff --git a/src/agents/tools/sessions-spawn-visible.ts b/src/agents/tools/sessions-spawn-visible.ts
-index 627af1c59..7a17ec36e 100644
+index 29bd1361f64..5086b0feb71 100644
 --- a/src/agents/tools/sessions-spawn-visible.ts
 +++ b/src/agents/tools/sessions-spawn-visible.ts
-@@ -333,8 +333,8 @@ export async function maybeSpawnVisibleSession(
+@@ -351,8 +351,8 @@ export async function maybeSpawnVisibleSession(
      childModel: resolvedModel,
    });
    const { authProfileOverride } = initialSessionPatch;
@@ -840,7 +1081,7 @@ index 627af1c59..7a17ec36e 100644
    if (childRuntimeSandboxed) {
      const { useCliExecution, cliExecutionProvider } = resolveRunEntryCliRuntime({
        config: cfg,
-@@ -343,7 +343,8 @@ export async function maybeSpawnVisibleSession(
+@@ -361,7 +361,8 @@ export async function maybeSpawnVisibleSession(
        agentId: targetAgentId,
        authProfileId: authProfileOverride,
      });
@@ -851,10 +1092,10 @@ index 627af1c59..7a17ec36e 100644
          status: "forbidden",
          error: `This spawn targets a sandboxed child, but model "${resolvedModel}" runs on host-executed CLI backend "${cliExecutionProvider}" and cannot honor the sandbox. Choose a sandbox-compatible (embedded/API) model for the child, or change the agent's sandbox policy explicitly.`,
 diff --git a/src/cron/isolated-agent/run-admission.ts b/src/cron/isolated-agent/run-admission.ts
-index 1ecf59040..2a07159ec 100644
+index eb0f9e4a6de..5039eac36c6 100644
 --- a/src/cron/isolated-agent/run-admission.ts
 +++ b/src/cron/isolated-agent/run-admission.ts
-@@ -57,18 +57,11 @@ export function resolveCronSandboxPlacement(
+@@ -55,18 +55,11 @@ export function resolveCronSandboxPlacement(
  }
  
  /**
@@ -878,7 +1119,7 @@ index 1ecf59040..2a07159ec 100644
   */
  export function assertCronCandidateSandboxPlacement(params: {
    sessionSandboxRequired?: boolean | undefined;
-@@ -85,6 +78,11 @@ export function assertCronCandidateSandboxPlacement(params: {
+@@ -83,6 +76,11 @@ export function assertCronCandidateSandboxPlacement(params: {
    if (!params.sessionSandboxed && !params.sessionSandboxRequired) {
      return;
    }
@@ -891,7 +1132,7 @@ index 1ecf59040..2a07159ec 100644
      `This automation belongs to a sandboxed session, but resolved execution provider ${params.executionProvider} runs on the host and cannot honor the sandbox. Override agents.entries.<id>.subagents.model, agents.defaults.subagents.model, or the automation payload model with an API-backed provider (and clear any pinned CLI runtime override), or change the agent's sandbox policy explicitly.`,
    );
 diff --git a/src/cron/isolated-agent/run.sandbox-admission.test.ts b/src/cron/isolated-agent/run.sandbox-admission.test.ts
-index 14a00ca70..a1ee816fb 100644
+index 14a00ca708b..a1ee816fb73 100644
 --- a/src/cron/isolated-agent/run.sandbox-admission.test.ts
 +++ b/src/cron/isolated-agent/run.sandbox-admission.test.ts
 @@ -11,6 +11,10 @@ import type { OpenClawConfig } from "../../config/types.openclaw.js";
@@ -970,14 +1211,14 @@ index 14a00ca70..a1ee816fb 100644
 +  });
 +});
 diff --git a/src/gateway/mcp-grant-store.test.ts b/src/gateway/mcp-grant-store.test.ts
-index 5ebb8d880..9209ac9b0 100644
+index 5ebb8d88016..1a27e908d13 100644
 --- a/src/gateway/mcp-grant-store.test.ts
 +++ b/src/gateway/mcp-grant-store.test.ts
 @@ -5,6 +5,8 @@ import {
    type AdmittedRunContext,
    type PreparedAgentRunAdmission,
  } from "../agents/admitted-run-context.js";
-+import type { PreparedCliSandboxExecution } from "../agents/cli-runner/prepare-sandbox.js";
++import type { PreparedCliSandboxExecution } from "../agents/cli-runner/prepare-mcp.js";
 +import { createSandboxTestContext } from "../agents/sandbox/test-fixtures.js";
  import {
    clearRuntimeConfigSnapshot,
@@ -1021,26 +1262,26 @@ index 5ebb8d880..9209ac9b0 100644
      expect(() => attach("  ")).toThrow();
    });
 diff --git a/src/gateway/mcp-grant-store.ts b/src/gateway/mcp-grant-store.ts
-index 9ca10a5d0..a7aa2bfe4 100644
+index 98031abd1b3..8b643587b06 100644
 --- a/src/gateway/mcp-grant-store.ts
 +++ b/src/gateway/mcp-grant-store.ts
 @@ -6,6 +6,7 @@ import {
  } from "../agents/admitted-run-context.js";
  import type { AuthProfileStore } from "../agents/auth-profiles/types.js";
  import type { ExecElevatedDefaults } from "../agents/bash-tools.exec-types.js";
-+import type { PreparedCliSandboxExecution } from "../agents/cli-runner/prepare-sandbox.js";
++import type { PreparedCliSandboxExecution } from "../agents/cli-runner/prepare-mcp.js";
  import type { DelegationCapability } from "../agents/delegation-capability.js";
  import type { ExecPolicyOverrides, ExecSessionDefaults } from "../agents/exec-defaults.js";
  import type { PreparedQuestionAnswerAuthority } from "../agents/harness/host-private-capabilities.js";
-@@ -201,6 +202,7 @@ type StoredMcpLoopbackClientGrant = McpLoopbackClientGrant & {
+@@ -213,6 +214,7 @@ type StoredMcpLoopbackClientGrant = McpLoopbackClientGrant & {
    assertCurrent?: () => void;
    /** Original CLI policy, rebound only to this stored row's exact lifetime. */
    bindQuestionAnswerAuthority?: (assertActive: () => void) => PreparedQuestionAnswerAuthority;
 +  sandboxExecution?: PreparedCliSandboxExecution;
    skillLibraryAuthoring?: SkillLibraryAuthoringCapability;
+   skillsSnapshot?: SkillSnapshot;
    /** Configured MCP tools owned by the minting CLI run; disposed with that run. */
-   bundledTools?: readonly AnyAgentTool[];
-@@ -339,6 +341,7 @@ export function mintMcpLoopbackClientGrant(
+@@ -364,6 +366,7 @@ export function mintMcpLoopbackClientGrant(
      abortSignal: params.abortSignal,
      assertCurrent: params.assertCurrent,
      bindQuestionAnswerAuthority: params.bindQuestionAnswerAuthority,
@@ -1048,43 +1289,43 @@ index 9ca10a5d0..a7aa2bfe4 100644
      skillLibraryAuthoring: params.skillLibraryAuthoring,
      ...(params.bundledTools?.length ? { bundledTools: params.bundledTools } : {}),
      ...(params.toolAuth ? { toolAuth: structuredClone(params.toolAuth) } : {}),
-@@ -540,6 +543,7 @@ export function resolveMcpLoopbackClientGrant(params: {
+@@ -576,6 +579,7 @@ export function resolveMcpLoopbackClientGrant(params: {
        abortSignal?: AbortSignal;
        withCronManagementToolConstruction?: <T>(run: () => T) => T;
        questionAnswerAuthority?: PreparedQuestionAnswerAuthority;
 +      sandboxExecution?: PreparedCliSandboxExecution;
        skillLibraryAuthoring?: SkillLibraryAuthoringCapability;
+       skillsSnapshot?: SkillSnapshot;
        bundledTools?: readonly AnyAgentTool[];
-       isCurrent: () => boolean;
-@@ -603,6 +607,7 @@ export function resolveMcpLoopbackClientGrant(params: {
+@@ -652,6 +656,7 @@ export function resolveMcpLoopbackClientGrant(params: {
          }
        : undefined,
      questionAnswerAuthority,
 +    ...(grant.sandboxExecution ? { sandboxExecution: grant.sandboxExecution } : {}),
      skillLibraryAuthoring: grant.skillLibraryAuthoring,
+     skillsSnapshot: grant.skillsSnapshot,
      ...(grant.bundledTools ? { bundledTools: grant.bundledTools } : {}),
-     isCurrent,
 diff --git a/src/gateway/mcp-http.runtime.ts b/src/gateway/mcp-http.runtime.ts
-index bf674826d..bb70a3d79 100644
+index e619f3424df..7eb9b31c55a 100644
 --- a/src/gateway/mcp-http.runtime.ts
 +++ b/src/gateway/mcp-http.runtime.ts
-@@ -5,6 +5,7 @@ import {
- } from "../agents/admitted-run-context.js";
- import { resolveSessionAgentIds } from "../agents/agent-scope.js";
+@@ -13,6 +13,7 @@ import {
+ import { copyAgentToolMetadata } from "../agents/agent-tool-metadata.js";
  import type { AuthProfileStore } from "../agents/auth-profiles/types.js";
-+import type { PreparedCliSandboxExecution } from "../agents/cli-runner/prepare-sandbox.js";
+ import { hasMixedCliInput } from "../agents/cli-runner/input-attribution.js";
++import type { PreparedCliSandboxExecution } from "../agents/cli-runner/prepare-mcp.js";
  import {
    loadPairedComputerUseAvailabilityForSurface,
    type PairedComputerUseAvailability,
-@@ -68,6 +69,7 @@ type McpLoopbackScopeParams = {
+@@ -86,6 +87,7 @@ type McpLoopbackScopeParams = {
    cfg: OpenClawConfig;
    authProfileStore?: AuthProfileStore;
    authProfileStoreAgentDir?: string;
 +  sandboxExecution?: PreparedCliSandboxExecution;
    skillLibraryAuthoring?: SkillLibraryAuthoringCapability;
+   skillsSnapshot?: SkillSnapshot;
    /** Run-owned configured MCP tools; only an exclusive CLI run supplies them. */
-   bundledTools?: readonly AnyAgentTool[];
-@@ -175,6 +177,11 @@ function resolveMediatedNativeTools(
+@@ -203,6 +205,11 @@ function resolveMediatedNativeTools(
    );
  }
  
@@ -1096,40 +1337,65 @@ index bf674826d..bb70a3d79 100644
  async function resolveNodeExecScope(
    params: CapturedMcpLoopbackScope,
    mode: LoopbackToolsAllowMode,
-@@ -346,6 +353,7 @@ async function constructMcpLoopbackTools(
-     onYield: params.onYield,
+@@ -388,6 +395,7 @@ async function constructMcpLoopbackTools(
      skillLibraryAuthoring: params.skillLibraryAuthoring,
+     skillsSnapshot: params.skillsSnapshot,
      bundledTools: params.bundledTools,
 +    sandboxExecution: params.sandboxExecution,
      nativeCronCreatorToolAllowlist: context.nativeCronCreatorToolAllowlist ?? undefined,
      agentDir: params.authProfileStoreAgentDir,
      conversationReadOrigin: "delegated",
 diff --git a/src/gateway/mcp-http.ts b/src/gateway/mcp-http.ts
-index cb443c573..353858622 100644
+index db9dfbab2ca..8f04a3b3f8f 100644
 --- a/src/gateway/mcp-http.ts
 +++ b/src/gateway/mcp-http.ts
-@@ -332,6 +332,7 @@ async function startMcpLoopbackServer(work: GatewayConnectionWork): Promise<() =
-                   messageActionTurnCapability: boundClientGrant?.messageActionTurnCapability,
-                   // Only a run-bound CLI grant carries a verified turn sender's audience.
+@@ -348,6 +348,7 @@ async function startMcpLoopbackServer(work: GatewayConnectionWork): Promise<() =
                    memoryAudience: boundClientGrant?.memoryAudience,
+                   skillsSnapshot: boundClientGrant?.skillsSnapshot,
+                   observeMemoryImport: boundClientGrant?.observeMemoryImport,
 +                  sandboxExecution: boundClientGrant?.sandboxExecution,
                    cfg: boundClientGrant?.toolPolicyConfig ?? cfg,
                    signal: requestAbort.signal,
                    authProfileStore: boundClientGrant?.toolAuth?.store,
 diff --git a/src/gateway/tool-resolution.test.ts b/src/gateway/tool-resolution.test.ts
-index 8c35de2e8..bba0b7b49 100644
+index adab28a1fd1..a38a2d9c850 100644
 --- a/src/gateway/tool-resolution.test.ts
 +++ b/src/gateway/tool-resolution.test.ts
-@@ -8,6 +8,8 @@ import {
-   getAdmittedRunDelegatedAuthority,
+@@ -10,8 +10,12 @@ import {
    prepareSystemAgentRunAdmission,
  } from "../agents/admitted-run-context.js";
+ import { isAgentToolExecutionAvailable } from "../agents/agent-tool-availability.js";
 +import { createSandboxTestContext } from "../agents/sandbox/test-fixtures.js";
-+import { createSandboxFsBridgeFromResolver } from "../agents/test-helpers/host-sandbox-fs-bridge.js";
+ import { createAgentToolsSandboxContext } from "../agents/test-helpers/agent-tools-sandbox-context.js";
+-import { createHostSandboxFsBridge } from "../agents/test-helpers/host-sandbox-fs-bridge.js";
++import {
++  createHostSandboxFsBridge,
++  createSandboxFsBridgeFromResolver,
++} from "../agents/test-helpers/host-sandbox-fs-bridge.js";
  import {
    getGatewayToolCallerIdentity,
    wrapToolWithGatewayCallerIdentity,
-@@ -425,3 +427,72 @@ it("bounds an owner's loopback file tools to the session root of a mode-set sess
+@@ -430,6 +434,19 @@ it("keeps mediated filesystem tools on the prepared sandbox bridge", async () =>
+     workspaceDir: root,
+     fsBridge: createHostSandboxFsBridge(root),
+   });
++  preparedSandbox.backend = {
++    id: "fixture",
++    runtimeId: "fixture",
++    runtimeLabel: "fixture",
++    workdir: "/workspace",
++    capabilities: { cliDispatchAuthority: true },
++    buildExecSpec: async () => {
++      throw new Error("filesystem fixture only");
++    },
++    runShellCommand: async () => {
++      throw new Error("filesystem fixture only");
++    },
++  };
+   const projected = await resolveMcpLoopbackScopedTools({ ...scope, preparedSandbox });
+   const granted = await resolveMcpLoopbackScopedTools({
+     ...scope,
+@@ -476,3 +493,72 @@ it("bounds an owner's loopback file tools to the session root of a mode-set sess
  });
  
  registerGatewayToolFinalEffectTests();
@@ -1203,26 +1469,26 @@ index 8c35de2e8..bba0b7b49 100644
 +  },
 +);
 diff --git a/src/gateway/tool-resolution.ts b/src/gateway/tool-resolution.ts
-index 8e0ae4692..ba306e1ed 100644
+index 214accb2ba2..03c8335b07c 100644
 --- a/src/gateway/tool-resolution.ts
 +++ b/src/gateway/tool-resolution.ts
-@@ -13,6 +13,7 @@ import { resolveEffectiveToolPolicy } from "../agents/agent-tools.policy.js";
+@@ -14,6 +14,7 @@ import { resolveEffectiveToolPolicy } from "../agents/agent-tools.policy.js";
  import { isHostSystemTurn, resolveTurnToolSurface } from "../agents/agent-tools.turn-authority.js";
  import type { AuthProfileStore } from "../agents/auth-profiles/types.js";
  import { nodeExecSchema } from "../agents/bash-tools.schemas.js";
-+import type { PreparedCliSandboxExecution } from "../agents/cli-runner/prepare-sandbox.js";
- import { resolveConversationQuestionInputMode } from "../agents/conversation-capability-profile.js";
- import { applyDelegationCapability } from "../agents/delegation-capability.js";
- import { prepareExecDefaults, resolvePreparedExecDefaultsAsync } from "../agents/exec-defaults.js";
-@@ -23,6 +24,7 @@ import {
++import type { PreparedCliSandboxExecution } from "../agents/cli-runner/prepare-mcp.js";
+ import {
+   prepareConversationCapabilityProfile,
+   resolveConversationQuestionInputMode,
+@@ -30,6 +31,7 @@ import {
    createSwarmCollectorWriteAuthority,
    resolveSwarmCollectorToolContext,
  } from "../agents/openclaw-tools.swarm.js";
 +import { bindCliSandboxAuthority } from "../agents/sandbox/cli-dispatch-authority.js";
  import { resolveSandboxRuntimeStatusAsync } from "../agents/sandbox/runtime-status.js";
- import { createScheduledMessageInvocationAdmission } from "../agents/scheduled-message-invocation.js";
- import { resolveScheduledToolCallerContext } from "../agents/scheduled-tool-policy.js";
-@@ -87,6 +89,7 @@ export async function resolveGatewayScopedTools(
+ import { isToolAllowed } from "../agents/sandbox/tool-policy.js";
+ import type { SandboxContext } from "../agents/sandbox/types.js";
+@@ -98,6 +100,7 @@ export async function resolveGatewayScopedTools(
      | "cronCreatorCallerOrigin"
    > & {
      cfg: OpenClawConfig;
@@ -1230,33 +1496,40 @@ index 8e0ae4692..ba306e1ed 100644
      /** Workspace from the invocation owner's exact session read. */
      preparedSessionWorkspaceDir?: string;
      messageActionTurnCapability?: string;
-@@ -495,16 +498,33 @@ export async function resolveGatewayScopedTools(
+@@ -217,7 +220,11 @@ export async function resolveGatewayScopedTools(
+     classificationAgentId: policyAgentId,
+   });
+   const sandboxed = sandboxRuntime.sandboxed;
+-  const sandbox = params.preparedSandbox?.enabled ? params.preparedSandbox : undefined;
++  const sandbox = params.preparedSandbox?.enabled
++    ? params.preparedSandbox
++    : params.sandboxExecution?.sandbox?.enabled
++      ? params.sandboxExecution.sandbox
++      : undefined;
+   const preparedSandboxPolicy = sandboxRuntime.sandboxed ? sandboxRuntime.toolPolicy : undefined;
+   const sessionControlAuthority = readAdmittedRunOperatorAuthority(params.admittedRunContext);
+   const { policy: sandboxPolicy, renameOnly: sandboxSessionRenameOnly } =
+@@ -585,20 +592,28 @@ export async function resolveGatewayScopedTools(
    const mediatedToolFamilies = new Set(Array.from(mediatedToolNames, resolveCoreToolFactoryFamily));
    const includeMediatedBaseCodingTools = mediatedToolFamilies.has("base-coding");
    const includeMediatedShellTools = mediatedToolFamilies.has("shell");
 -  const mediatedCodingTools =
--    surface === "loopback" && (includeMediatedBaseCodingTools || includeMediatedShellTools)
 +  const sandboxExecution = params.sandboxExecution;
-+  const mediatedSandbox = sandboxExecution?.sandbox ?? undefined;
-+  const wantsMediatedTools =
-+    surface === "loopback" && (includeMediatedBaseCodingTools || includeMediatedShellTools);
-+  const missingSandbox = wantsMediatedTools && sandboxed && !mediatedSandbox;
-+  if (missingSandbox) {
-+    logWarn(
-+      `mediated coding tools withheld for sandboxed session ${params.sessionKey}: no prepared sandbox`,
-+    );
-+  }
-+  const backend = mediatedSandbox?.backend;
++  const mediatedSandbox = sandbox;
++  const backend = sandbox?.backend;
 +  const supportsDispatch = backend?.capabilities?.cliDispatchAuthority === true;
 +  const builtMediatedCodingTools =
-+    wantsMediatedTools && !missingSandbox
-       ? await createOpenClawCodingToolsInternalAsync({
+     surface === "loopback" &&
+     (!sandboxed || sandbox !== undefined) &&
+     (includeMediatedBaseCodingTools || includeMediatedShellTools)
+       ? await createMediatedTools({
            ...commonToolOptions(),
-+          sandbox: mediatedSandbox,
+           sandbox,
 +          workspaceDir: sandboxExecution?.effectiveWorkspace ?? workspaceDir,
 +          requireWorkspaceOnly: sandboxExecution?.effectiveFsWorkspaceOnly ? true : undefined,
 +          sessionPermissionPolicy:
 +            sandboxExecution?.sessionPermissionPolicy ?? sessionPermissionPolicy,
+           skillsSnapshot: sandboxed ? undefined : params.skillsSnapshot,
            sessionEventSourcePolicy: params.sessionEventSourcePolicy,
            agentId: policyAgentId,
            sessionKey: runtimePolicySessionKey,
@@ -1267,7 +1540,7 @@ index 8e0ae4692..ba306e1ed 100644
            messageProvider: params.messageProvider,
            messageChannel: params.messageProvider,
            currentChannelId: params.currentChannelId,
-@@ -549,6 +569,17 @@ export async function resolveGatewayScopedTools(
+@@ -643,6 +658,17 @@ export async function resolveGatewayScopedTools(
          })
        : [];
    assertCurrent();
@@ -1285,19 +1558,76 @@ index 8e0ae4692..ba306e1ed 100644
    // CLI backends already own their local shell. This extra surface is deliberately
    // fixed to node so it cannot become a second path to Gateway-local execution.
    const baseTools = nodeExecSurface
+diff --git a/src/plugin-sdk/sandbox-dispatch-authority.test.ts b/src/plugin-sdk/sandbox-dispatch-authority.test.ts
+new file mode 100644
+index 00000000000..8dbc86fb668
+--- /dev/null
++++ b/src/plugin-sdk/sandbox-dispatch-authority.test.ts
+@@ -0,0 +1,38 @@
++import { Type } from "typebox";
++import { expect, it, vi } from "vitest";
++import { bindCliSandboxAuthority } from "../agents/sandbox/cli-dispatch-authority.js";
++import { captureCliSandboxAuthority, type SandboxBackendHandle } from "./sandbox.js";
++
++it("exposes only the matching invocation and retains its live guard through deferred admission", async () => {
++  const backend = {
++    id: "fixture",
++    runtimeId: "fixture",
++    runtimeLabel: "fixture",
++    workdir: "/workspace",
++    buildExecSpec: vi.fn(),
++    runShellCommand: vi.fn(),
++  } satisfies SandboxBackendHandle;
++  let live = true;
++  const authority = {
++    backend,
++    assertCurrent() {
++      if (!live) throw new Error("grant revoked");
++    },
++  };
++  let deferred: (() => void) | undefined;
++  const tool = bindCliSandboxAuthority({
++    name: "exec", label: "Shell", description: "fixture", parameters: Type.Object({}),
++    async execute() {
++      const owned = captureCliSandboxAuthority(backend);
++      expect(owned).toBe(authority);
++      expect(() => captureCliSandboxAuthority({ ...backend })).toThrow("different sandbox");
++      deferred = owned?.assertCurrent;
++      return { content: [], details: {} };
++    },
++  }, authority);
++  expect(captureCliSandboxAuthority(backend)).toBeUndefined();
++  await tool.execute("fixture", {});
++  expect(deferred).toBeTypeOf("function");
++  live = false;
++  expect(deferred).toThrow("grant revoked");
++});
+diff --git a/src/plugin-sdk/sandbox.ts b/src/plugin-sdk/sandbox.ts
+index fbbe7446fde..0a08a81202d 100644
+--- a/src/plugin-sdk/sandbox.ts
++++ b/src/plugin-sdk/sandbox.ts
+@@ -34,6 +34,8 @@ export type {
+   OpenClawPluginToolModelExecution,
+ } from "../plugins/tool-types.js";
+ export type { DirectoryEntry } from "../infra/directory-entries.js";
++/** Retain the current managed CLI invocation for this backend and recheck it at launch. */
++export { captureCliSandboxAuthority } from "../agents/sandbox/cli-dispatch-authority.js";
+ export { prepareSandboxProcessCleanup } from "../agents/sandbox/process-cleanup.js";
+ export { resolveReadOnlyWorkspaceSkillMounts } from "../agents/sandbox/workspace-mounts.js";
+ export { SANDBOX_COMMAND_MAX_BUFFER_BYTES } from "../agents/sandbox/constants.js";
 diff --git a/src/process/exec-spawn.ts b/src/process/exec-spawn.ts
-index 76311e176..cbbb91531 100644
+index 67c4372b4b9..e93db2e5b88 100644
 --- a/src/process/exec-spawn.ts
 +++ b/src/process/exec-spawn.ts
-@@ -39,6 +39,7 @@ import {
+@@ -45,6 +45,7 @@ import {
  import type { CommandSpawnOptions, CommandSubprocess } from "./spawn-broker/execa-types.js";
  import type { SpawnBrokerHost } from "./spawn-broker/host.js";
- import { recordChildProcessSpawn } from "./spawn-diagnostics.js";
+ import { prepareChildProcessSpawnRecorder, recordChildProcessSpawn } from "./spawn-diagnostics.js";
 +import type { SpawnInitiation } from "./spawn-initiation.js";
  import { resolveSafeChildProcessInvocation } from "./windows-command.js";
  
  function spawnBrokerCommand(
-@@ -48,11 +49,13 @@ function spawnBrokerCommand(
+@@ -54,11 +55,13 @@ function spawnBrokerCommand(
    prepared: BrokerExecaOptions,
    executionIntent: ProcessExecutionIntent,
    executionScopeKey?: string,
@@ -1311,15 +1641,7 @@ index 76311e176..cbbb91531 100644
    );
    const child = remote.child;
    const closed = child.waitForClose();
-@@ -523,6 +526,7 @@ export function shouldSpawnWithShell(params: {
- }
- 
- type SpawnCommandOptions = CommandSpawnOptions & {
-+  initiateSpawn?: SpawnInitiation;
-   stdinFile?: CommandStdinFile;
-   executionIntent?: ProcessExecutionIntent;
-   executionScopeKey?: string;
-@@ -604,6 +608,7 @@ export function spawnCommandWithInvocation<
+@@ -709,6 +712,7 @@ export function spawnCommandWithInvocation<
      windowsVerbatimArguments,
      cancelSignal,
      executionTimeoutMs,
@@ -1327,7 +1649,7 @@ index 76311e176..cbbb91531 100644
      inheritScopeCancellation = true,
      executionIntent = "gateway-internal",
      executionScopeKey,
-@@ -634,6 +639,9 @@ export function spawnCommandWithInvocation<
+@@ -742,6 +746,9 @@ export function spawnCommandWithInvocation<
    // native descriptors retain their explicitly selected in-process transport.
    const prepared = broker ? brokerExecaOptions(commandOptions) : "no-broker";
    const remoteOptions = typeof prepared === "string" ? undefined : prepared;
@@ -1337,10 +1659,22 @@ index 76311e176..cbbb91531 100644
    if (stdinFile && broker) {
      if (!remoteOptions) {
        throw new TypeError("Command stdin file requires broker-compatible process options");
-@@ -646,6 +654,18 @@ export function spawnCommandWithInvocation<
+@@ -759,7 +766,7 @@ export function spawnCommandWithInvocation<
    }
-   const limited = prepareAgentCoreDumpLimit(invocation.command, invocation.args, executionIntent);
-   const reservation = reserveCommandProcessCustody([invocation.command, ...invocation.args]);
+   const strict = hostBoundTree === "require-extinction" || Boolean(reservation);
+   if (hostBoundTree && process.platform === "linux" && (!broker || strict)) {
+-    const supervised = launchSupervisedCommand(
++    const launchSupervised = () => launchSupervisedCommand(
+       limited.command,
+       limited.args,
+       {
+@@ -777,8 +784,21 @@ export function spawnCommandWithInvocation<
+         broker ? "broker" : "native.no-broker",
+       ),
+     );
++    const supervised = initiateSpawn ? initiateSpawn(launchSupervised) : launchSupervised();
+     return { supervised, invocation };
+   }
 +  const launchLocal = () =>
 +    runWithMainThreadTask(
 +      "process:spawn",
@@ -1356,7 +1690,7 @@ index 76311e176..cbbb91531 100644
    const child: CommandSubprocess<CommandSpawnOptions> =
      broker && remoteOptions
        ? spawnBrokerCommand(
-@@ -655,18 +675,11 @@ export function spawnCommandWithInvocation<
+@@ -788,18 +808,11 @@ export function spawnCommandWithInvocation<
            remoteOptions,
            executionIntent,
            executionScopeKey,
@@ -1379,8 +1713,25 @@ index 76311e176..cbbb91531 100644
    recordChildProcessSpawn(
      invocation.command,
      child.nodeChildProcess,
+diff --git a/src/process/exec-spawn.types.ts b/src/process/exec-spawn.types.ts
+index ba40d69d1ff..c72d7762139 100644
+--- a/src/process/exec-spawn.types.ts
++++ b/src/process/exec-spawn.types.ts
+@@ -1,3 +1,4 @@
++import type { SpawnInitiation } from "./spawn-initiation.js";
+ import type { CommandStdinFile } from "./command-stdin-file.js";
+ import type { ProcessExecutionIntent } from "./linux-exec-cgroup.js";
+ import type { CommandSpawnOptions } from "./spawn-broker/execa-types.js";
+@@ -10,6 +11,7 @@ export type CommandProcessInvocationPolicy = (input: {
+ }) => { argv: string[]; env: NodeJS.ProcessEnv };
+ 
+ export type SpawnCommandOptions = CommandSpawnOptions & {
++  initiateSpawn?: SpawnInitiation;
+   stdinFile?: CommandStdinFile;
+   executionIntent?: ProcessExecutionIntent;
+   executionScopeKey?: string;
 diff --git a/src/process/spawn-broker/commands.ts b/src/process/spawn-broker/commands.ts
-index a54ca7fd9..22d69c212 100644
+index a54ca7fd93d..22d69c212ff 100644
 --- a/src/process/spawn-broker/commands.ts
 +++ b/src/process/spawn-broker/commands.ts
 @@ -111,9 +111,24 @@ export function createBrokerCommands(host: {
@@ -1411,7 +1762,7 @@ index a54ca7fd9..22d69c212 100644
          child: request.child,
          result: request.result!.promise,
 diff --git a/src/process/spawn-broker/execa-worker.ts b/src/process/spawn-broker/execa-worker.ts
-index 029ae4213..99c5be00d 100644
+index 029ae42131b..99c5be00d59 100644
 --- a/src/process/spawn-broker/execa-worker.ts
 +++ b/src/process/spawn-broker/execa-worker.ts
 @@ -94,6 +94,7 @@ export async function startBrokerExeca(
@@ -1431,7 +1782,7 @@ index 029ae4213..99c5be00d 100644
        subprocess = spawnInAgentExecCgroup(execCgroup, start);
      } catch (error) {
 diff --git a/src/process/spawn-broker/execa.test.ts b/src/process/spawn-broker/execa.test.ts
-index 040fc4010..dd227eb11 100644
+index c82c95071a1..021b725f2a6 100644
 --- a/src/process/spawn-broker/execa.test.ts
 +++ b/src/process/spawn-broker/execa.test.ts
 @@ -46,6 +46,40 @@ describe.skipIf(!supportsSpawnBrokerCommandTransport())("broker command transpor
@@ -1476,7 +1827,7 @@ index 040fc4010..dd227eb11 100644
      if (!broker) {
        return execa(argv[0]!, argv.slice(1), options);
 diff --git a/src/process/spawn-broker/protocol.ts b/src/process/spawn-broker/protocol.ts
-index 7222b6dfa..4310b9d11 100644
+index 7222b6dfa8c..4310b9d11cb 100644
 --- a/src/process/spawn-broker/protocol.ts
 +++ b/src/process/spawn-broker/protocol.ts
 @@ -68,6 +68,7 @@ export type BrokerRequest =
@@ -1488,10 +1839,10 @@ index 7222b6dfa..4310b9d11 100644
        argv: string[];
        options: BrokerExecaOptions;
 diff --git a/src/process/spawn-broker/worker.ts b/src/process/spawn-broker/worker.ts
-index 4ff318eaa..4e78ec026 100644
+index fd24ff16804..f1a41a55e5b 100644
 --- a/src/process/spawn-broker/worker.ts
 +++ b/src/process/spawn-broker/worker.ts
-@@ -271,13 +271,11 @@ async function launch(
+@@ -299,13 +299,11 @@ async function launch(
    const detached =
      message.options.detached === true ||
      (message.type === "spawn-execa" && message.options.killDescendants === true);
@@ -1508,7 +1859,7 @@ index 4ff318eaa..4e78ec026 100644
        throw new Error("Spawn broker is stopping");
      }
    };
-@@ -289,7 +287,7 @@ async function launch(
+@@ -317,7 +315,7 @@ async function launch(
      // another descriptor acknowledgement or a large buffered command result.
      const admission = await sender.reserve<Admission>(async (publish) => {
        assertActive();
@@ -1517,7 +1868,7 @@ index 4ff318eaa..4e78ec026 100644
          const grant = createDeferredCore<boolean>();
          launchGrants.set(message.id, grant);
          try {
-@@ -301,7 +299,8 @@ async function launch(
+@@ -329,7 +327,8 @@ async function launch(
          } finally {
            launchGrants.delete(message.id);
          }
@@ -1526,8 +1877,8 @@ index 4ff318eaa..4e78ec026 100644
 +      if (message.type === "prepare-spawn") await awaitLaunchGrant();
        let execa: BrokerExecaProcess | undefined;
        if (message.type === "spawn-execa") {
-         const { startBrokerExeca } = await import("./execa-worker.js");
-@@ -311,6 +310,7 @@ async function launch(
+         assertActive();
+@@ -338,6 +337,7 @@ async function launch(
            message.options,
            assertActive,
            message.execCgroup,
@@ -1535,60 +1886,3 @@ index 4ff318eaa..4e78ec026 100644
          );
        }
        const outputStdio = destination?.stdio;
-diff --git a/src/plugin-sdk/sandbox.ts b/src/plugin-sdk/sandbox.ts
-index fbbe7446f..0a08a8120 100644
---- a/src/plugin-sdk/sandbox.ts
-+++ b/src/plugin-sdk/sandbox.ts
-@@ -34,6 +34,8 @@ export type {
-   OpenClawPluginToolModelExecution,
- } from "../plugins/tool-types.js";
- export type { DirectoryEntry } from "../infra/directory-entries.js";
-+/** Retain the current managed CLI invocation for this backend and recheck it at launch. */
-+export { captureCliSandboxAuthority } from "../agents/sandbox/cli-dispatch-authority.js";
- export { prepareSandboxProcessCleanup } from "../agents/sandbox/process-cleanup.js";
- export { resolveReadOnlyWorkspaceSkillMounts } from "../agents/sandbox/workspace-mounts.js";
- export { SANDBOX_COMMAND_MAX_BUFFER_BYTES } from "../agents/sandbox/constants.js";
-diff --git a/src/plugin-sdk/sandbox-dispatch-authority.test.ts b/src/plugin-sdk/sandbox-dispatch-authority.test.ts
-new file mode 100644
-index 000000000..8dbc86fb6
---- /dev/null
-+++ b/src/plugin-sdk/sandbox-dispatch-authority.test.ts
-@@ -0,0 +1,38 @@
-+import { Type } from "typebox";
-+import { expect, it, vi } from "vitest";
-+import { bindCliSandboxAuthority } from "../agents/sandbox/cli-dispatch-authority.js";
-+import { captureCliSandboxAuthority, type SandboxBackendHandle } from "./sandbox.js";
-+
-+it("exposes only the matching invocation and retains its live guard through deferred admission", async () => {
-+  const backend = {
-+    id: "fixture",
-+    runtimeId: "fixture",
-+    runtimeLabel: "fixture",
-+    workdir: "/workspace",
-+    buildExecSpec: vi.fn(),
-+    runShellCommand: vi.fn(),
-+  } satisfies SandboxBackendHandle;
-+  let live = true;
-+  const authority = {
-+    backend,
-+    assertCurrent() {
-+      if (!live) throw new Error("grant revoked");
-+    },
-+  };
-+  let deferred: (() => void) | undefined;
-+  const tool = bindCliSandboxAuthority({
-+    name: "exec", label: "Shell", description: "fixture", parameters: Type.Object({}),
-+    async execute() {
-+      const owned = captureCliSandboxAuthority(backend);
-+      expect(owned).toBe(authority);
-+      expect(() => captureCliSandboxAuthority({ ...backend })).toThrow("different sandbox");
-+      deferred = owned?.assertCurrent;
-+      return { content: [], details: {} };
-+    },
-+  }, authority);
-+  expect(captureCliSandboxAuthority(backend)).toBeUndefined();
-+  await tool.execute("fixture", {});
-+  expect(deferred).toBeTypeOf("function");
-+  live = false;
-+  expect(deferred).toThrow("grant revoked");
-+});

@@ -1,5 +1,5 @@
 {
-  "openclawRef": "8c9b2cb02e839b61a73c9ed0c605fb02f49f51c7",
+  "openclawRef": "2b74bd89eaeb454340f892c909d8c50dba9dff15",
   "testProjects": {
     "src/agents/provider-local-service.test.ts": "agents-core",
     "src/agents/provider-local-service.readiness.test.ts": "unit-fast",
@@ -153,7 +153,6 @@
     "src/agents/embedded-agent-runner/run/attempt-stream-prepare.test.ts": "infra",
     "src/agents/embedded-agent-runner/run.plugin-runtime-refresh.integration.test.ts": "infra",
     "src/gateway/mcp-grant-store.test.ts": "gateway-core",
-    "src/agents/command/maintenance.test.ts": "agents-support",
     "src/agents/cli-runner/execute.supervisor-capture.test.ts": "agents-support",
     "src/agents/command/attempt-execution.test.ts": "agents-support",
     "src/agents/cli-runner/cli-run-settlement.test.ts": "agents-support",
@@ -207,7 +206,6 @@
     "src/agents/tools/sessions-untrusted-projection.test.ts": "unit-fast",
     "src/agents/untrusted-agent-results.test.ts": "agents-core",
     "src/agents/subagents/registry/subagent-list.untrusted.test.ts": "unit-fast",
-    "src/agents/cli-runner/prepare-sandbox.test.ts": "agents-support",
     "src/commands/agent.test.ts": "commands",
     "src/gateway/mcp-http.memory-audience.test.ts": "gateway-core",
     "src/agents/cli-runner/execution-env.profile.test.ts": "agents-support",
@@ -216,7 +214,7 @@
     "src/agents/tool-replay-safety.test.ts": "unit-fast",
     "src/agents/subagents/registry/subagent-registry.persistence.test.ts": "infra",
     "src/agents/subagents/registry/subagent-yielded-run-settlement.integration.test.ts": "agents-support",
-    "src/agents/tool-surface-plan.test.ts": "unit-fast",
+    "src/agents/tool-surface-plan.test.ts": "agents-core",
     "src/agents/command/attempt-execution.cli.test.ts": "agents-support",
     "src/cron/isolated-agent/run.sandbox-admission.test.ts": "cron",
     "src/agents/bash-tools.exec-background-followup.test.ts": "infra",
@@ -240,7 +238,12 @@
     "src/agents/delegated-tool-policy.test.ts": "unit-fast",
     "src/agents/cli-runner/prepare-native-history.test.ts": "agents-support",
     "src/gateway/server-methods/cron-caller-scope.test.ts": "gateway-methods",
-    "src/gateway/server-methods/cron.list-scoped.test.ts": "gateway-database-workers"
+    "src/gateway/server-methods/cron.list-scoped.test.ts": "gateway-database-workers",
+    "src/agents/tools/agents-wait-tool.test.ts": "agents-tools",
+    "src/agents/tools/sessions-history-tool.exec-view.test.ts": "agents-tools",
+    "src/agents/cli-runner/prepare-mcp.selection.test.ts": "agents-support",
+    "src/agents/command/cli-compaction.test.ts": "agents-support",
+    "src/agents/harness/execution-environment.test.ts": "unit-fast"
   },
   "patches": [
     {
@@ -275,7 +278,9 @@
         "src/agents/tools/subagents-tool.test.ts",
         "src/agents/untrusted-agent-results.test.ts",
         "src/cron/isolated-agent/subagent-followup.test.ts",
-        "src/gateway/server-plugin-in-process-dispatch.continuation.test.ts"
+        "src/gateway/server-plugin-in-process-dispatch.continuation.test.ts",
+        "src/agents/tools/agents-wait-tool.test.ts",
+        "src/agents/tools/sessions-history-tool.exec-view.test.ts"
       ]
     },
     {
@@ -305,7 +310,6 @@
       "name": "cli-sandbox-handoff",
       "tests": [
         "src/plugin-sdk/sandbox-dispatch-authority.test.ts",
-        "src/agents/cli-runner/prepare-sandbox.test.ts",
         "src/agents/cli-runner/prepare.test.ts",
         "src/gateway/mcp-grant-store.test.ts",
         "src/gateway/tool-resolution.test.ts",
@@ -320,7 +324,9 @@
         "src/agents/command/attempt-execution.cli.test.ts",
         "src/cron/isolated-agent/run.sandbox-admission.test.ts",
         "src/agents/bash-tools.exec-background-followup.test.ts",
-        "src/process/spawn-broker/execa.test.ts"
+        "src/process/spawn-broker/execa.test.ts",
+        "src/agents/cli-runner/prepare-mcp.selection.test.ts",
+        "src/agents/harness/execution-environment.test.ts"
       ]
     },
     {
@@ -439,7 +445,6 @@
     "src/agents/code-mode.config.test.ts",
     "src/agents/command/attempt-execution.cli.test.ts",
     "src/agents/command/attempt-execution.test.ts",
-    "src/agents/command/maintenance.test.ts",
     "src/agents/embedded-agent-runner/compact.hooks.test.ts",
     "src/agents/embedded-agent-runner/run.plugin-runtime-refresh.integration.test.ts",
     "src/agents/embedded-agent-runner/run/attempt-client-tools.test.ts",
@@ -555,7 +560,28 @@
     "test/scripts/protocol-schema-artifact.test.ts",
     "src/agents/delegated-tool-policy.test.ts",
     "src/gateway/server-methods/cron-caller-scope.test.ts",
-    "src/gateway/server-methods/cron.list-scoped.test.ts"
+    "src/gateway/server-methods/cron.list-scoped.test.ts",
+    "src/commands/doctor/stopped-config-repair.test.ts",
+    "src/cron/stopped-state-sdk.test.ts",
+    "src/plugin-sdk/session-store-runtime.conversation.test.ts",
+    "src/agents/internal-events.test.ts",
+    "src/agents/subagents/registry/subagent-list.untrusted.test.ts",
+    "src/agents/tools/agents-wait-tool.test.ts",
+    "src/agents/tools/sessions-history-tool.exec-view.test.ts",
+    "src/agents/tools/sessions-history-tool.test.ts",
+    "src/agents/tools/sessions-list-projection.test.ts",
+    "src/agents/tools/sessions-search-tool.test.ts",
+    "src/agents/tools/sessions-send-tool.a2a.test.ts",
+    "src/agents/tools/sessions-send-tool.admission.test.ts",
+    "src/agents/tools/sessions-untrusted-projection.test.ts",
+    "src/agents/tools/subagents-tool.test.ts",
+    "src/agents/untrusted-agent-results.test.ts",
+    "src/cron/isolated-agent/subagent-followup.test.ts",
+    "extensions/anthropic/cli-backend.managed-native-tools.test.ts",
+    "src/agents/cli-runner/execution-env.profile.test.ts",
+    "src/agents/cli-runner/prepare-mcp.selection.test.ts",
+    "src/plugin-sdk/sandbox-dispatch-authority.test.ts",
+    "src/agents/command/cli-compaction.test.ts"
   ],
   "candidateTests": [
     "tests/candidate.gmail-approval.test.ts",

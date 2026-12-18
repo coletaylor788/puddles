@@ -3,8 +3,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { runCommand } from '../src/process-runner.mjs';
 import { ownApplicationOutput } from '../src/application-output.mjs';
-import { buildApplicationCore } from '../src/application-build-cache.mjs';
-import { fileDigest, treeDigest } from '../src/native-state.mjs';
+import { buildApplicationCore, buildApplicationUi } from '../src/application-build-cache.mjs';
 import { materializeRuntimeForDev } from '../src/native-package.mjs';
 
 // SOURCE is the feature-owned checkout with its public and optional companion patches applied.
@@ -15,12 +14,8 @@ const { source, output, owner, save } = ownApplicationOutput(sourceArg, outputAr
 const run = (command, args, cwd = source) => runCommand(command, args, { cwd, timeoutMs: 30 * 60_000 });
 console.log('Application core: ' + await buildApplicationCore(source, owner, save, () =>
   run('corepack', ['pnpm', 'exec', 'node', '--import', './scripts/tsx.mjs', 'scripts/build-all.mts', 'qaRuntime'])));
-const uiInputs = JSON.stringify([treeDigest(join(source, 'ui'), { excludeNames: ['node_modules', 'dist', '.vite'] }), fileDigest(join(source, 'pnpm-lock.yaml')), process.version]);
-const uiOutput = join(source, 'dist/control-ui');
-if (owner.uiInputs !== uiInputs || !existsSync(join(uiOutput, 'index.html')) || owner.uiOutput !== treeDigest(uiOutput)) {
-  await run('corepack', ['pnpm', 'ui:build']);
-  save({ uiInputs, uiOutput: treeDigest(uiOutput) });
-}
+console.log('Application UI: ' + await buildApplicationUi(source, owner, save, () =>
+  run('corepack', ['pnpm', 'ui:build'])));
 rmSync(output, { recursive: true, force: true });
 await materializeRuntimeForDev(source, output);
 for (const plugin of pluginFile ? JSON.parse(readFileSync(pluginFile, 'utf8')) : []) {

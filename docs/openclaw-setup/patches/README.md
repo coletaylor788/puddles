@@ -5,11 +5,17 @@ runner applies them in a detached worktree, builds the real runtime, runs the
 cumulative regressions, and rehearses the installed package. It never modifies
 the configured source checkout or patches installed distribution chunks.
 
-The selected stable release is OpenClaw 2026.12.2 at
-`8c9b2cb02e839b61a73c9ed0c605fb02f49f51c7`. It requires Node 24.16.0 or later
+The selected stable release is OpenClaw 2026.12.14 at
+`2b74bd89eaeb454340f892c909d8c50dba9dff15`. It requires Node 24.16.0 or later
 on 24.x, or Node 26.1.0 or later. Earlier runtimes can truncate SQLite text.
 Use the same exact Node binary for packaging, installed rehearsal, and the
 activated gateway. Keep the previous interpreter available for rollback.
+
+The 12.14 audit retains all current patch contracts. CLI sandbox preparation
+now uses the native preparer and its resource stack once. The handoff patch
+keeps effective tool selection, host-only workspace custody, exact invocation
+checks, and the approved Claude child and cron exceptions. Specialist delegation
+keeps the existing role policy and caller restrictions.
 
 ## Before adding or changing a patch
 

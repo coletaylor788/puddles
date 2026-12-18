@@ -1,5 +1,5 @@
 diff --git a/src/gateway/server.talk-consult-session-runtime.test.ts b/src/gateway/server.talk-consult-session-runtime.test.ts
-index 070b02645..24ab166e7 100644
+index 715bb8e82e3..26f22212620 100644
 --- a/src/gateway/server.talk-consult-session-runtime.test.ts
 +++ b/src/gateway/server.talk-consult-session-runtime.test.ts
 @@ -6,6 +6,7 @@ import {
@@ -136,7 +136,7 @@ index 070b02645..24ab166e7 100644
 +  }
 +});
 diff --git a/src/gateway/talk/client-agent-runtime.ts b/src/gateway/talk/client-agent-runtime.ts
-index 35c96bdca..5c932596f 100644
+index 75712854dcf..6d7d99f0940 100644
 --- a/src/gateway/talk/client-agent-runtime.ts
 +++ b/src/gateway/talk/client-agent-runtime.ts
 @@ -6,6 +6,7 @@ import type { SessionEntry } from "../../config/sessions/types.js";

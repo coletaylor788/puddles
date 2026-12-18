@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, s
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error executable module
-import { buildApplicationCore } from '../src/application-build-cache.mjs';
+import { buildApplicationCore, buildApplicationUi } from '../src/application-build-cache.mjs';
 // @ts-expect-error executable module
 import { ownApplicationOutput } from '../src/application-output.mjs';
 // @ts-expect-error executable module
@@ -66,5 +66,38 @@ it('invalidates output cached before native source indexing was required', async
     expect(await buildApplicationCore(source, owner, save, build)).toBe('built');
     expect(await buildApplicationCore(source, owner, save, build)).toBe('reused');
     expect(builds).toBe(1);
+  } finally { rmSync(workspace, { recursive: true, force: true }); }
+});
+
+
+it('rebuilds UI after a Gateway build ID changes while retaining unchanged incremental output', async () => {
+  const { workspace, source, owner, save } = fixture();
+  try {
+    mkdirSync(join(source, 'ui')); mkdirSync(join(source, 'dist'));
+    writeFileSync(join(source, 'ui/main.ts'), 'unchanged UI source');
+    writeFileSync(join(source, 'pnpm-lock.yaml'), 'frozen lock');
+    const metadata = join(source, 'dist/build-info.json');
+    writeFileSync(metadata, JSON.stringify({ buildId: 'gateway-a' }));
+    const output = join(source, 'dist/control-ui');
+    let builds = 0;
+    const build = async () => {
+      builds++; mkdirSync(output, { recursive: true });
+      writeFileSync(join(output, 'index.html'), JSON.parse(readFileSync(metadata, 'utf8')).buildId);
+    };
+    const inspect = async (_source: string, expected: string) => ({
+      kind: readFileSync(join(output, 'index.html'), 'utf8') === expected ? 'ready' : 'stale',
+    });
+    expect(await buildApplicationUi(source, owner, save, build, inspect)).toBe('built');
+    expect(await buildApplicationUi(source, owner, save, build, inspect)).toBe('reused');
+    writeFileSync(metadata, JSON.stringify({ buildId: 'gateway-b' }));
+    expect(await buildApplicationUi(source, owner, save, build, inspect)).toBe('built');
+    expect(readFileSync(join(output, 'index.html'), 'utf8')).toBe('gateway-b');
+    expect(await buildApplicationUi(source, owner, save, build, inspect)).toBe('reused');
+    expect(builds).toBe(2);
+    writeFileSync(metadata, JSON.stringify({ buildId: 'gateway-c' }));
+    await expect(buildApplicationUi(source, owner, save, async () => {}, inspect)).rejects.toThrow(/stale/);
+    for (const kind of ['incomplete', 'missing-index']) {
+      await expect(buildApplicationUi(source, owner, save, build, async () => ({ kind }))).rejects.toThrow(kind);
+    }
   } finally { rmSync(workspace, { recursive: true, force: true }); }
 });

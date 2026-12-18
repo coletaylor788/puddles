@@ -1,8 +1,9 @@
 import { afterAll, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
 import { wrapMcpTool as gmail } from "../../../openclaw-plugins/secure-gmail/src/wrap-tool.js";
 import { wrapMcpTool as calendar } from "../../../openclaw-plugins/secure-apple-calendar/src/wrap-tool.js";
 import { createPlugin, createBridgeRuntime } from "../../../openclaw-plugins/rocket-money/src/plugin.js";
@@ -55,7 +56,19 @@ it.skipIf(process.platform !== "darwin")("returns guarded plugin data through na
     writeFileSync(join(root, name), `#!/bin/sh\nexec ${shell(process.execPath)} ${shell(fixture)} "$@"\n`, { mode: 0o700 });
   }
   vi.stubEnv("APPLE_PIM_HELPER_APP", join(root, "no-live-helper"));
-  const pim = (await import(pathToFileURL(resolve(import.meta.dirname, "../../../node_modules/apple-pim-cli/dist/index.js")).href)).default;
+  // The actual plugin must share the prepared host SDK with QuickJS and Tool
+  // Search. Loading its workspace peer would mix two runtime singleton owners.
+  const pimSource = realpathSync(resolve(import.meta.dirname, "../../../node_modules/apple-pim-cli"));
+  const pimFixture = join(root, "pim-plugin");
+  mkdirSync(join(pimFixture, "node_modules"), { recursive: true });
+  writeFileSync(join(pimFixture, "package.json"), JSON.stringify({ type: "module" }));
+  copyFileSync(join(pimSource, "dist/index.js"), join(pimFixture, "index.js"));
+  symlinkSync(realpathSync(runtime!), join(pimFixture, "node_modules/openclaw"));
+  const pimRequire = createRequire(join(pimSource, "package.json"));
+  for (const name of ["mailparser", "turndown"]) {
+    symlinkSync(dirname(pimRequire.resolve(name + "/package.json")), join(pimFixture, "node_modules", name));
+  }
+  const pim = (await import(pathToFileURL(join(pimFixture, "index.js")).href)).default;
   pim.register({ config: {}, registrationMode: "tool-discovery", on() {}, pluginConfig: { binDir: root }, registerTool(factory: any) { const tool = factory({ workspaceDir: root }); if (tool.name === "apple_pim_reminder") tools.push(tool); } });
   register({ catalogRef, tools });
   const config = { tools: { codeMode: { enabled: true, executor: "quickjs" } }, plugins: { entries: { "code-mode-quickjs": { enabled: true } } } };

@@ -109,17 +109,17 @@ describe("environment configuration", () => {
     }
   });
 
-  it("binds a synthetic FaceTime owner while preserving carrier enablement and Talk behavior", () => {
+  it.each(["ownerHandles", "allowedCallers"])("binds a synthetic FaceTime caller through %s while preserving carrier and Talk behavior", (callersKey) => {
     const config = { plugins: { entries: { facetime: { enabled: true,
-      config: { enabled: true, ownerHandles: ["owner@example.invalid"], realtime: { mode: "talk" } } } } } };
-    const path = "/plugins/entries/facetime/config/ownerHandles/0";
+      config: { enabled: true, [callersKey]: ["owner@example.invalid"], realtime: { mode: "talk" } } } } } };
+    const path = `/plugins/entries/facetime/config/${callersKey}/0`;
     const rules = [{ path, category: "account", reason: "Synthetic caller" }];
     const result = renderEnvironmentConfiguration(config, rules, { [path]: "fixture@example.invalid" });
-    expect(result.plugins.entries.facetime.config.ownerHandles).toEqual(["fixture@example.invalid"]);
+    expect(result.plugins.entries.facetime.config[callersKey]).toEqual(["fixture@example.invalid"]);
     expect(result.plugins.entries.facetime.enabled).toBe(true);
     expect(result.plugins.entries.facetime.config.realtime).toEqual({ mode: "talk" });
     expect(() => assertEnvironmentConfiguration(config, config, rules, { [path]: "fixture@example.invalid" })).toThrow(/parity failed/);
-    for (const invalid of ["enabled", "config/enabled", "config/realtime/mode", "config/ownerHandles"]) {
+    for (const invalid of ["enabled", "config/enabled", "config/realtime/mode", "config/allowedCallers", "config/ownerHandles"]) {
       const path = `/plugins/entries/facetime/${invalid}`;
       expect(() => renderEnvironmentConfiguration(config, [{ path, category: "account", reason: "Invalid override" }], { [path]: "changed" })).toThrow(/Unsupported|Behavior/);
     }

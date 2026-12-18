@@ -1,5 +1,5 @@
 diff --git a/extensions/facetime/openclaw.plugin.json b/extensions/facetime/openclaw.plugin.json
-index d16829709..c965b806d 100644
+index b3eab8aa060..27b64495497 100644
 --- a/extensions/facetime/openclaw.plugin.json
 +++ b/extensions/facetime/openclaw.plugin.json
 @@ -32,6 +32,7 @@
@@ -23,7 +23,7 @@ index d16829709..c965b806d 100644
    },
    "configContracts": {
 diff --git a/extensions/facetime/src/config.ts b/extensions/facetime/src/config.ts
-index e80275c7d..25cba5c61 100644
+index 3c4f82caecc..8ba36f71e4c 100644
 --- a/extensions/facetime/src/config.ts
 +++ b/extensions/facetime/src/config.ts
 @@ -11,7 +11,12 @@ import {
@@ -49,7 +49,7 @@ index e80275c7d..25cba5c61 100644
        instructions: normalizeOptionalString(realtime.instructions) ?? DEFAULT_INSTRUCTIONS,
        providers: resolveProviders(realtime.providers),
 diff --git a/extensions/facetime/src/talk-consult-controller.ts b/extensions/facetime/src/talk-consult-controller.ts
-index 1190b96a1..697d68ff6 100644
+index 09a95b4723a..02d3e136b68 100644
 --- a/extensions/facetime/src/talk-consult-controller.ts
 +++ b/extensions/facetime/src/talk-consult-controller.ts
 @@ -7,6 +7,7 @@ import {
@@ -75,8 +75,8 @@ index 1190b96a1..697d68ff6 100644
 +      sessionKey: params.consultSessionKey,
 +      spawnedBy: params.requesterSessionKey,
 +      senderId: params.senderId,
-+      senderIsOwner: true,
 +      contextMode: "fork",
++      runner: "agent-turn",
 +      messageProvider: AGENT_CONSULT_MESSAGE_PROVIDER,
 +      lane: `facetime:${params.normalizedCallUUID}`,
 +      runIdPrefix: `facetime:${params.normalizedCallUUID}`,
@@ -127,8 +127,8 @@ index 1190b96a1..697d68ff6 100644
 -      sessionKey: params.consultSessionKey,
 -      spawnedBy: params.requesterSessionKey,
 -      senderId: params.senderId,
--      senderIsOwner: true,
 -      contextMode: "fork",
+-      runner: "agent-turn",
 -      messageProvider: AGENT_CONSULT_MESSAGE_PROVIDER,
 -      lane: `facetime:${params.normalizedCallUUID}`,
 -      runIdPrefix: `facetime:${params.normalizedCallUUID}`,
@@ -155,7 +155,7 @@ index 1190b96a1..697d68ff6 100644
 +  return { abortForClose, handleToolCall, runAgentConsult };
  }
 diff --git a/extensions/facetime/src/talk-driver-config.ts b/extensions/facetime/src/talk-driver-config.ts
-index 2d13b5642..eef085a55 100644
+index 500cd6e764e..2a6f92128d3 100644
 --- a/extensions/facetime/src/talk-driver-config.ts
 +++ b/extensions/facetime/src/talk-driver-config.ts
 @@ -46,10 +46,23 @@ export function agentIdFromSessionKey(sessionKey: string, config: OpenClawConfig
@@ -209,7 +209,7 @@ index 2d13b5642..eef085a55 100644
 +  return resolved;
  }
 diff --git a/extensions/facetime/src/talk-driver.ts b/extensions/facetime/src/talk-driver.ts
-index 552e2814f..1c68476ae 100644
+index 552e2814f27..1c68476ae71 100644
 --- a/extensions/facetime/src/talk-driver.ts
 +++ b/extensions/facetime/src/talk-driver.ts
 @@ -417,6 +417,7 @@ export async function startFaceTimeTalkDriver(params: {
@@ -246,7 +246,7 @@ index 552e2814f..1c68476ae 100644
            isOpen: () => !stopped && !mediaSuspended,
            sendAudio(audio, metadata) {
 diff --git a/extensions/facetime/tests/talk-driver.consult.test.ts b/extensions/facetime/tests/talk-driver.consult.test.ts
-index 7faa358c8..0bcf4dc90 100644
+index f64f94329d4..5ecbe6f7825 100644
 --- a/extensions/facetime/tests/talk-driver.consult.test.ts
 +++ b/extensions/facetime/tests/talk-driver.consult.test.ts
 @@ -22,9 +22,128 @@ function consult(itemId: string, callId: string, question: string) {
@@ -291,7 +291,7 @@ index 7faa358c8..0bcf4dc90 100644
 +          sessionKey: "agent:main:facetime:call-1",
 +          spawnedBy: "agent:main:main",
 +          senderId: "caller@example.com",
-+          senderIsOwner: true,
++          runner: "agent-turn",
 +          contextMode: "fork",
 +          toolsAllow: [],
 +          transcript: expect.arrayContaining([
