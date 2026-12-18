@@ -5,11 +5,35 @@ import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { capturePredecessorProcessIdentity } from "../src/predecessor-process-groups.mjs";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 describe("installed local service stop entrypoint", () => {
+  it("omits an exited descendant group only after a fresh snapshot proves it empty", () => {
+    const root = { pid: 40, parentPid: 1, processGroupId: 40 };
+    const descendant = { pid: 50, parentPid: 40, processGroupId: 50 };
+    let snapshots = 0;
+    const captured = capturePredecessorProcessIdentity(40, {
+      startTimeOf: (pid: number) => pid === 40 ? 100 : null,
+      processRows: () => ++snapshots === 1 ? [root, descendant] : [root],
+    });
+    expect(snapshots).toBe(2);
+    expect(captured.processGroups).toEqual([{ pid: 40, startTime: 100 }]);
+  });
+
+  it("refuses an unidentified group while any member survives its leader", () => {
+    const root = { pid: 40, parentPid: 1, processGroupId: 40 };
+    const descendant = { pid: 50, parentPid: 40, processGroupId: 50 };
+    let snapshots = 0;
+    expect(() => capturePredecessorProcessIdentity(40, {
+      startTimeOf: (pid: number) => pid === 40 ? 100 : null,
+      processRows: () => ++snapshots === 1 ? [root, descendant]
+        : [root, { pid: 51, parentPid: 1, processGroupId: 50 }],
+    })).toThrow("Cannot establish gateway process group identity");
+    expect(snapshots).toBe(2);
+  });
   function fixture({ identityHelper = true, joinHelper = true } = {}) {
     const runtime = mkdtempSync(join(tmpdir(), "installed-service-stop-"));
     roots.push(runtime);
@@ -68,6 +92,14 @@ describe("installed local service stop entrypoint", () => {
           const stat = readFileSync(`/proc/${child.pid}/stat`, "utf8");
           expect(owner.startTime).toBe(Number(stat.slice(stat.lastIndexOf(")") + 1).trimStart().split(/\s+/)[19]));
         }
+        const reused = f.run("join", f.runtime, f.runtime, JSON.stringify({
+          ...owner, startTime: owner.startTime + 1,
+          processGroups: owner.processGroups.map((group: { pid: number; startTime: number }) =>
+            ({ ...group, startTime: group.startTime + 1 })),
+        }));
+        expect(reused.status).not.toBe(0);
+        expect(reused.stderr).toContain("Predecessor gateway process group identity changed");
+        expect(() => process.kill(child.pid!, 0)).not.toThrow();
         child.kill("SIGTERM");
         await once(child, "exit");
         const joined = f.run("join", f.runtime, f.runtime, captured.stdout);

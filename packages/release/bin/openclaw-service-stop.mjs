@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { capturePredecessorProcessIdentity } from "../src/predecessor-process-groups.mjs";
 
 const PREDECESSOR_IDENTITY_SCHEMA = "puddles.openclaw-predecessor-process-groups/v1";
 
@@ -60,31 +61,9 @@ function processRows() {
 }
 
 function capturePredecessorIdentity(pid) {
-  const startTime = predecessorProcessStartTime(pid);
-  if (startTime === null) throw new Error("Cannot establish gateway process identity");
-  const rows = processRows();
-  const descendants = new Set([pid]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const row of rows) {
-      if (descendants.has(row.parentPid) && !descendants.has(row.pid)) {
-        descendants.add(row.pid);
-        changed = true;
-      }
-    }
-  }
-  const processGroups = [...new Set(rows
-    .filter((row) => descendants.has(row.pid) && descendants.has(row.processGroupId))
-    .map((row) => row.processGroupId))]
-    .sort((left, right) => left - right)
-    .map((groupPid) => {
-      const groupStartTime = predecessorProcessStartTime(groupPid);
-      if (groupStartTime === null) throw new Error("Cannot establish gateway process group identity");
-      return { pid: groupPid, startTime: groupStartTime };
-    });
-  if (processGroups.length === 0) throw new Error("Cannot establish gateway process group ownership");
-  return { schema: PREDECESSOR_IDENTITY_SCHEMA, pid, startTime, processGroups };
+  return capturePredecessorProcessIdentity(pid, {
+    startTimeOf: predecessorProcessStartTime, processRows,
+  });
 }
 
 function validatePredecessorIdentity(owner) {
