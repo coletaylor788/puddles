@@ -1,5 +1,5 @@
 diff --git a/src/commands/doctor/legacy-config-repair.ts b/src/commands/doctor/legacy-config-repair.ts
-index cef5b365d1d..c84ee5c4c98 100644
+index cef5b365d1d..4a241562b5c 100644
 --- a/src/commands/doctor/legacy-config-repair.ts
 +++ b/src/commands/doctor/legacy-config-repair.ts
 @@ -1,8 +1,20 @@
@@ -35,7 +35,7 @@ index cef5b365d1d..c84ee5c4c98 100644
  import { migrateLegacyConfig } from "./shared/legacy-config-migrate.js";
  
  type ConfigSnapshot = Awaited<ReturnType<typeof readConfigFileSnapshot>>;
-@@ -26,6 +40,132 @@ export const planLegacyConfigForUpdateChannel = (planWithSynchronousDoctorContra
+@@ -26,6 +40,138 @@ export const planLegacyConfigForUpdateChannel = (planWithSynchronousDoctorContra
    ValidateConfigWithPluginsParams["semanticValidation"],
    LegacyConfigUpdatePlan | undefined
  >).bind(undefined, planLegacyConfigWithPluginContracts);
@@ -123,15 +123,21 @@ index cef5b365d1d..c84ee5c4c98 100644
 +  ) {
 +    throw new Error("Legacy config migration crosses authored include ownership");
 +  }
-+  return {
-+    sourceConfig: nextConfig,
-+    // The native writer first materializes migrations against the predecessor,
-+    // then stamps the final persisted output without a predecessor.
-+    expectedConfig: stampConfigWriteMetadata(
-+      stampConfigWriteMetadata(nextConfig, undefined, configSnapshot.sourceConfig),
-+    ),
-+    changes: migrated.changes,
-+  };
++  // The native writer first materializes migrations against the predecessor,
++  // then stamps the final persisted output without a predecessor.
++  const expectedConfig = stampConfigWriteMetadata(
++    stampConfigWriteMetadata(nextConfig, undefined, configSnapshot.sourceConfig),
++  );
++  // Native writes preserve an unstamped implicit-primary era with undefined,
++  // which JSON serialization omits. The persisted preview must preserve absence.
++  if (
++    expectedConfig.meta &&
++    Object.hasOwn(expectedConfig.meta, "lastTouchedVersion") &&
++    expectedConfig.meta.lastTouchedVersion === undefined
++  ) {
++    delete expectedConfig.meta.lastTouchedVersion;
++  }
++  return { sourceConfig: nextConfig, expectedConfig, changes: migrated.changes };
 +}
 +
 +export async function repairLegacyConfigForStoppedState(params: {
@@ -170,10 +176,10 @@ index cef5b365d1d..c84ee5c4c98 100644
    snapshot: ConfigSnapshot;
 diff --git a/src/commands/doctor/stopped-config-repair.test.ts b/src/commands/doctor/stopped-config-repair.test.ts
 new file mode 100644
-index 00000000000..fc379ea4d17
+index 00000000000..04488d528c9
 --- /dev/null
 +++ b/src/commands/doctor/stopped-config-repair.test.ts
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,192 @@
 +import fs from "node:fs/promises";
 +import { describe, expect, it } from "vitest";
 +import { readConfigFileSnapshotForWrite } from "../../plugin-sdk/config-mutation.js";
@@ -214,6 +220,9 @@ index 00000000000..fc379ea4d17
 +      });
 +      const preview = previewLegacyConfigRepair(snapshot);
 +      expect(preview).not.toBeNull();
++      expect(preview?.expectedConfig).toStrictEqual(
++        JSON.parse(JSON.stringify(preview?.expectedConfig)),
++      );
 +      expect(preview?.expectedConfig).not.toHaveProperty("cron.store");
 +      expect(preview?.expectedConfig).not.toHaveProperty("memory.backend");
 +      expect(preview?.expectedConfig).not.toHaveProperty("meta.lastTouchedAt");
@@ -221,6 +230,9 @@ index 00000000000..fc379ea4d17
 +      expect(preview?.expectedConfig).toHaveProperty("plugins.entries.canvas.config.host.root");
 +
 +      const fullPreview = previewLegacyConfigRepair(snapshot, { pluginContracts: true });
++      expect(fullPreview?.expectedConfig).toStrictEqual(
++        JSON.parse(JSON.stringify(fullPreview?.expectedConfig)),
++      );
 +      expect(fullPreview?.expectedConfig).not.toHaveProperty(
 +        "plugins.entries.active-memory.config.qmd",
 +      );
@@ -241,7 +253,7 @@ index 00000000000..fc379ea4d17
 +      });
 +      expect(result.repaired).toBe(true);
 +      expect(result.snapshot.valid).toBe(true);
-+      expect(result.snapshot.sourceConfig).toEqual(fullPreview?.expectedConfig);
++      expect(result.snapshot.sourceConfig).toStrictEqual(fullPreview?.expectedConfig);
 +    });
 +  });
 +
@@ -316,7 +328,7 @@ index 00000000000..fc379ea4d17
 +          configWriteOptions: { skipRuntimeSnapshotRefresh: true, skipOutputLogs: true },
 +        });
 +        expect(result.snapshot.valid).toBe(true);
-+        expect(result.snapshot.sourceConfig).toEqual(fullPreview?.expectedConfig);
++        expect(result.snapshot.sourceConfig).toStrictEqual(fullPreview?.expectedConfig);
 +        if (scenario === "fixed-store-workspace") {
 +          expect(result.snapshot.sourceConfig.agents?.defaults?.sessionStore?.agentId).toBe(owner);
 +          expect(result.snapshot.sourceConfig.agents?.entries?.[owner]?.workspace).toBe(
