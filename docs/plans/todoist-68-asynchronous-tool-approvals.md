@@ -4,6 +4,10 @@
 **Issue:** [#68](https://github.com/coletaylor788/puddles/issues/68)
 **Last updated:** 2026-10-08
 
+The 2026-12-18 [owner-approved content change](gmail-owner-approved-content.md)
+supersedes this plan's mandatory outbound content checks. The original delivery
+record below describes the earlier behavior.
+
 ## Human section
 
 ### Design

@@ -212,19 +212,22 @@ Guards run inside tools at the relevant boundary:
   content destined to a recipient must be addressed to a known contact, except
   for the explicitly approved email flow below.
 
-**Approved design exception, not yet implemented:** the
-[guarded Gmail send proposal](../plans/todoist-68-asynchronous-tool-approvals.md)
-uses the authenticated owner's single-use approval of the exact To, Cc, and Bcc
-addresses instead of contact or domain trust checks. The owner requested this
-exception on 2026-10-07. Unknown recipients are allowed only through that
-reviewed send flow. Address validation, complete recipient display, frozen
-inputs, and mandatory secrets/sensitive-content checks still apply. Approval
-cannot override a content block. Other tools retain their recipient checks.
+**Owner-approved Gmail exception:** the
+[native Gmail send flow](../plans/todoist-68-asynchronous-tool-approvals.md)
+uses the authenticated owner's single-use approval of the frozen email instead
+of contact, domain, or outbound content checks. The owner approved removing
+Gmail's egress classifier on 2026-12-18, including for secrets and sensitive
+personal information. Address validation, complete recipient and subject display,
+frozen inputs, and owner-only approval remain mandatory. The body uses the native
+bounded preview; full-body expansion is unavailable through the pre-call hook.
+See the [change plan](../plans/gmail-owner-approved-content.md).
+Other tools retain their existing egress checks. Gmail reads retain ingress checks.
 
 The owner's authenticated [Liftosaur connection](../plans/liftosaur-mcp.md) uses the native host MCP client for all approved account reads and writes, including friend operations. The owner classifies its incoming and outgoing content as personal and explicitly approved direct calls without a content-checking adapter or local Contacts mapping. Only the personal assistant receives the tool grants.
 
-Outside that approved Liftosaur scope, outbound guards apply at every label. Passing a guard does not change content
-labels or replace action authorization, turn permissions, or human approval.
+Outside the approved Gmail send and Liftosaur scopes, outbound guards apply at every
+label. Passing a guard does not change content labels or replace action
+authorization, turn permissions, or human approval.
 
 ### Resource access
 

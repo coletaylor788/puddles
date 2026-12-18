@@ -1,6 +1,5 @@
 import type { AnyAgentTool } from "openclaw/plugin-sdk/core";
-import type { EgressHook } from "mcp-hooks";
-import type { McpCaller, AuditLogger } from "./wrap-tool.js";
+import type { McpCaller } from "./wrap-tool.js";
 import { extractText } from "./wrap-tool.js";
 
 export const SEND_NAME = "send_email";
@@ -45,7 +44,7 @@ export function validateEmail(value: unknown): Record<string, unknown> {
   return args;
 }
 
-/** Display only. Gmail validation and content classification happen after approval. */
+/** Display only. Gmail validation happens after approval. */
 export function approvalSummary(args: Record<string, unknown>): string {
   const display = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
@@ -76,25 +75,16 @@ function result(status: string, message: string, receipt: Record<string, string>
 }
 
 export function createSendTool(options: {
-  guard: EgressHook;
   bridge: McpCaller;
-  audit?: AuditLogger;
 }): AnyAgentTool {
   return {
     name: SEND_NAME,
     label: "Send email",
-    description: "Send a new plain-text email after native owner approval and content checks. Never automatically retry an unknown send outcome.",
+    description: "Send a new plain-text email after native owner approval. Never automatically retry an unknown send outcome.",
     parameters: SEND_SCHEMA as never,
     async execute(_id, input, signal) {
       let args: Record<string, unknown>;
       try { args = validateEmail(input); } catch { return result("blocked", "Invalid email input. No email sent."); }
-      if (signal?.aborted) return result("cancelled", "No email sent.");
-      const content = JSON.stringify(args);
-      try {
-        const verdict = await options.guard.check(SEND_NAME, content, args);
-        options.audit?.({ timestamp: new Date().toISOString(), toolName: SEND_NAME, hookName: "ContentEgressGuard", action: verdict.action === "allow" ? "allow" : "block", contentLen: content.length });
-        if (verdict.action !== "allow") return result("blocked", "Content guard blocked the email. No email sent.");
-      } catch { return result("blocked", "Content guard unavailable. No email sent."); }
       if (signal?.aborted) return result("cancelled", "No email sent.");
       // No retry here: a bridge failure can occur after Gmail accepted the message.
       try {

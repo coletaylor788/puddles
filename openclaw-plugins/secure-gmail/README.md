@@ -44,9 +44,10 @@ requester identity. Reader and unattended calls cannot request a send.
 
 The native pre-call hook displays "From: connected Gmail account", To/Cc/Bcc, subject, and a bounded body
 preview. OpenClaw owns the argument snapshot, allow-once decision, and wait of up
-to ten minutes. After approval, the tool validates the email and runs the shared
-secrets/sensitive-content guard before sending. Unknown recipients need no
-contact lookup. A guard block or outage prevents dispatch even after approval.
+to ten minutes. After approval, the tool validates the email and sends the approved arguments.
+The owner is responsible for reviewing the content, including secrets and
+sensitive personal information. Sending does not run an egress classifier or
+require a contact lookup. Ingress checks still protect returned email content.
 
 Configure OpenClaw's `approvals.plugin` forwarding with `enabled: true`,
 `mode: "targets"`, and an explicit owner route. For iMessage, use the native

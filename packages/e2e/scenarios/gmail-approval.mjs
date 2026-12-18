@@ -76,7 +76,7 @@ if (process.argv[3] !== "--child") {
   try {
     const original = args(); const running = tool.execute("allow", original);
     const approval = await pending();
-    assert.equal(count(), 0); assert.equal(existsSync(classification), false, "guard must run after approval");
+    assert.equal(count(), 0); assert.equal(existsSync(classification), false, "sending must not classify content");
     assert.ok(approval.request.description.includes("hidden@example.net"));
     original.to[0] = "mutated@example.net";
     assert.equal(broker.resolve(approval.id, "allow-always"), false);
@@ -88,16 +88,19 @@ if (process.argv[3] !== "--child") {
 
     const denied = tool.execute("deny", args()); const denial = await pending();
     broker.resolve(denial.id, "deny"); await denied.catch(() => {}); assert.equal(count(), 1);
-    const blocked = tool.execute("blocked", { ...args(), body_text: "BLOCK_ME" });
+    const sensitive = { ...args(), body_text: "My treatment plan is fixture medication 10 mg daily. BLOCK_ME" };
+    const approvedSensitive = tool.execute("sensitive", sensitive);
     broker.resolve((await pending()).id, "allow-once");
-    assert.equal((await blocked).details.status, "blocked"); assert.equal(count(), 1);
+    assert.equal((await approvedSensitive).details.status, "sent"); assert.equal(count(), 2);
+    assert.deepEqual(JSON.parse(readFileSync(record, "utf8").trim().split("\n")[1]).arguments, sensitive);
+    assert.equal(existsSync(classification), false, "approved sends must not call the classifier");
     const abort = new AbortController();
     const cancelled = tool.execute("cancel", args(), abort.signal).catch(() => {});
     const cancelledId = (await pending()).id; abort.abort(); await cancelled;
-    assert.equal(broker.resolve(cancelledId, "allow-once"), false); assert.equal(count(), 1);
+    assert.equal(broker.resolve(cancelledId, "allow-once"), false); assert.equal(count(), 2);
     const stopped = tool.execute("stop", args()).catch(() => {});
     const stoppedId = (await pending()).id; broker.stop(new Error("Fixture runtime stopped")); await stopped;
-    assert.equal(broker.resolve(stoppedId, "allow-once"), false); assert.equal(count(), 1);
-    console.log(JSON.stringify({ status: "passed", recordedSends: count(), externalWrites: 0, checks: ["native-wrapper", "approval-before-guard", "native-snapshot", "summary-matches-snapshot-after-earlier-hook", "later-hook-rewrite-blocked", "allow-once", "deny", "content-block", "abort", "runtime-stop", "stdio-bridge", "schema-parity"] }));
+    assert.equal(broker.resolve(stoppedId, "allow-once"), false); assert.equal(count(), 2);
+    console.log(JSON.stringify({ status: "passed", recordedSends: count(), externalWrites: 0, checks: ["native-wrapper", "approval-before-dispatch", "native-snapshot", "summary-matches-snapshot-after-earlier-hook", "later-hook-rewrite-blocked", "allow-once", "deny", "approved-sensitive-content-without-classification", "abort", "runtime-stop", "stdio-bridge", "schema-parity"] }));
   } finally { broker.stop(); setBroker(null); setMode(false); reset(); await close(); }
 }
