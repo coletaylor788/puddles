@@ -1,6 +1,6 @@
 # Owner-approved Gmail content
 
-**Status:** Focused validation and review passed; release preparation
+**Status:** Focused validation passed; native application build and DEV preparation
 **Issue:** [#429](https://github.com/coletaylor788/puddles/issues/429)
 **Last updated:** 2026-12-18
 
@@ -79,7 +79,10 @@ runtime, schema parity, invalid input and unknown-result coverage.
 All 92 focused plugin tests, TypeScript lint and plugin build pass. The retained
 independent reviewer cleared the complete behavior diff after an unrelated
 Liftosaur architecture paragraph was restored. The native wrapper regression passes with two recorded sends and no classifier
-calls. Full CI qualification is pending. Automated delivery uses recordings.
+calls. The regression selects the packaged plugin from `OPENCLAW_CANDIDATE_DIR`
+while native exports come from the separate prepared source. The legacy native
+pipeline keeps its existing built-plugin path when no artifact is supplied. The installed CI entrypoint built the complete native application successfully.
+Full CI qualification is pending. Automated delivery uses recordings.
 No production email is sent as validation.
 
 ### Rollout and rollback

@@ -45,7 +45,12 @@ if (process.argv[3] !== "--child") {
     async classify(content) { appendFileSync(${JSON.stringify(classification)},'checked\\n');
       return JSON.stringify({detected:content.includes('BLOCK_ME'),evidence:''}); }
   }`);
-  const { default: plugin } = await import(pathToFileURL(join(runtime, "plugins/secure-gmail/plugin.js")));
+  // Full application qualification supplies source and packaged output separately.
+  // The legacy native pipeline has no application artifact and uses the built plugin.
+  const pluginPath = process.env.OPENCLAW_CANDIDATE_DIR
+    ? join(resolve(process.env.OPENCLAW_CANDIDATE_DIR), "plugins/secure-gmail/plugin.js")
+    : join(repo, "openclaw-plugins/secure-gmail/dist/plugin.js");
+  const { default: plugin } = await import(pathToFileURL(pluginPath));
   let send, close;
   const hooks = [];
   plugin.register({
