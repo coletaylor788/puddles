@@ -45,7 +45,7 @@ if (process.argv[3] !== "--child") {
     async classify(content) { appendFileSync(${JSON.stringify(classification)},'checked\\n');
       return JSON.stringify({detected:content.includes('BLOCK_ME'),evidence:''}); }
   }`);
-  const { default: plugin } = await import(pathToFileURL(join(repo, "openclaw-plugins/secure-gmail/dist/plugin.js")));
+  const { default: plugin } = await import(pathToFileURL(join(runtime, "plugins/secure-gmail/plugin.js")));
   let send, close;
   const hooks = [];
   plugin.register({
