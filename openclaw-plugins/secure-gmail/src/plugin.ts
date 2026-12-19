@@ -5,7 +5,6 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import {
-  ContentEgressGuard,
   InjectionGuard,
   SecretRedactor,
   loadLLMProvider,
@@ -391,7 +390,7 @@ const secureGmailPlugin = {
         }
       });
       api.registerTool((ctx: PluginToolContext) => ctx.agentId === "main"
-        ? createSendTool({ guard: new ContentEgressGuard(llm), bridge: lazyCaller, audit })
+        ? createSendTool({ bridge: lazyCaller })
         : null, { names: [SEND_NAME], optional: true });
     }
 

@@ -1,24 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { approvalSummary, createSendTool, validateEmail } from "../src/send-email.js";
-import { ContentEgressGuard } from "mcp-hooks";
 import { wrapMcpTool } from "../src/wrap-tool.js";
 
 const email = { to: ["new@example.net"], cc: ["copy@example.net"], bcc: ["hidden@example.net"], subject: "Café", body_text: "Hello 世界" };
 const receipt = { content: [{ type: "text", text: '{"status":"sent","id":"abc","threadId":"def"}' }] };
-const setup = (guard = { check: vi.fn(async () => ({ action: "allow" as const })) }) => {
+const setup = () => {
   const bridge = { callTool: vi.fn(async () => receipt) };
-  const tool = createSendTool({ guard, bridge });
-  return { tool, bridge, guard };
+  const tool = createSendTool({ bridge });
+  return { tool, bridge };
 };
 afterEach(() => vi.restoreAllMocks());
 
 describe("approved Gmail execution", () => {
-  it("checks all fields then sends the exact arguments once without contact lookup", async () => {
-    const { tool, bridge, guard } = setup();
+  it("sends the exact approved arguments once without contact lookup", async () => {
+    const { tool, bridge } = setup();
     const output = await tool.execute("call", email);
     expect(output.details).toMatchObject({ status: "sent", id: "abc" });
     expect(output.details).toHaveProperty("content", output.content);
-    expect(guard.check).toHaveBeenCalledWith("send_email", JSON.stringify(email), email);
     expect(bridge.callTool).toHaveBeenCalledExactlyOnceWith("send_email", email, undefined);
   });
   it.each([
@@ -28,28 +26,25 @@ describe("approved Gmail execution", () => {
     { ...email, raw: "MIME" }, { ...email, approved: true },
     { ...email, from: "alias@example.net" },
     { ...email, body_text: "界".repeat(40000) }, { ...email, bcc: "x@example.com" },
-  ])("rejects invalid input before classification or sending", async (args) => {
-    const { tool, bridge, guard } = setup();
+  ])("rejects invalid input before sending", async (args) => {
+    const { tool, bridge } = setup();
     expect((await tool.execute("call", args)).details).toMatchObject({ status: "blocked" });
-    expect(guard.check).not.toHaveBeenCalled();
     expect(bridge.callTool).not.toHaveBeenCalled();
   });
-  it.each(["secret", "sensitive", "outage", "malformed"])("blocks %s after approval without exposing evidence", async (mode) => {
-    const guard = new ContentEgressGuard({ classify: async (_content, _prompt, opts) => {
-      if (mode === "outage") throw new Error("PRIVATE_EMAIL_ECHO");
-      if (mode === "malformed") return '{}';
-      return JSON.stringify({ detected: opts?.label?.endsWith(mode === "secret" ? ".secrets" : ".sensitive"), evidence: "PRIVATE_EMAIL_ECHO" });
-    } });
-    const bridge = { callTool: vi.fn(async () => receipt) };
-    const output = await createSendTool({ guard, bridge }).execute("call", email);
-    expect(output.details).toMatchObject({ status: "blocked" });
-    expect(output.details).toHaveProperty("content", output.content);
-    expect(JSON.stringify(output)).not.toContain("PRIVATE_EMAIL_ECHO");
-    expect(bridge.callTool).not.toHaveBeenCalled();
+  it.each([
+    "My treatment plan is fixture medication 10 mg daily.",
+    "My account balance is $1234 and annual income is $56789.",
+    "The test-only password is fixture-password-123.",
+  ])("sends owner-approved content without classification: %s", async (body_text) => {
+    const { tool, bridge } = setup();
+    const args = { ...email, body_text };
+    expect((await tool.execute("call", args)).details).toMatchObject({ status: "sent" });
+    expect(bridge.callTool).toHaveBeenCalledExactlyOnceWith("send_email", args, undefined);
   });
-  it("does not send if cancelled during the content check", async () => {
+  it("does not send if already cancelled", async () => {
     const abort = new AbortController();
-    const { tool, bridge } = setup({ check: vi.fn(async () => { abort.abort(); return { action: "allow" as const }; }) });
+    abort.abort();
+    const { tool, bridge } = setup();
     expect((await tool.execute("call", email, abort.signal)).details).toMatchObject({ status: "cancelled" });
     expect(bridge.callTool).not.toHaveBeenCalled();
   });
