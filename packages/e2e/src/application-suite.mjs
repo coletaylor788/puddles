@@ -131,8 +131,25 @@ export async function applicationSuite({ source, artifact, extensionPath, focus,
     const start = Date.now();
     try {
       const selectedEnv = options.env ?? testEnv;
-      const commandEnv = args[0] === 'scripts/run-vitest.mjs'
-        ? { ...selectedEnv, OPENCLAW_VITEST_FS_MODULE_CACHE_PATH: args[1] === 'list' ? join(scratch, 'vitest-discovery-cache') : '' }
+      const nativeVitest = args[0] === 'scripts/run-vitest.mjs';
+      let nativeTemporary = {};
+      if (nativeVitest && process.platform === 'darwin') {
+        const roots = [...new Set([selectedEnv.TMPDIR || selectedEnv.TMP || selectedEnv.TEMP,
+          fixtureEnv.TMPDIR || fixtureEnv.TMP || fixtureEnv.TEMP].filter(root => typeof root === 'string' && root))];
+        for (const candidate of roots) {
+          const root = realpathSync(candidate);
+          // Upstream otherwise falls back to /tmp to reserve Unix socket space.
+          if (Buffer.byteLength(join(root, 'oc-vt-XXXXXX')) <= 58) {
+            nativeTemporary = { TMPDIR: root, TMP: root, TEMP: root };
+            break;
+          }
+        }
+        if (roots.length && !nativeTemporary.TMPDIR) {
+          throw new Error('Native Vitest requires a short temporary directory');
+        }
+      }
+      const commandEnv = nativeVitest
+        ? { ...selectedEnv, ...nativeTemporary, OPENCLAW_VITEST_FS_MODULE_CACHE_PATH: args[1] === 'list' ? join(scratch, 'vitest-discovery-cache') : '' }
         : selectedEnv;
       return await execute(command, args, { cwd: repository, timeoutMs: 30 * 60_000, ...options, env: commandEnv });
     }
