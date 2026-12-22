@@ -21,6 +21,7 @@ PATCHES=(
   subagent-cross-agent-spawn-fix
   skill-workshop-sandbox-fix
   facetime-live-consult
+  facetime-capture-app
   talk-command-failure-delivery
   talk-gateway-binding
 )
