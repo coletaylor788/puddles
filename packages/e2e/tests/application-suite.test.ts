@@ -377,3 +377,31 @@ for (const key of ['TMP', 'TEMP']) it.runIf(process.platform === 'darwin')(`nati
   expect(calls).toHaveLength(1);
   expect(calls[0]).toMatchObject({TMPDIR:selected,TMP:selected,TEMP:selected});
 });
+
+it('retains actionable output from both failed lanes after their independent cleanup', async () => {
+  const manifest = JSON.parse(readFileSync(join(repository, 'packages/e2e/openclaw-patch-suite.json'), 'utf8'));
+  const root = source(['dist/ready', 'openclaw.mjs', ...new Set<string>([...manifest.tests, ...manifest.patches.flatMap((patch: { tests: string[] }) => patch.tests)])]);
+  const joined: string[] = [];
+  const operation = applicationSuite({ source: root, artifact: root }, async (command: string, args: string[], options: { capture: boolean; captureErrorOutput: boolean }) => {
+    expect(options.capture).toBe(true);
+    expect(options.captureErrorOutput).toBe(true);
+    const lane = command === 'corepack' && args.join(' ') === 'pnpm lint' ? 'source'
+      : args.some(arg => arg.endsWith('/bin/test-application.mjs')) ? 'installed' : undefined;
+    if (!lane) return args.filter(arg => /\.test\.tsx?$/.test(arg)).join('\n');
+    const error = new Error('process exited with status 1');
+    Object.defineProperty(error, 'capturedOutput', { value: {
+      stdout: '🧪noise'.repeat(1000) + `\n${lane} failed case: exact-regression`,
+      stderr: '🧪stderr'.repeat(1000) + `\nAssertionError: ${lane} failure details`, exitCode: 1, signal: null,
+    } });
+    await Promise.resolve(); joined.push(lane); throw error;
+  }, preparedPython);
+  const error = await operation.catch((error: AggregateError) => error);
+  expect(joined.sort()).toEqual(['installed', 'source']);
+  expect(error.message).toContain('source failed case: exact-regression');
+  expect(error.message).toContain('installed failed case: exact-regression');
+  expect(error.message).toContain('AssertionError: source failure details');
+  expect(error.message).toContain('AssertionError: installed failure details');
+  expect(Buffer.byteLength(error.message)).toBeLessThan(8192);
+  expect(error.message).not.toContain('�');
+  expect(error.errors[0].cause.cause).toHaveProperty('capturedOutput');
+});
