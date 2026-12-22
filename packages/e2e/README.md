@@ -101,6 +101,14 @@ child closure, including interrupted-run reconciliation. There is no unmanaged
 temporary-directory fallback. The immutable artifact and shared Python environment
 are never install destinations.
 
+On macOS, native Vitest keeps an already short selected temporary root, using
+`TMPDIR`, `TMP`, then `TEMP` in upstream order. If the Python scratch path is too
+long, it uses the inherited host root from the CI bindings.
+The canonical root plus `oc-vt-XXXXXX` must fit within 58 bytes so upstream can
+reserve space for Unix sockets. If neither root fits, the check fails before
+upstream falls back to system `/tmp`. Vitest owns its unique child directories
+and their cleanup. Python and other checks keep the operation's original scratch.
+
 A companion supplies `E2E_APPLICATION_EXTENSION=/absolute/companion/scripts/application-suite.mjs`.
 It declares additional application targets and checks. A companion check may declare
 `timeoutMs` from 1 millisecond through six hours when its sequential phases need
