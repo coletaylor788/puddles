@@ -2,7 +2,7 @@
 
 OpenClaw 2026.12.14 starts the Homebrew capture helper directly. With
 `plugins.entries.facetime.config.captureApp` enabled, the FaceTime extension
-uses the client in the signed, per-user capture app. The same selection serves
+uses the client in the signed capture app packaged with that runtime. The same selection serves
 audio preflight and admitted calls. A missing client fails setup. The default
 configuration keeps the Homebrew helper.
 
