@@ -154,11 +154,12 @@ class CheckboxTests(unittest.TestCase):
     def test_checked_box_is_not_unchecked(self):
         page = self.fixture(completes=False)
         frame = page.frames[1]
-        frame.get_by_role("checkbox").check()
-        page.wait_for_function("checkboxClicks === 1", timeout=5000)
+        checkbox = frame.get_by_role("checkbox")
+        checkbox.evaluate("el => { el.checked = true; }")
+        self.assertTrue(checkbox.is_checked())
         self.assertFalse(LoginVerification()(page, time.monotonic() + 2))
-        self.assertTrue(frame.get_by_role("checkbox").is_checked())
-        self.assertEqual(page.evaluate("checkboxClicks"), 1)
+        self.assertTrue(checkbox.is_checked())
+        self.assertEqual(page.evaluate("checkboxClicks"), 0)
 
     def test_disappearing_checkbox_keeps_remaining_timeout(self):
         page = self.fixture()

@@ -300,3 +300,108 @@ it('focused selection rejects empty, unknown or escaping tests and propagates fa
   writeFileSync(extension, `export default { focusedChecks() { return [{command: process.execPath, args: ['selected'], cwd: ${JSON.stringify(root)}}]; } };`);
   await expect(applicationSuite({source:root, artifact:root, extensionPath:extension, focus:{kind:'source', files:['selected']}}, async () => { throw Error('selected failed'); }, preparedPython)).rejects.toThrow('selected failed');
 });
+
+
+it.runIf(process.platform === 'darwin')('native Vitest keeps the inherited short temp root while other commands keep owned Python scratch', async () => {
+  const root = source(['dist/ready', 'openclaw.mjs']);
+  const inherited = realpathSync('/tmp');
+  const pythonTemporary = join(root, 'python-owned-temporary');
+  mkdirSync(pythonTemporary);
+  const extensionPath = join(root, 'focused-native-temp.mjs');
+  writeFileSync(extensionPath, `export default { focusedChecks() { return [
+    {command: process.execPath, args: ['scripts/run-vitest.mjs', 'run'], cwd: ${JSON.stringify(root)}},
+    {command: process.execPath, args: ['other-command'], cwd: ${JSON.stringify(root)}}
+  ]; } };`);
+  const calls: any[] = [];
+  await applicationSuite({source:root, artifact:root, extensionPath, focus:{kind:'source', files:['selected']},
+    env:{TMPDIR: inherited, HOST_FIXTURE:'kept'}}, async (_command: string, args: string[], options: any) => {
+      calls.push({args, env:options.env}); return '';
+    }, async ({env}: {env:Record<string,string>}) => ({env:{...env, TMPDIR:pythonTemporary,
+      TMP:pythonTemporary, TEMP:pythonTemporary, XDG_CACHE_HOME:join(root,'python-cache')}}));
+  expect(calls).toHaveLength(2);
+  expect(calls[0].env).toMatchObject({TMPDIR:inherited, TMP:inherited, TEMP:inherited, HOST_FIXTURE:'kept',
+    XDG_CACHE_HOME:join(root,'python-cache')});
+  expect(calls[1].env).toMatchObject({TMPDIR:pythonTemporary, TMP:pythonTemporary, TEMP:pythonTemporary});
+});
+
+it.runIf(process.platform === 'darwin')('native Vitest rejects a long inherited root before upstream can escape to system tmp', async () => {
+  const root = source(['dist/ready', 'openclaw.mjs']);
+  const inherited = join(root, 'long-temporary-directory-name-'.repeat(4));
+  mkdirSync(inherited);
+  const extensionPath = join(root, 'focused-long-temp.mjs');
+  writeFileSync(extensionPath, `export default { focusedChecks() { return [
+    {command: process.execPath, args: ['scripts/run-vitest.mjs', 'run'], cwd: ${JSON.stringify(root)}}
+  ]; } };`);
+  const calls: string[][] = [];
+  await expect(applicationSuite({source:root, artifact:root, extensionPath,
+    focus:{kind:'source', files:['selected']}, env:{TMPDIR:inherited}},
+    async (_command: string, args: string[]) => {calls.push(args); return '';}, preparedPython))
+    .rejects.toThrow('short temporary directory');
+  expect(calls).toEqual([]);
+});
+
+
+it.runIf(process.platform === 'darwin')('native Vitest preserves an already short selected temp root', async () => {
+  const root = source(['dist/ready', 'openclaw.mjs']);
+  const inherited = join(root, 'long-inherited-temporary-'.repeat(4));
+  mkdirSync(inherited);
+  const selected = realpathSync('/tmp');
+  const extensionPath = join(root, 'selected-native-temp.mjs');
+  writeFileSync(extensionPath, `export default { focusedChecks() { return [
+    {command: process.execPath, args: ['scripts/run-vitest.mjs', 'run'], cwd: ${JSON.stringify(root)}}
+  ]; } };`);
+  const calls: any[] = [];
+  await applicationSuite({source:root, artifact:root, extensionPath,
+    focus:{kind:'source', files:['selected']}, env:{TMPDIR:inherited}},
+    async (_command: string, _args: string[], options: any) => {calls.push(options.env); return '';},
+    async ({env}: {env:Record<string,string>}) => ({env:{...env,TMPDIR:selected,TMP:selected,TEMP:selected}}));
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatchObject({TMPDIR:selected,TMP:selected,TEMP:selected});
+});
+
+
+for (const key of ['TMP', 'TEMP']) it.runIf(process.platform === 'darwin')(`native Vitest respects a selected ${key} root when TMPDIR is empty`, async () => {
+  const root = source(['dist/ready', 'openclaw.mjs']);
+  const inherited = join(root, 'long-inherited-temporary-'.repeat(4));
+  mkdirSync(inherited);
+  const selected = realpathSync('/tmp');
+  const extensionPath = join(root, 'selected-native-alias-temp.mjs');
+  writeFileSync(extensionPath, `export default { focusedChecks() { return [
+    {command: process.execPath, args: ['scripts/run-vitest.mjs', 'run'], cwd: ${JSON.stringify(root)}}
+  ]; } };`);
+  const calls: any[] = [];
+  await applicationSuite({source:root, artifact:root, extensionPath,
+    focus:{kind:'source', files:['selected']}, env:{TMPDIR:inherited}},
+    async (_command: string, _args: string[], options: any) => {calls.push(options.env); return '';},
+    async ({env}: {env:Record<string,string>}) => ({env:{...env,TMPDIR:'',[key]:selected}}));
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatchObject({TMPDIR:selected,TMP:selected,TEMP:selected});
+});
+
+it('retains actionable output from both failed lanes after their independent cleanup', async () => {
+  const manifest = JSON.parse(readFileSync(join(repository, 'packages/e2e/openclaw-patch-suite.json'), 'utf8'));
+  const root = source(['dist/ready', 'openclaw.mjs', ...new Set<string>([...manifest.tests, ...manifest.patches.flatMap((patch: { tests: string[] }) => patch.tests)])]);
+  const joined: string[] = [];
+  const operation = applicationSuite({ source: root, artifact: root }, async (command: string, args: string[], options: { capture: boolean; captureErrorOutput: boolean }) => {
+    expect(options.capture).toBe(true);
+    expect(options.captureErrorOutput).toBe(true);
+    const lane = command === 'corepack' && args.join(' ') === 'pnpm lint' ? 'source'
+      : args.some(arg => arg.endsWith('/bin/test-application.mjs')) ? 'installed' : undefined;
+    if (!lane) return args.filter(arg => /\.test\.tsx?$/.test(arg)).join('\n');
+    const error = new Error('process exited with status 1');
+    Object.defineProperty(error, 'capturedOutput', { value: {
+      stdout: '🧪noise'.repeat(1000) + `\n${lane} failed case: exact-regression`,
+      stderr: '🧪stderr'.repeat(1000) + `\nAssertionError: ${lane} failure details`, exitCode: 1, signal: null,
+    } });
+    await Promise.resolve(); joined.push(lane); throw error;
+  }, preparedPython);
+  const error = await operation.catch((error: AggregateError) => error);
+  expect(joined.sort()).toEqual(['installed', 'source']);
+  expect(error.message).toContain('source failed case: exact-regression');
+  expect(error.message).toContain('installed failed case: exact-regression');
+  expect(error.message).toContain('AssertionError: source failure details');
+  expect(error.message).toContain('AssertionError: installed failure details');
+  expect(Buffer.byteLength(error.message)).toBeLessThan(8192);
+  expect(error.message).not.toContain('�');
+  expect(error.errors[0].cause.cause).toHaveProperty('capturedOutput');
+});

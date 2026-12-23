@@ -131,10 +131,48 @@ export async function applicationSuite({ source, artifact, extensionPath, focus,
     const start = Date.now();
     try {
       const selectedEnv = options.env ?? testEnv;
-      const commandEnv = args[0] === 'scripts/run-vitest.mjs'
-        ? { ...selectedEnv, OPENCLAW_VITEST_FS_MODULE_CACHE_PATH: args[1] === 'list' ? join(scratch, 'vitest-discovery-cache') : '' }
+      const nativeVitest = args[0] === 'scripts/run-vitest.mjs';
+      let nativeTemporary = {};
+      if (nativeVitest && process.platform === 'darwin') {
+        const roots = [...new Set([selectedEnv.TMPDIR || selectedEnv.TMP || selectedEnv.TEMP,
+          fixtureEnv.TMPDIR || fixtureEnv.TMP || fixtureEnv.TEMP].filter(root => typeof root === 'string' && root))];
+        for (const candidate of roots) {
+          const root = realpathSync(candidate);
+          // Upstream otherwise falls back to /tmp to reserve Unix socket space.
+          if (Buffer.byteLength(join(root, 'oc-vt-XXXXXX')) <= 58) {
+            nativeTemporary = { TMPDIR: root, TMP: root, TEMP: root };
+            break;
+          }
+        }
+        if (roots.length && !nativeTemporary.TMPDIR) {
+          throw new Error('Native Vitest requires a short temporary directory');
+        }
+      }
+      const commandEnv = nativeVitest
+        ? { ...selectedEnv, ...nativeTemporary, OPENCLAW_VITEST_FS_MODULE_CACHE_PATH: args[1] === 'list' ? join(scratch, 'vitest-discovery-cache') : '' }
         : selectedEnv;
-      return await execute(command, args, { cwd: repository, timeoutMs: 30 * 60_000, ...options, env: commandEnv });
+      return await execute(command, args, { cwd: repository, timeoutMs: 30 * 60_000,
+        capture: true, captureErrorOutput: true, ...options, env: commandEnv });
+    } catch (error) {
+      if (!error?.capturedOutput) throw error;
+      // Both lanes may fail minutes apart. Retain each command's useful output
+      // in its own cause instead of losing the earlier lane to the outer tail.
+      const clip = (value, limit, head = false) => {
+        const bytes = Buffer.from(String(value ?? '').replace(/\x1b\[[0-9;]*m/g, ''));
+        if (head) {
+          let end = Math.min(bytes.length, limit);
+          while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
+          return bytes.subarray(0, end).toString();
+        }
+        let start = Math.max(0, bytes.length - limit);
+        while (start < bytes.length && (bytes[start] & 0xc0) === 0x80) start++;
+        return bytes.subarray(start).toString();
+      };
+      const { stdout, stderr, exitCode, signal } = error.capturedOutput;
+      const prefix = clip(`${command} ${args[0] ?? ''} failed (${signal ?? exitCode ?? 'unknown'}): ${error.message}`, 300, true);
+      // Each complete lane stays below 3.2 KiB, leaving room for both lanes
+      // and the outer command wrapper in the CI receipt's 8 KiB tail.
+      throw new Error(`${prefix}\nstdout tail:\n${clip(stdout, 1400)}\nstderr tail:\n${clip(stderr, 1400)}`, { cause: error });
     }
     finally { console.log(JSON.stringify({ check: [command, ...args].join(' '), durationMs: Date.now() - start })); }
   };
