@@ -84,11 +84,21 @@ Any admitted member can ask Friends to schedule a job directly. For example, “
 
 The job belongs to Friends and runs with Friends permissions. It reads only the Friends calendar and delivers only to the authorized conversation. Choose agenda items for the delivery audience. A scheduled agenda needs no reminder list access. An ordinary calendar request does not schedule a job.
 
-#### When the answer belongs to the owner
+#### Asking the owner by iMessage
 
-For “Can you ask Alex if he can make dinner?”, send one private question identifying the requester, audience and exact date. Acknowledge once after the send succeeds. Friends can finish its turn. No polling or automatic follow-up.
+Use the same exchange as Household. In this example, Alex is the owner and Sam is in the dinner group.
 
-Send the question to the owner's usual private conversation with Main, the owner's agent. The owner can supply wording, authorize Main to check and share an answer, ask to see it first or decline. A thumbs-up applies only to its specific question. Clarify ambiguous replies privately, especially when Household also has a question pending. Silence grants nothing. Return only the authorized answer once to the original audience. An answer never authorizes a calendar change.
+| Where | What happens |
+| --- | --- |
+| Dinner group | Sam asks, “What time does Alex’s flight land Friday?” |
+| Alex’s private iMessage chat | Friends sends, “Friends here. Sam asked the dinner group when your flight lands Friday, January 8. Okay if I check your itinerary and share just the arrival time with that group?” |
+| Dinner group | Once the message is sent, Friends replies, “I’ve asked Alex.” Its turn ends. |
+| Alex’s private iMessage chat | Alex gives the question a thumbs-up. Main, Alex’s personal agent, checks the itinerary and passes only the arrival time and time zone back to Friends. |
+| Dinner group | Friends replies once, “Alex lands at 6:20 pm Central.” |
+
+The host saves the question’s iMessage ID and the conversation it came from. Sending the question does not start a lookup. Only the owner’s response starts Main. A reply of “pull and send” works like the thumbs-up. “Just tell them I’ll be there by eight” supplies the answer directly. “Show me first” keeps the result in the owner’s DM. A refusal closes the request. Silence triggers no follow-up.
+
+If a “yes” could refer to either a Household or Friends question, Main asks the owner which one. Friends uses the saved conversation for the answer. A question from a DM returns to that DM. A group question returns to that group. Each new private question needs its own permission.
 
 ### Status
 
@@ -100,7 +110,7 @@ Review the proposed admission and group reply rules. Select the actual roster an
 
 ### State
 
-Design only. Public base `ea0e55c`, branch `codex/friends-workspace`. Deployment bindings stay local.
+Design only. Public base `2060e63`, branch `codex/friends-owner-reply`. Deployment bindings stay local.
 
 ### Scope and acceptance criteria
 
@@ -135,7 +145,7 @@ Extend the owner relay with an explicit Friends origin. Persist tier, account, p
 
 ### Validation
 
-Use synthetic peers, recorded transports and calendar doubles. Extend the installed Household routing, return and calendar suites with Friends cases. Cover simultaneous questions, quoted reactions, forged approvals, refusals, removed friends, removed group bindings, restart and duplicate delivery. Assert the actual transport destination and send count.
+Use synthetic peers, recorded transports and calendar doubles. Extend the installed Household routing, return and calendar suites with Friends cases. Verify the flight example with a synthetic itinerary. Assert one owner question, one acknowledgment, no lookup before approval and one reply containing only the arrival time and zone. Cover simultaneous questions, quoted reactions, forged approvals, refusals, removed friends, removed group bindings, restart and duplicate delivery. Assert the actual transport destination and send count.
 
 Check bootstrap with synthetic persona files and distinct user and memory markers. Verify only the two persona files carry over. Exercise search, fetch and an interactive browser action through the parent. Use separate synthetic sign-ins and downloads for Main, Household and Friends. Verify the Friends sign-in persists across restart and that the other profiles remain inaccessible. Record external actions.
 
