@@ -1,4 +1,4 @@
-# Friends on iMessage
+# Extend Household to Friends and Family
 
 **Status:** Proposed
 
@@ -10,11 +10,14 @@
 
 ### Design
 
-Friends should be able to find a dinner spot, check shared plans and put dinner on the calendar without seeing anyone's private schedule. Give invited friends their own Puddles agent. Reuse Household's calendar reader, internet lookup and owner reply patterns with separate permissions and conversations.
+Give Friends and Family the same assistant model as Household. Friends, the agent for this tier, can organize dinner, learn how the group plans outings and run a weekly agenda. Use Household’s existing permissions and behavior with a separate roster, workspace, memory, skills, jobs, workers and calendar. Neither tier needs reminders.
 
 ```mermaid
 flowchart TD
   Chat[Admitted iMessage DM or group] -->|Exact conversation| F[Friends]
+  F <-->|Learn and reuse| S[Friends skills]
+  F -->|Owner schedules| J[Friends jobs]
+  J -->|Run as Friends| F
   F -->|Public question| Web[Friends internet worker]
   Web -->|Findings| F
   F -->|Agenda or duplicate check| R[Friends reader]
@@ -34,18 +37,26 @@ Build on [Household](completed/022-household-and-friends-tiers.md) with separate
 | --- | --- |
 | Friends calendar | Read and manage all events, including those created by others |
 | Household and personal calendars | None, including free/busy information |
-| Reminders, learned skill authoring and scheduled jobs | None |
+| Skills | Use and maintain the Friends library under Household’s authoring rules |
+| Automations | Owner schedules jobs as Friends, jobs run with Friends permissions |
+| Reminders | None |
 | Other conversations, personal accounts and private files | None |
 
 **Everyone admitted can see and change the whole shared agenda.** A DM keeps the discussion private. Adding an event makes its details visible to everyone with calendar access. Review existing events and subscribers before inviting anyone. Keep smaller gatherings off this calendar when their details should stay within a smaller circle.
 
 #### When Friends joins in
 
-The owner selects exact iMessage handles and groups through the existing configuration. A DM goes to one friend's session. In a selected group, respond when addressed by name or by a direct reply to Puddles. Leave ordinary chatter alone. Keep the group on Friends even when the owner speaks. Owner approvals happen in the owner DM.
+The owner selects exact iMessage handles and groups through the existing configuration. A DM goes to one friend's session. Answer every admitted human message in a selected group, even without a mention. Ignore outbound echoes. Keep the group on Friends even when the owner speaks. Owner approvals happen in the owner DM.
 
 Check both the sender and conversation. An invitation to one group grants no other group or DM access. A group reply is visible to everyone present, including silent readers. Enable a group only when its audience can be verified and all members may see shared plans. Pause it on membership changes until rechecked. Start with DMs if the channel cannot verify this.
 
-Use the familiar Puddles voice. Keep each conversation's history separate. Do not carry preferences, transcripts, files or lookup results between friends. The only shared planning record is the calendar. Give the internet worker just the public details needed for a search, such as a neighborhood and cuisine. It cannot book a table, contact the restaurant or access signed-in accounts.
+Use the familiar Puddles voice. Keep conversation transcripts separate. Scope shared files, learned procedures and memory to Friends. Keep private DM details out of shared material. Give the internet worker just the public details needed for a search, such as a neighborhood and cuisine. It cannot book a table, contact the restaurant or access signed-in accounts.
+
+#### Skills and automations
+
+A member can teach Friends how to plan a group outing, for example, “When we plan a hike, include trail length, driving time and a weather check.” Workshop is the tool that saves these procedures. Members can use, revise and undo changes under the same rules as Household. A saved Friends procedure is available across Friends conversations. It cannot change Household's procedures or read the owner's personal library.
+
+The authenticated gateway owner can schedule a weekly agenda from a Friends session. Membership alone does not grant scheduling rights. The job belongs to Friends and runs with its saved Friends permissions. It reads only the Friends calendar and delivers only to the configured, still authorized audience. A scheduled agenda uses automation and needs no access to reminder lists. An ordinary calendar request does not schedule a job.
 
 #### From a suggestion to a shared event
 
@@ -65,7 +76,7 @@ Send the question to the owner's usual private conversation with Main, the owner
 
 ### Status
 
-**Approval:** Proposed. **Approval reference:** On December 23, 2026 the requester asked for a public design with full control of the Friends calendar, matching Household’s control of its calendar. Implementation and deployment await approval.
+**Approval:** Proposed. **Approval reference:** On December 23, 2026 the requester asked for a public design extending Household to Friends and Family with full calendar control and the same scoped skills and automations. Implementation and deployment await approval.
 
 Review the proposed admission and group reply rules. Select the actual roster and calendar separately before activation.
 
@@ -79,8 +90,9 @@ Design only. Public base `2c387a4`, branch `codex/friends-proposal`. Deployment 
 
 - Preserve owner and Household routes, permissions and pending requests. Reject unknown peers, unlisted groups, echoes and unauthorized commands before any default agent turn.
 - Prove two DMs and a group cannot read each other's history or address one another. Permit only replies in place and the fixed owner question route.
-- Show only the assigned calendar through discovery, search, event IDs and writes. No reminders, contacts, mail, private availability, direct session sends or general shell access.
+- Show only the assigned calendar through discovery, search, event IDs and writes. No reminders, contacts, mail, private availability, direct session sends or access to another tier’s sandbox.
 - Verify each requested change once, including changes to another person's event. Ambiguous or unauthorized requests leave events unchanged. A delayed owner answer cannot cross tiers or audiences.
+- Match Household skill permissions, owner-only automation management and every-turn group replies. Verify saved jobs cannot outlive their access.
 
 ### Architecture and decisions
 
@@ -90,7 +102,9 @@ The baseline checked was 2026.12.14. Compared its [iMessage processing](https://
 
 ### Implementation
 
-After approval, add a separate access group, exact bindings and three sandboxed roles to shared configuration and environment bindings. Keep owner command authority separate. Check effective admission before routing, including default fallback and group history. Prove direct reply gating and current membership before enabling groups. Disable cross-session retrieval, shared writable tools and persistent browser state.
+After approval, add a separate access group, exact bindings and three sandboxed roles to shared configuration and environment bindings. Keep owner command authority separate. Check effective admission before routing, including default fallback and group history. Check current membership before enabling groups and disable mention requirements. Preserve Household’s sandboxed editing, shell and scoped memory rules with separate storage and browser profiles.
+
+Grant `skill_workshop`, `skill_library` and `automations` through the same role policy as Household. Keep native validation, history, undo, human authority and owner administration. Bind new jobs to the creating Friends agent. Reject cross-agent creation. Never clone Household files, jobs, learned content or delivery targets. Recheck current grants and destination at execution.
 
 Resolve the Friends calendar independently in each environment. Enforce the same ID in both Apple profiles and the secure calendar plugin. Reject missing profiles, implicit defaults and alternate targets. Resolve existing events by calendar, event ID and occurrence. Check both source and destination for any move. Reconcile uncertain writes across restarts and respect provider or organizer restrictions.
 
@@ -100,19 +114,21 @@ Extend the owner relay with an explicit Friends origin. Persist tier, account, p
 
 Use synthetic peers, recorded transports and calendar doubles. Extend the installed Household routing, return and calendar suites with Friends cases. Cover simultaneous questions, quoted reactions, forged approvals, refusals, removed friends, changed group membership, restart and duplicate delivery. Assert the actual transport destination and send count.
 
+Test an unmentioned group message, member skill creation, revision, reuse and undo, rejected member scheduling, owner management, cross-agent creation refusal, scheduled execution after restart and revoked delivery. Verify each tier’s library, files, memory and job list remain scoped.
+
 Exercise denied IDs, same-name calendars, missing profiles, read-only providers, repeated requests, concurrent creates, incomplete searches, ambiguous times and lost receipts. Test cross-author edits, single and recurring cancellations, deletion, explicit invitations and denied cross-calendar moves. Check that only requested changes and invitations reach the recorders. Assert zero reminder operations and no live delivery. Run focused tests, independent review and normal application CI only for approved behavior changes.
 
 ### Rollout and rollback
 
-Begin with one opted-in DM after audience review. Verify read access before exercising full event management. Add one verified group only after group checks pass. Use recording fixtures in DEV and TEST and bounded read-only PROD checks. To withdraw access, stop Friends admission and pending returns, revoke its calendar and worker grants and restore previous bindings through CI. Preserve Household and Main. Reconcile any uncertain event with the owner before manual correction. Rolling back configuration does not remove shared events.
+Begin with one opted-in DM after audience review. Verify read access before exercising full event management. Add one verified group only after group checks pass. Use recording fixtures in DEV and TEST and bounded read-only PROD checks. To withdraw access, pause Friends jobs, stop Friends admission and pending returns, revoke its calendar and worker grants and restore previous bindings through CI. Preserve Household and Main. Reconcile any uncertain event with the owner before manual correction. Rolling back configuration does not remove shared events.
 
 ### Review log
 
-December 23, 2026. Reviewed the Household pattern and upstream channel controls. The requester specified parity for calendar operations. Audience review and runtime proofs remain open.
+December 23, 2026. Reviewed the Household pattern and upstream channel controls. The requester specified Household parity for calendar operations, skills and automations. Audience review and runtime proofs remain open.
 
 ### Checklist
 
 - [x] Reconcile Household calendar and reminder behavior with the proposal.
 - [ ] Obtain design approval and confirm the shared audience.
-- [ ] Verify route isolation, calendar enforcement and owner returns with recorded fixtures.
+- [ ] Verify route isolation, calendar enforcement, skill scope, scheduled runs and owner returns with recorded fixtures.
 - [ ] Complete review and approved release checks before enrolling friends.
