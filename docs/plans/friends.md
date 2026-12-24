@@ -110,6 +110,13 @@ These are the proposed grants for each role. The counts include tools shared by 
 | `web_search`, `web_fetch` | Search the web and fetch URLs under the existing web policy. |
 | `session_status`, `sessions_yield` | Inspect the worker’s own session and yield control. |
 | `agent_browser_auth_list`, `agent_browser_auth_login` | List and use named logins in the Friends browser vault only. |
+| Browser controls (48 tools) | Navigate, inspect pages, fill forms, run page scripts, capture screenshots and manage tabs, dialogs and device settings within the Friends browser. |
+
+<details>
+<summary>All 48 browser controls by function</summary>
+
+| Allowed tools | Scope |
+| --- | --- |
 | `agent_browser_open`, `agent_browser_back`, `agent_browser_forward`, `agent_browser_reload`, `agent_browser_close` | Navigate and close the Friends browser. |
 | `agent_browser_read`, `agent_browser_snapshot`, `agent_browser_screenshot`, `agent_browser_get_text`, `agent_browser_get_url`, `agent_browser_get_title` | Inspect pages and capture output within the Friends browser. |
 | `agent_browser_click`, `agent_browser_fill`, `agent_browser_type`, `agent_browser_press`, `agent_browser_check`, `agent_browser_uncheck`, `agent_browser_select`, `agent_browser_scroll` | Interact with page controls and forms. |
@@ -120,6 +127,8 @@ These are the proposed grants for each role. The counts include tools shared by 
 | `agent_browser_set_viewport`, `agent_browser_set_device`, `agent_browser_set_geo`, `agent_browser_set_media` | Set viewport, device, location and media emulation for the Friends browser. |
 | `agent_browser_tab_new`, `agent_browser_tab_list`, `agent_browser_tab_switch`, `agent_browser_tab_close`, `agent_browser_window_new` | Manage tabs and windows within the Friends profile. |
 | `agent_browser_frame_switch`, `agent_browser_frame_main`, `agent_browser_dialog_status`, `agent_browser_dialog_accept`, `agent_browser_dialog_dismiss` | Select page frames and handle dialogs. |
+
+</details>
 
 All browser actions use the standard worker’s web policy, isolated profile, downloads and login vault. The gateway selects the browser from the worker identity. Tools cannot select another profile or supply host paths.
 
