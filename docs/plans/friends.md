@@ -76,6 +76,64 @@ Give `friends-internet` its own instance of Household’s internet worker with t
 
 For example, a later TimeTree move should require only setting up the login in the Friends browser and moving the relevant workflow. If the session expires, use the standard login flow in that browser. Never fall back to Main’s or Household’s credentials or sessions. No custom browser code or TimeTree migration is part of this proposal.
 
+#### Allowed tools by role
+
+These are the proposed grants for each role. The counts include tools shared by several roles. Friends follows Household’s role permissions with scoped memory and no reminder tool. The parent delegates calendar reads and internet work. Neither worker can send messages or schedule jobs.
+
+##### `friends` (17 tools)
+
+| Allowed tools | Scope |
+| --- | --- |
+| `read`, `view_image` | Read files and images in the Friends workspace. |
+| `write`, `edit`, `apply_patch` | Change files in the Friends workspace. |
+| `exec` | Run commands in the Friends sandbox under Household’s execution policy. |
+| `scoped_memory_search`, `scoped_memory_get` | Search and retrieve Friends memory only. |
+| `message` | Reply in the originating conversation, deliver authorized scheduled updates there and send private questions to the configured owner DM. |
+| `session_status` | Inspect the current session and its saved return route. |
+| `sessions_spawn`, `subagents`, `sessions_yield` | Start, manage and wait for delegated work within `friends`, `friends-reader` and `friends-internet`. |
+| `calendar_write` | Manage events and invitations on the Friends calendar only, subject to provider rights. |
+| `skill_library`, `skill_workshop` | Use available skills and maintain the Friends library under Household’s authoring rules. |
+| `automations` | Members can schedule and manage Friends jobs. Run with Friends permissions and the saved delivery route. |
+
+##### `friends-reader` (4 tools)
+
+| Allowed tools | Scope |
+| --- | --- |
+| `read` | Read the reader’s own workspace. |
+| `calendar_read` | List and search only the Friends calendar and read its events. No writes. |
+| `session_status`, `sessions_yield` | Inspect the worker’s own session and yield control. |
+
+##### `friends-internet` (54 tools)
+
+| Allowed tools | Scope |
+| --- | --- |
+| `web_search`, `web_fetch` | Search the web and fetch URLs under the existing web policy. |
+| `session_status`, `sessions_yield` | Inspect the worker’s own session and yield control. |
+| `agent_browser_auth_list`, `agent_browser_auth_login` | List and use named logins in the Friends browser vault only. |
+| Browser controls (48 tools) | Navigate, inspect pages, fill forms, run page scripts, capture screenshots and manage tabs, dialogs and device settings within the Friends browser. |
+
+<details>
+<summary>All 48 browser controls by function</summary>
+
+| Allowed tools | Scope |
+| --- | --- |
+| `agent_browser_open`, `agent_browser_back`, `agent_browser_forward`, `agent_browser_reload`, `agent_browser_close` | Navigate and close the Friends browser. |
+| `agent_browser_read`, `agent_browser_snapshot`, `agent_browser_screenshot`, `agent_browser_get_text`, `agent_browser_get_url`, `agent_browser_get_title` | Inspect pages and capture output within the Friends browser. |
+| `agent_browser_click`, `agent_browser_fill`, `agent_browser_type`, `agent_browser_press`, `agent_browser_check`, `agent_browser_uncheck`, `agent_browser_select`, `agent_browser_scroll` | Interact with page controls and forms. |
+| `agent_browser_wait_ms`, `agent_browser_wait_for_selector`, `agent_browser_wait_for_text`, `agent_browser_wait_for_load` | Wait for a delay or a page condition. |
+| `agent_browser_eval` | Evaluate JavaScript in the Friends page context. |
+| `agent_browser_keydown`, `agent_browser_keyup`, `agent_browser_keyboard_type`, `agent_browser_keyboard_insert_text` | Send keyboard input to the Friends browser. |
+| `agent_browser_mouse_move`, `agent_browser_mouse_down`, `agent_browser_mouse_up`, `agent_browser_mouse_wheel`, `agent_browser_tap`, `agent_browser_swipe` | Send pointer and touch input. |
+| `agent_browser_set_viewport`, `agent_browser_set_device`, `agent_browser_set_geo`, `agent_browser_set_media` | Set viewport, device, location and media emulation for the Friends browser. |
+| `agent_browser_tab_new`, `agent_browser_tab_list`, `agent_browser_tab_switch`, `agent_browser_tab_close`, `agent_browser_window_new` | Manage tabs and windows within the Friends profile. |
+| `agent_browser_frame_switch`, `agent_browser_frame_main`, `agent_browser_dialog_status`, `agent_browser_dialog_accept`, `agent_browser_dialog_dismiss` | Select page frames and handle dialogs. |
+
+</details>
+
+All browser actions use the standard worker’s web policy, isolated profile, downloads and login vault. The gateway selects the browser from the worker identity. Tools cannot select another profile or supply host paths.
+
+Excluded across all three roles are `apple_pim_reminder`, unscoped `memory_get` and `memory_search`, `sessions_send` and the generic `browser` tool. Main handles the owner handoff separately.
+
 #### Skills and automations
 
 A member can teach Friends how to plan a group outing, for example, “When we plan a hike, include trail length, driving time and a weather check.” Workshop is the tool that saves these procedures. Members can use, revise and undo changes under the same rules as Household. A saved Friends procedure is available across Friends conversations. It cannot change Household's procedures or read the owner's personal library.
@@ -110,7 +168,7 @@ Review the proposed admission and group reply rules. Select the actual roster an
 
 ### State
 
-Design only. Public base `2060e63`, branch `codex/friends-owner-reply`. Deployment bindings stay local.
+Design only. Public base `bfbb79d`, branch `codex/friends-tool-table`. Deployment bindings stay local.
 
 ### Scope and acceptance criteria
 
@@ -146,6 +204,8 @@ Extend the owner relay with an explicit Friends origin. Persist tier, account, p
 ### Validation
 
 Use synthetic peers, recorded transports and calendar doubles. Extend the installed Household routing, return and calendar suites with Friends cases. Verify the flight example with a synthetic itinerary. Assert one owner question, one acknowledgment, no lookup before approval and one reply containing only the arrival time and zone. Cover simultaneous questions, quoted reactions, forged approvals, refusals, removed friends, removed group bindings, restart and duplicate delivery. Assert the actual transport destination and send count.
+
+During implementation, compare the effective tool list in each installed role with the proposed grants. Exercise tools through the parent and spawned workers, including denied calendar writes from the reader, denied browser calls from the parent and denied worker messaging.
 
 Check bootstrap with synthetic persona files and distinct user and memory markers. Verify only the two persona files carry over. Exercise search, fetch and an interactive browser action through the parent. Use separate synthetic sign-ins and downloads for Main, Household and Friends. Use a synthetic TimeTree-style site. Check named login discovery, sign-in, session reuse after a cold restart and sign-in after expiry. Verify Friends cannot list or use another profile’s saved logins and that signing out of Friends leaves the other sessions intact. Record external actions.
 
