@@ -1,4 +1,5 @@
-import { lstatSync, mkdirSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { atomicJson, canonical, contains, copy, readJson, separate, snapshotTreeHash } from './files.mjs';
 
@@ -10,14 +11,18 @@ function absent(path) {
 
 // The active controller copies the outgoing runtime. A gateway with a native
 // workspace plugin can still require Docker for rollback if it ships an image.
-function recoveryBackend(config, fromSnapshot) {
+function recoveryBackend(config, fromSnapshot, manifestDigest) {
   const format = config.recoveryFormat;
   if (!format) return undefined;
+  const previous = format.previousSnapshot;
+  const browserSpecs = fromSnapshot && previous && manifestDigest === previous.manifestSha256
+    ? previous.browserSpecs : format.browserSpecs;
   const path = name => fromSnapshot ? join(config.root, name) : config.paths.find(entry => entry.name === name).path;
   const runtime = path(format.runtimeName), marker = join(runtime, 'ci-runtime.json');
   const settings = readJson(path(format.configName));
   const defaults = settings.agents?.defaults?.sandbox;
   if (absent(marker)) {
+    if (previous) throw Error('Browser transition requires a native runtime');
     const sandbox = readJson(join(runtime, 'sandbox-tools/manifest.json'));
     if (!/^sha256:[a-f0-9]{64}$/.test(sandbox.image) || defaults?.docker?.image !== sandbox.image)
       throw Error('Legacy recovery sandbox image differs from the stopped runtime');
@@ -39,7 +44,7 @@ function recoveryBackend(config, fromSnapshot) {
   const plugin = settings.plugins?.entries?.['agent-browser'];
   const primary = plugin?.config?.args?.[1], others = Object.values(plugin?.config?.additionalAgents ?? {});
   const configured = plugin?.enabled ? [primary,...others] : [];
-  if (configured.length !== format.browserSpecs.length || configured.some((path,i) => path !== format.browserSpecs[i]))
+  if (configured.length !== browserSpecs.length || configured.some((path,i) => path !== browserSpecs[i]))
     throw Error('Configured browser controllers differ from the expected recovery identities');
   for (const specPath of configured) {
     if (!isAbsolute(specPath ?? '') || resolve(specPath) !== specPath) throw Error('Invalid recovery browser path');
@@ -48,8 +53,15 @@ function recoveryBackend(config, fromSnapshot) {
     const location = fromSnapshot ? join(config.root, entry.name, relative(entry.path,specPath)) : specPath;
     canonical(location);
     const spec = readJson(location), control = dirname(specPath);
+    const single = Object.hasOwn(spec, 'additionalStopSpec');
+    const multiple = Object.hasOwn(spec, 'additionalStopSpecs');
+    const stops = multiple ? spec.additionalStopSpecs : single ? [spec.additionalStopSpec] : [];
+    const invalidStops = specPath === primary
+      ? (single && multiple) || !Array.isArray(stops) || stops.length !== others.length ||
+        stops.some((stop, index) => stop !== others[index])
+      : single || multiple;
     if (spec.version !== 2 || spec.stateDir !== control || spec.profile !== join(control,'native-profile') ||
-        spec.downloads !== join(control,'downloads') || spec.additionalStopSpec !== (specPath === primary ? others[0] : undefined))
+        spec.downloads !== join(control,'downloads') || invalidStops)
       throw Error('Recovery browser specification is mixed or outside its assigned identity');
   }
   return value.backend;
@@ -71,14 +83,26 @@ export function validateBackup(config) {
         browserSpecs.some(path => !isAbsolute(path ?? '') || resolve(path) !== path ||
           !config.paths.some(entry => contains(entry.path,path))))
       throw Error('Recovery format requires an explicit list of covered browser identities');
+    const previous = config.recoveryFormat.previousSnapshot;
+    if (previous !== undefined && (!previous || typeof previous.manifestSha256 !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(previous.manifestSha256) || !Array.isArray(previous.browserSpecs) ||
+        !previous.browserSpecs.length || previous.browserSpecs.length >= browserSpecs.length ||
+        previous.browserSpecs.some((path, index) => path !== browserSpecs[index])))
+      throw Error('Expected a pinned prior snapshot with an ordered subset of browser identities');
     if (runtimeName === configName || ![runtimeName,configName].every(key =>
         names.has(key) && !config.paths.find(entry => entry.name === key).allowAbsent))
       throw Error('Recovery format requires distinct mandatory runtime and configuration entries');
   }
 }
+export function verifyLiveRecovery(config) {
+  validateBackup(config);
+  return recoveryBackend(config, false);
+}
+
 export function verifyBackup(config) {
   validateBackup(config);
-  const manifest = readJson(join(config.root, 'backup.json'));
+  const bytes = readFileSync(join(config.root, 'backup.json'));
+  const manifest = JSON.parse(bytes);
   if (![1,2].includes(manifest.version) || (manifest.version === 2 && !config.recoveryFormat) || manifest.status !== 'valid' || manifest.paths.length !== config.paths.length) throw new Error('No verified recovery backup');
   for (const [index, entry] of config.paths.entries()) {
     const saved = manifest.paths[index];
@@ -88,13 +112,14 @@ export function verifyBackup(config) {
       if (entry.allowAbsent !== true || saved.sha256 !== null || !absent(snapshot)) throw new Error('Recovery backup changed');
     } else if (saved.absent !== undefined || snapshotTreeHash(snapshot) !== saved.sha256) throw new Error('Recovery backup changed');
   }
-  const backend = recoveryBackend(config, true);
+  const backend = recoveryBackend(config, true, createHash('sha256').update(bytes).digest('hex'));
   if ((manifest.version === 2 && manifest.backend !== backend) || (manifest.version === 1 && backend === 'macos-workspace'))
     throw Error('Recovery format differs from the captured runtime');
   return manifest;
 }
 export async function replaceBackup(config, service, run) {
   validateBackup(config);
+  if (config.recoveryFormat?.previousSnapshot) recoveryBackend(config, false);
   await run(service.health, 'backup-health');
   // Stop all application writers before capturing SQLite, configuration, or files.
   try {

@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { materializeNativeBackup, replaceBackup, restoreBackup, verifyBackup } from '../src/backup.mjs';
+import { materializeNativeBackup, replaceBackup, restoreBackup, verifyBackup, verifyLiveRecovery } from '../src/backup.mjs';
 
 test('ordinary captures rotate the sole recovery point from mixed to native and restore it without an engine', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'recovery-format-')));
@@ -59,4 +60,78 @@ test('ordinary captures rotate the sole recovery point from mixed to native and 
   assert.deepEqual(JSON.parse(readFileSync(config)),settings);
   save(join(backup.root,'runtime/ci-runtime.json'),{version:2});
   assert.throws(()=>materializeNativeBackup(backup,join(root,'failed')),/backup changed/);
+});
+
+test('only the pinned snapshot can restore the previous roster during native rotation', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'browser-transition-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const save = (path, value) => writeFileSync(path, JSON.stringify(value));
+  const runtime = join(root, 'runtime'), config = join(root, 'config'), state = join(root, 'state');
+  mkdirSync(runtime);
+  save(join(runtime, 'ci-runtime.json'), { version: 1, backend: 'macos-workspace' });
+  const paths = ['first', 'second', 'third'].map(id => join(state, id, 'config.json'));
+  const [first, second, third] = paths;
+  const format = { runtimeName: 'runtime', configName: 'config', browserSpecs: paths.slice(0, 2) };
+  const backup = { root: join(root, 'backup'), recoveryFormat: format,
+    paths: [{ name: 'runtime', path: runtime }, { name: 'config', path: config }, { name: 'state', path: state }] };
+  function controller(path, extra = {}) {
+    const dir = join(path, '..');
+    mkdirSync(dir, { recursive: true });
+    save(path, { version: 2, stateDir: dir, profile: join(dir, 'native-profile'), downloads: join(dir, 'downloads'), ...extra });
+  }
+  function configure(additionalAgents) {
+    save(config, { agents: { defaults: { sandbox: { backend: 'macos-workspace' } } },
+      plugins: { entries: { 'macos-workspace': { enabled: true },
+        'agent-browser': { enabled: true, config: { args: ['launch', first], additionalAgents } } } } });
+  }
+  const run = async () => {};
+  configure({ second });
+  controller(first, { additionalStopSpec: second });
+  controller(second);
+  const prior = await replaceBackup(backup, {}, run);
+  const file = join(backup.root, 'backup.json'), original = readFileSync(file);
+  format.previousSnapshot = { browserSpecs: format.browserSpecs,
+    manifestSha256: createHash('sha256').update(original).digest('hex') };
+  format.browserSpecs = paths;
+  assert.deepEqual(verifyBackup(backup), prior);
+  writeFileSync(file, Buffer.concat([original, Buffer.from(' ')]));
+  assert.throws(() => verifyBackup(backup), /expected recovery identities/);
+  writeFileSync(file, original);
+  await assert.rejects(replaceBackup(backup, {}, run), /expected recovery identities/);
+  assert.deepEqual(readFileSync(file), original);
+  configure({ second, third });
+  controller(third);
+  await restoreBackup(backup, {}, run);
+  assert.deepEqual(JSON.parse(readFileSync(first)).additionalStopSpec, second);
+  configure({ third, second });
+  assert.throws(() => verifyLiveRecovery(backup), /expected recovery identities/);
+  configure({ second, third });
+  assert.throws(() => verifyLiveRecovery(backup), /browser specification/);
+  const ordered = { additionalStopSpecs: [second, third] };
+  controller(first, ordered);
+  assert.throws(() => verifyLiveRecovery(backup), /ENOENT/);
+  controller(third, { additionalStopSpecs: [] });
+  assert.throws(() => verifyLiveRecovery(backup), /browser specification/);
+  controller(third);
+  for (const extra of [{}, { additionalStopSpec: second, ...ordered },
+    ...[null, second, [third, second], [second], [second, second], [second, third, first]].map(additionalStopSpecs => ({ additionalStopSpecs }))]) {
+    controller(first, extra);
+    assert.throws(() => verifyLiveRecovery(backup), /browser specification/);
+  }
+  controller(first, ordered);
+  const phases = [];
+  await assert.rejects(replaceBackup(backup, {}, async (_, phase) => {
+    phases.push(phase);
+    if (phase === 'backup-stop') controller(first, { additionalStopSpec: second });
+  }), /browser specification/);
+  assert.deepEqual(phases.slice(-2), ['backup-restart', 'backup-restarted-health']);
+  assert.deepEqual(verifyBackup(backup), prior);
+  controller(first, ordered);
+  assert.equal(verifyLiveRecovery(backup), 'macos-workspace');
+  const current = await replaceBackup(backup, {}, run);
+  delete format.previousSnapshot;
+  assert.deepEqual(verifyBackup(backup), current);
+  save(config, {});
+  await restoreBackup(backup, {}, run);
+  assert.deepEqual(JSON.parse(readFileSync(first)).additionalStopSpecs, [second, third]);
 });

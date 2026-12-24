@@ -152,3 +152,19 @@ The phase is `dev-post-install`, `test-post-install` or `prod-post-install`.
 A failed hook fails the existing deployment stage. Production restores runtime
 and state through its existing backup recovery; neither rollback nor standalone
 backup recovery invokes the hook. Omitted hooks preserve the previous lifecycle.
+
+### Adding a native browser profile
+
+Before the first capture after adding a profile, set
+`backup.recoveryFormat.browserSpecs` to the complete ordered list of live
+controller paths. The primary controller must list the remaining paths in
+`additionalStopSpecs`. One secondary can also use the older
+`additionalStopSpec` field.
+
+If the current verified native snapshot still uses the shorter list, set
+`recoveryFormat.previousSnapshot` to an object containing its original
+`browserSpecs` and the SHA-256 of the exact saved `backup.json` bytes in
+`manifestSha256`. The old paths must be a prefix of the new list. Only that
+snapshot may use them. Between closed tickets, check the installed
+`verifyBackup` and `verifyLiveRecovery` against the same binding. Remove
+`previousSnapshot` once the next verified capture replaces the old snapshot.
