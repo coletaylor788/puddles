@@ -18,7 +18,8 @@ flowchart TD
   F <-->|Learn and reuse| S[Friends skills]
   F -->|Member schedules| J[Friends jobs]
   J -->|Run as Friends| F
-  F -->|Public question| Web[Friends internet worker]
+  F -->|Search, fetch or browse| Web[Friends internet worker]
+  Web <-->|Use own logins| B[Friends browser profile]
   Web -->|Findings| F
   F -->|Agenda or duplicate check| R[Friends reader]
   R -->|Read only| C[Friends calendar]
@@ -35,12 +36,13 @@ Build on [Household](completed/022-household-and-friends-tiers.md) with separate
 
 | Resource | Friends access |
 | --- | --- |
-| Friends calendar | Read and manage all events, including those created by others |
+| Friends calendar | Full Household event permissions, including edits, cancellations and invitations for events others created |
 | Household and personal calendars | None, including free/busy information |
 | Skills | Use and maintain the Friends library under Household’s authoring rules |
 | Automations | Any member can schedule jobs that belong to and run as Friends |
 | Reminders | None |
-| Other conversations, personal accounts and private files | None |
+| Browser | Dedicated Friends profile and any logins set up there |
+| Main and Household sessions, logins and private files | None |
 
 #### One trust boundary, different audiences
 
@@ -54,11 +56,25 @@ For example, Sam and Jo are both going to dinner. Jo also has a family visit. Wh
 
 #### When Friends joins in
 
-The owner selects exact iMessage handles and groups through the existing configuration. A DM goes to one friend's session. Answer every admitted human message in a selected group, even without a mention. Ignore outbound echoes. Keep the group on Friends even when the owner speaks. Owner approvals happen in the owner DM.
+The owner maintains the iMessage sender allowlists and maps each allowed DM and group directly to Friends in OpenClaw configuration. Answer every admitted human message, including group messages without a mention. Ignore echoes. The owner maintains group membership. Anyone in a selected chat can see its replies.
 
-Check both the sender and conversation. An invitation to one group grants no other group or DM access. A group reply is visible to everyone present, including silent readers. Enable a group only when its audience can be verified and all members belong to the trust boundary. Pause it on membership changes until rechecked. Start with DMs if the channel cannot verify this.
+#### What Friends shares with Main
 
-Use the familiar Puddles voice. Keep conversation transcripts separate. Scope shared files, learned procedures and memory to Friends. Keep private DM details out of shared material. Give the internet worker just the public details needed for a search, such as a neighborhood and cuisine. It cannot book a table, contact the restaurant or access signed-in accounts.
+At startup, the existing persona hook supplies Main’s current `SOUL.md` and `IDENTITY.md` to Friends, just as it does for Household. These are read-only instructions in the agent’s context. No workspace symlinks are needed. The hook does not import `TOOLS.md`, Main’s user notes or private memory.
+
+Friends has its own `AGENTS.md` for the rules above, `USER.md` for its roster and `MEMORY.md` for shared context. Its files, learned skills and jobs belong to Friends. Keep DM and group transcripts separate and leave private DM details out of shared notes.
+
+#### What runs in each workspace
+
+| Agent | Role |
+| --- | --- |
+| `friends` | Handles conversations, calendar writes, skills and jobs. Delegates reads and internet work. |
+| `friends-reader` | Looks up events on the Friends calendar. |
+| `friends-internet` | Uses the same search, fetch and browser tools as Household’s internet worker. |
+
+Give Friends its own instance of the Household internet worker with a fresh workspace, browser profile, state directory and downloads. It can use logins established in that profile. It cannot use Main’s or Household’s logins, cookies or downloads. Treat a Friends login as available to the whole Friends tier across conversations.
+
+For example, Friends could use its own restaurant account to make a requested reservation under the same rules as Household. If only Main is signed in, Friends cannot use that session. Keep the standard browser tools and action permissions. No Friends-specific internet code is needed.
 
 #### Skills and automations
 
@@ -68,16 +84,6 @@ Any admitted member can ask Friends to schedule a job directly. For example, “
 
 The job belongs to Friends and runs with Friends permissions. It reads only the Friends calendar and delivers only to the authorized conversation. Choose agenda items for the delivery audience. A scheduled agenda needs no reminder list access. An ordinary calendar request does not schedule a job.
 
-#### From a suggestion to a shared event
-
-“Find pizza near the theater” gets options. “Does Friday work?” gets only plans involving the asking person or group. If none are relevant, say “I don’t see any Friday plans for this group.” Avoid implying anyone is free.
-
-“Put pizza on Friday at seven” is a request to create an event. Resolve the date, local time, duration and venue. Make the shared audience clear, especially in a DM. Search the Friends calendar for an existing match before creating. Check the entire shared calendar internally. If a possible match involves others, clarify the requested event without revealing the match. Never search Household for duplicates.
-
-Any admitted friend can create an event, change the time, edit details, cancel or delete it, and manage invitations wherever the provider permits. For example, a second friend can move dinner to eight even if the first friend created it. Use Household’s normal confirmation rules. No separate owner approval or creator restriction applies. Clarify ambiguous matches, invitees and whether a change affects one occurrence or a whole series. Send invitations only when requested.
-
-Verify the result before claiming success. If the search fails or the write result is unclear, explain what is uncertain and check again before retrying. Keep all changes within the assigned calendar. Create no reminders, alarms or follow-up jobs.
-
 #### When the answer belongs to the owner
 
 For “Can you ask Alex if he can make dinner?”, send one private question identifying the requester, audience and exact date. Acknowledge once after the send succeeds. Friends can finish its turn. No polling or automatic follow-up.
@@ -86,7 +92,7 @@ Send the question to the owner's usual private conversation with Main, the owner
 
 ### Status
 
-**Approval:** Proposed. **Approval reference:** On December 23, 2026 the requester asked for a public design extending Household to Friends and Family with full calendar control and the same scoped skills and automations. The requester explicitly includes scheduling by members and accepts guidance-based disclosure within this shared trust boundary. Implementation and deployment await approval.
+**Approval:** Proposed. **Approval reference:** On December 23, 2026 the requester asked for a public design extending Household to Friends and Family with full calendar control and the same scoped skills and automations. The requester explicitly includes scheduling by members and accepts guidance-based disclosure within this shared trust boundary. The requester wants native routing and a separate instance of the standard internet worker. Implementation and deployment await approval.
 
 Review the proposed admission and group reply rules. Select the actual roster and calendar separately before activation.
 
@@ -94,7 +100,7 @@ Review the proposed admission and group reply rules. Select the actual roster an
 
 ### State
 
-Design only. Public base `ee97ae5`, branch `codex/friends-member-scheduling`. Deployment bindings stay local.
+Design only. Public base `ea0e55c`, branch `codex/friends-workspace`. Deployment bindings stay local.
 
 ### Scope and acceptance criteria
 
@@ -109,7 +115,7 @@ Design only. Public base `ee97ae5`, branch `codex/friends-member-scheduling`. De
 
 The [resource rules](../openclaw-setup/security-architecture.md#resource-access) require explicit calendar assignments by provider ID. Treat event and web text as untrusted data. Neither can authorize actions. Use the same calendar write operations and provider constraints as Household. Configure the reader for reads only and the parent for writes. Omit reminder tools and disable reminders in both profiles.
 
-The baseline checked was 2026.12.14. Compared its [iMessage processing](https://github.com/openclaw/openclaw/blob/v2026.12.14/extensions/imessage/src/monitor/inbound-processing.ts) and [route selection](https://github.com/openclaw/openclaw/blob/v2026.12.14/src/routing/resolve-route.ts) with [2026.12.19](https://github.com/openclaw/openclaw/releases/tag/v2026.12.19), the latest stable checked. Its [access guide](https://github.com/openclaw/openclaw/blob/v2026.12.19/docs/channels/imessage/access-control.md), [adapter](https://github.com/openclaw/openclaw/blob/v2026.12.19/extensions/imessage/src/monitor/inbound-processing.ts) and [resolver](https://github.com/openclaw/openclaw/blob/v2026.12.19/src/routing/resolve-route.ts) retain sender lists, group policy and peer bindings. A sender list alone cannot establish the audience. No release change identified supplies our calendar or relay policy. Use configuration and existing plugin boundaries. No upgrade or core patch proposed.
+The baseline checked was 2026.12.14. Compared its [iMessage processing](https://github.com/openclaw/openclaw/blob/v2026.12.14/extensions/imessage/src/monitor/inbound-processing.ts) and [route selection](https://github.com/openclaw/openclaw/blob/v2026.12.14/src/routing/resolve-route.ts) with [2026.12.19](https://github.com/openclaw/openclaw/releases/tag/v2026.12.19), the latest stable checked. Its [access guide](https://github.com/openclaw/openclaw/blob/v2026.12.19/docs/channels/imessage/access-control.md), [adapter](https://github.com/openclaw/openclaw/blob/v2026.12.19/extensions/imessage/src/monitor/inbound-processing.ts) and [resolver](https://github.com/openclaw/openclaw/blob/v2026.12.19/src/routing/resolve-route.ts) retain sender lists, group policy and peer bindings. The owner maintains the group roster outside the agent. No release change identified supplies our calendar or relay policy. Use configuration and existing plugin boundaries. No upgrade or core patch proposed.
 
 The [2026.12.14 scheduling tool](https://github.com/openclaw/openclaw/blob/v2026.12.14/src/agents/tools/cron-tool.ts) and [2026.12.19 scheduling tool](https://github.com/openclaw/openclaw/blob/v2026.12.19/src/agents/tools/cron-tool.ts) distinguish caller-scoped creation from gateway administration. Verify the actual member path with the installed channel. A role grant or successful owner turn alone does not establish member scheduling.
 
@@ -117,17 +123,21 @@ The [2026.12.14 scheduling tool](https://github.com/openclaw/openclaw/blob/v2026
 
 Install the disclosure guidance in the Friends workspace’s `AGENTS.md` and include it in scheduled runs. Use the sender and conversation from the trusted route, plus available context about participants. Keep the shared calendar visible to the agent. Do not require a participant directory, event tags or a new authorization layer.
 
-After approval, add a separate access group, exact bindings and three sandboxed roles to shared configuration and environment bindings. Keep owner command authority separate. Check effective admission before routing, including default fallback and group history. Check current membership before enabling groups and disable mention requirements. Preserve Household’s sandboxed editing, shell and scoped memory rules with separate storage and browser profiles.
+Configure iMessage with `dmPolicy` and `groupPolicy` set to `allowlist`. Maintain `allowFrom`, `groupAllowFrom`, numeric `groups` entries with `requireMention: false` and exact direct and group peer `bindings`. Keep per-peer DM scope and the existing owner DM. Test unmatched routes. Add no membership monitor or custom router.
+
+Register only the Friends parent in the existing `persona-inherit` hook. Give all three roles separate workspaces. Preserve Household’s sandboxed editing, shell and scoped memory rules. Configure `friends-internet` through the [browser plugin’s existing agent mapping](../../openclaw-plugins/agent-browser/src/register.mjs) in `additionalAgents`. Provision its own launcher configuration, browser home, profile, sockets and downloads in each environment. Reuse the Household tool grants. Copy no browser data or credentials.
 
 Grant `skill_workshop`, `skill_library` and `automations` through the same role policy as Household. Keep native validation, history, undo, human authority and owner administration. Use the same member scheduling path as Household. Derive the agent from the trusted Friends session. Let members schedule without owner approval or global owner privileges. Reject cross-agent creation. Never clone Household files, jobs, learned content or delivery targets. Recheck current grants and destination at execution.
 
-Resolve the Friends calendar independently in each environment. Enforce the same ID in both Apple profiles and the secure calendar plugin. Reject missing profiles, implicit defaults and alternate targets. Resolve existing events by calendar, event ID and occurrence. Check both source and destination for any move. Reconcile uncertain writes across restarts and respect provider or organizer restrictions.
+Resolve the Friends calendar independently in each environment. Enforce the same ID in both Apple profiles and the secure calendar plugin. Reject missing profiles, implicit defaults and alternate targets. Reuse Household’s duplicate checks and verify writes. Resolve existing events by calendar, event ID and occurrence. Check both source and destination for any move. Reconcile uncertain writes across restarts and respect provider or organizer restrictions.
 
-Extend the owner relay with an explicit Friends origin. Persist tier, account, peer, audience, session and outbound message ID. Validate owner identity, pending state and current audience before return. Preserve existing Household records. Follow the saved group route including the full chat address. Fail closed on stale, changed or missing destinations.
+Extend the owner relay with an explicit Friends origin. Persist tier, account, peer, audience, session and outbound message ID. Validate owner identity, pending state and configured route before return. Preserve existing Household records. Follow the saved group route including the full chat address. Fail closed on stale, changed or missing destinations.
 
 ### Validation
 
-Use synthetic peers, recorded transports and calendar doubles. Extend the installed Household routing, return and calendar suites with Friends cases. Cover simultaneous questions, quoted reactions, forged approvals, refusals, removed friends, changed group membership, restart and duplicate delivery. Assert the actual transport destination and send count.
+Use synthetic peers, recorded transports and calendar doubles. Extend the installed Household routing, return and calendar suites with Friends cases. Cover simultaneous questions, quoted reactions, forged approvals, refusals, removed friends, removed group bindings, restart and duplicate delivery. Assert the actual transport destination and send count.
+
+Check bootstrap with synthetic persona files and distinct user and memory markers. Verify only the two persona files carry over. Exercise search, fetch and an interactive browser action through the parent. Use separate synthetic sign-ins and downloads for Main, Household and Friends. Verify the Friends sign-in persists across restart and that the other profiles remain inaccessible. Record external actions.
 
 Exercise the dinner and family visit example in both DMs, the dinner group and a scheduled group agenda. Include a broad calendar request, an ambiguous duplicate and a private detail from shared memory. Evaluate what the agent actually says with synthetic data and recorded delivery. Check that relevant plans are useful and unrelated details stay out. These examples measure discretion and cannot prove confidentiality.
 
@@ -137,11 +147,11 @@ Exercise denied IDs, same-name calendars, missing profiles, read-only providers,
 
 ### Rollout and rollback
 
-Begin with one opted-in DM after audience review. Verify read access before exercising full event management. Add one verified group only after group checks pass. Use recording fixtures in DEV and TEST and bounded read-only PROD checks. To withdraw access, pause Friends jobs, stop Friends admission and pending returns, revoke its calendar and worker grants and restore previous bindings through CI. Preserve Household and Main. Reconcile any uncertain event with the owner before manual correction. Rolling back configuration does not remove shared events.
+Begin with one opted-in DM after audience review. Verify read access before exercising full event management. Check one configured group with recorded delivery. Use recording fixtures in DEV and TEST and bounded read-only PROD checks. To withdraw access, pause Friends jobs, stop Friends admission and pending returns, stop its browser, remove its persona entry and revoke its calendar and worker grants and restore previous bindings through CI. Preserve Household and Main. Reconcile any uncertain event with the owner before manual correction. Rolling back configuration does not remove shared events.
 
 ### Review log
 
-December 23, 2026. Reviewed the Household pattern and upstream channel controls. The requester clarified that members can schedule Friends jobs directly. The design requires Household parity for calendar operations, skills and automations and accepted a soft disclosure boundary among admitted members. Audience review and runtime proofs remain open.
+December 23, 2026. Checked Household persona inheritance, browser isolation and native iMessage routing. The design reuses these mechanisms. Runtime checks remain open.
 
 ### Checklist
 
