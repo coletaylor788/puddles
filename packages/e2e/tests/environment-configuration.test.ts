@@ -45,6 +45,23 @@ describe("environment configuration", () => {
     expect(selected.plugins.entries["secure-apple-calendar"].config.agentProfiles.household)
       .toEqual({ calendars: ["DEV-A", "CAL-B"], defaultCalendar: "DEV-A" });
   });
+  it("binds Friends and Family identifiers for both Friends profiles", () => {
+    const config = { plugins: { entries: { "secure-apple-calendar": { config: { agentProfiles: {
+      friends: { calendars: ["CAL-FRIENDS"], defaultCalendar: "CAL-FRIENDS" },
+      "friends-reader": { calendars: ["CAL-FRIENDS"] },
+    } } } } } };
+    const paths = [
+      "/plugins/entries/secure-apple-calendar/config/agentProfiles/friends/calendars/0",
+      "/plugins/entries/secure-apple-calendar/config/agentProfiles/friends/defaultCalendar",
+      "/plugins/entries/secure-apple-calendar/config/agentProfiles/friends-reader/calendars/0",
+    ];
+    const rules = paths.map(path => ({ path, category: "account", reason: "Environment calendar identity" }));
+    const selected = renderEnvironmentConfiguration(config, rules, Object.fromEntries(paths.map(path => [path, "CAL-BOUND"])));
+    expect(selected.plugins.entries["secure-apple-calendar"].config.agentProfiles.friends)
+      .toEqual({ calendars: ["CAL-BOUND"], defaultCalendar: "CAL-BOUND" });
+    expect(selected.plugins.entries["secure-apple-calendar"].config.agentProfiles["friends-reader"].calendars)
+      .toEqual(["CAL-BOUND"]);
+  });
   it("binds CLI discovery and execution to a fixture profile", () => {
     const config = {
       env: { vars: { CLAUDE_CONFIG_DIR: "/host/profile", OTHER: "fixed" } },
