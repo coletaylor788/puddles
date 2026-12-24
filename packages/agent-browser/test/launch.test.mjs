@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtempSync, realpathSync, rmSync, symlinkSync, mkdirSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createServer } from 'node:http';
 import { closeNative } from '../native.mjs';
 import { validateSpec, browserRunArgs, inspectBrowser, containerName, stopBrowser, ensureBrowser } from '../launch.mjs';
@@ -172,7 +172,7 @@ test('native specification binds Chrome to a private profile and exact downloads
   assert.throws(()=>validateSpec({...native,connectionProxy:'http://fixture'}), /Unsupported/);
 });
 
-test('the installed primary shutdown selects only the declared second native controller before rollback', async t=>{
+test('the installed primary shutdown selects only declared native controllers before rollback', async t=>{
   const {nativeStopOrder}=await import('../native.mjs');
   const {writeFileSync}=await import('node:fs');
   const root=realpathSync(mkdtempSync(join(tmpdir(),'browser-stop-order-')));
@@ -185,7 +185,13 @@ test('the installed primary shutdown selects only the declared second native con
   writeFileSync(other,JSON.stringify(secondary));
   assert.deepEqual(nativeStopOrder(owned),[secondary,owned]);
   assert.deepEqual(nativeStopOrder(primary),[primary]);
-  assert.deepEqual(validateSpec(spec),spec);
+  const thirdPath=join(root,'state/third/config.json');mkdirSync(dirname(thirdPath),{recursive:true});
+  const third={...primary,stateDir:dirname(thirdPath),profile:join(dirname(thirdPath),'native-profile'),downloads:join(dirname(thirdPath),'downloads')};
+  writeFileSync(thirdPath,JSON.stringify(third));
+  const multiple={...primary,additionalStopSpecs:[other,thirdPath]};
+  assert.deepEqual(nativeStopOrder(multiple),[secondary,third,multiple]);
+  assert.throws(()=>nativeStopOrder({...owned,additionalStopSpecs:[other]}),/one additional/);
+  assert.throws(()=>nativeStopOrder({...primary,additionalStopSpecs:[other,other]}),/Invalid additional/);
   for(const path of [join(root,'config.json'),join(primary.stateDir,'config.json'),join(root,'../outsider/config.json')])
     assert.throws(()=>nativeStopOrder({...primary,additionalStopSpec:path}),/shutdown spec/);
   writeFileSync(other,JSON.stringify({...secondary,additionalStopSpec:join(root,'state/third/config.json')}));

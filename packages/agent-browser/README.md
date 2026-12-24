@@ -29,7 +29,8 @@ profile stays available for rollback. Native Chrome starts a separate profile.
 
 When two browser roles use this package, give each its own spec, controller
 root and read-only downloads mount. The plugin maps each role to its configured
-spec. The primary spec can declare the other spec with `additionalStopSpec`.
+spec. The primary spec can declare other specs with `additionalStopSpecs`.
+The singular `additionalStopSpec` remains accepted for existing installations.
 Both controller roots must be disjoint within the same environment. The
 additional spec must select the same Chrome executable and cannot name another
 controller. A host shutdown can then close both through its existing primary

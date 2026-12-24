@@ -7,8 +7,7 @@
     "type": "object",
     "additionalProperties": false,
     "required": [
-      "senderAgentId",
-      "targetAgentId"
+      "senderAgentId"
     ],
     "properties": {
       "senderAgentId": {
@@ -18,8 +17,21 @@
       "targetAgentId": {
         "type": "string",
         "pattern": "^[a-z0-9][a-z0-9_-]*$"
+      },
+      "targetAgentIds": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$"
+        }
       }
-    }
+    },
+    "oneOf": [
+      { "required": ["targetAgentId"] },
+      { "required": ["targetAgentIds"] }
+    ]
   },
   "activation": {
     "onStartup": true,

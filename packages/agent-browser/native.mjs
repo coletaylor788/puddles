@@ -8,7 +8,7 @@ import { startBrowserProxy } from './egress.mjs';
 
 const cli = fileURLToPath(new URL('./upstream/bin/agent-browser.js', import.meta.url));
 export function validateNative(spec) {
-  const keys = new Set(['version','stateDir','executable','profile','downloads','headless','timezone','additionalStopSpec']);
+  const keys = new Set(['version','stateDir','executable','profile','downloads','headless','timezone','additionalStopSpec','additionalStopSpecs']);
   if (Object.keys(spec).some(key => !keys.has(key))) throw new Error('Unsupported native browser setting');
   if (spec.version !== 2 || typeof spec.headless !== 'boolean') throw new Error('Invalid native browser spec');
   for (const field of ['stateDir','executable','profile','downloads']) {
@@ -17,8 +17,12 @@ export function validateNative(spec) {
   }
   if (spec.profile !== join(spec.stateDir, 'native-profile') || spec.downloads !== join(spec.stateDir, 'downloads'))
     throw new Error('Native browser requires dedicated profile and downloads in its control directory');
-  if (spec.additionalStopSpec !== undefined) {
-    const other = spec.additionalStopSpec;
+  if (spec.additionalStopSpec !== undefined && spec.additionalStopSpecs !== undefined)
+    throw new Error('Use one additional browser shutdown setting');
+  const additional = spec.additionalStopSpecs ?? (spec.additionalStopSpec === undefined ? [] : [spec.additionalStopSpec]);
+  if (!Array.isArray(additional) || new Set(additional).size !== additional.length)
+    throw new Error('Invalid additional browser shutdown specs');
+  for (const other of additional) {
     if (typeof other !== 'string' || !isAbsolute(other) || resolve(other) !== other || basename(other) !== 'config.json')
       throw new Error('Invalid additional browser shutdown spec');
     const within = (parent, child) => {
@@ -116,17 +120,20 @@ const lockOptions = { stale: 60_000, retries: { retries: 12, minTimeout: 250, ma
   staleRecovery: 'remove-if-definitely-stale' };
 const sdkModule = name => import('openclaw/plugin-sdk/' + name);
 // The host's preexisting shutdown adapter supplies the primary spec. Its
-// protected manifest may name one other owned controller in this environment.
+// protected manifest may name other owned controllers in this environment.
 export function nativeStopOrder(spec) {
   validateNative(spec);
-  if (!spec.additionalStopSpec) return [spec];
-  const path = spec.additionalStopSpec;
-  if (realpathSync(spec.stateDir) !== spec.stateDir || realpathSync(path) !== path)
+  const paths = spec.additionalStopSpecs ?? (spec.additionalStopSpec ? [spec.additionalStopSpec] : []);
+  if (!paths.length) return [spec];
+  if (realpathSync(spec.stateDir) !== spec.stateDir || paths.some(path => realpathSync(path) !== path))
     throw new Error('Browser shutdown bindings must be canonical');
-  const other = validateNative(JSON.parse(readFileSync(path,'utf8')));
-  if (other.additionalStopSpec || other.stateDir !== dirname(path) || other.executable !== spec.executable)
-    throw new Error('Additional browser shutdown identity differs');
-  return [other,spec];
+  const others = paths.map(path => {
+    const other = validateNative(JSON.parse(readFileSync(path,'utf8')));
+    if (other.additionalStopSpec || other.additionalStopSpecs || other.stateDir !== dirname(path) || other.executable !== spec.executable)
+      throw new Error('Additional browser shutdown identity differs');
+    return other;
+  });
+  return [...others,spec];
 }
 export async function stopNative(spec) {
   const { acquireFileLock } = await sdkModule('file-lock');

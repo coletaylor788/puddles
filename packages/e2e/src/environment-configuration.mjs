@@ -19,7 +19,7 @@ function environmentLeaf(path, category) {
   if (category === "path" && /^plugins\/entries\/agent-browser\/config\/(?:command|args\/[01])$/.test(joined)) return true;
   if (category === "path" && /^plugins\/entries\/anthropic\/config\/cliProfiles\/browser-agent\/protectedPaths\/[01]$/.test(joined)) return true;
   if (category === "path" && /^plugins\/entries\/secure-apple-calendar\/config\/agentProfiles\/[^/]+\/configDir$/.test(joined)) return true;
-  if (category === "account" && /^plugins\/entries\/secure-apple-calendar\/config\/agentProfiles\/(household|household-reader)\/(?:calendars\/[01]|defaultCalendar)$/.test(joined)) return true;
+  if (category === "account" && /^plugins\/entries\/secure-apple-calendar\/config\/agentProfiles\/(?:household|household-reader|friends|friends-reader)\/(?:calendars\/[01]|defaultCalendar)$/.test(joined)) return true;
   if (category === "port") return /^(?:port|[a-zA-Z]+Port)$/.test(leaf);
   if (category === "credential-reference") return /^secrets\/providers\/[^/]+\/path$/.test(joined);
   if (category === "account" && /^approvals\/plugin\/targets\/\d+\/(?:to|accountId)$/.test(joined)) return true;

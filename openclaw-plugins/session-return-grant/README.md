@@ -2,10 +2,11 @@
 
 Permit one agent to return an answer to an existing conversation owned by another
 agent while their ordinary cross-agent access remains denied. Configure
-`{"senderAgentId":"main","targetAgentId":"household"}` and enable the plugin.
+`{"senderAgentId":"main","targetAgentIds":["household","friends"]}` and enable
+the plugin. `targetAgentId` remains supported for one target.
 
 This uses OpenClaw's native scoped session-access API. It grants only `send`,
-only between the configured agents, and only for the target's current session
+only between the configured agents, and only for the selected target's current session
 incarnation. It grants no status, history, list, or reverse access. Worker,
 cron, and hook sessions cannot request or receive this grant. The plugin checks
 current configuration, live session entries, and the current run's loaded plugin

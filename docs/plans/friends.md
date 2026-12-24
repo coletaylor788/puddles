@@ -1,6 +1,6 @@
 # Extend Household to Friends and Family
 
-**Status:** Proposed
+**Status:** Production approved
 
 **Issue:** [#434](https://github.com/coletaylor788/puddles/issues/434)
 
@@ -14,7 +14,7 @@ Give Friends and Family the same assistant model as Household. Friends, the agen
 
 ```mermaid
 flowchart TD
-  Chat[Admitted iMessage DM or group] -->|Exact conversation| F[Friends]
+  Chat[OpenClaw app session] -->|Exact conversation| F[Friends]
   F <-->|Learn and reuse| S[Friends skills]
   F -->|Member schedules| J[Friends jobs]
   J -->|Run as Friends| F
@@ -54,7 +54,11 @@ Put this rule in the Friends agent’s `AGENTS.md`.
 
 For example, Sam and Jo are both going to dinner. Jo also has a family visit. When Sam asks about Friday, mention dinner and leave out the visit. In the dinner group, give the same answer even if Jo asks. In a DM with Jo, both plans may be relevant.
 
-#### When Friends joins in
+#### App access first
+
+Select Friends directly in the OpenClaw app. Ship with no Friends DM or group bindings and no new channel senders. Keep Main as the default. Owner questions can still use the existing owner DM and return to the originating app session. The group examples below describe later enrollment.
+
+#### When Friends joins in later
 
 The owner maintains the iMessage sender allowlists and maps each allowed DM and group directly to Friends in OpenClaw configuration. Answer every admitted human message, including group messages without a mention. Ignore echoes. The owner maintains group membership. Anyone in a selected chat can see its replies.
 
@@ -160,15 +164,15 @@ If a “yes” could refer to either a Household or Friends question, Main asks 
 
 ### Status
 
-**Approval:** Proposed. **Approval reference:** On December 23, 2026 the requester asked for a public design extending Household to Friends and Family with full calendar control and the same scoped skills and automations. The requester explicitly includes scheduling by members and accepts guidance-based disclosure within this shared trust boundary. The requester wants native routing and a separate instance of the standard internet worker. Implementation and deployment await approval.
+**Approval:** Production approved. **Approval reference:** On December 23, 2026 the requester approved implementation and shipping with no Friends bindings. Initial testing is in the OpenClaw app. Adding channel routes and moving TimeTree remain out of scope. The owner accepts the soft disclosure boundary within Friends.
 
-Review the proposed admission and group reply rules. Select the actual roster and calendar separately before activation.
+Implementation is in progress. The release requires independent review and native CI.
 
 ## Agent section
 
 ### State
 
-Design only. Public base `bfbb79d`, branch `codex/friends-tool-table`. Deployment bindings stay local.
+App-first implementation. Public base `722fe39`, branch `codex/ship-friends`. Deployment bindings stay local.
 
 ### Scope and acceptance criteria
 
@@ -191,7 +195,7 @@ The [2026.12.14 scheduling tool](https://github.com/openclaw/openclaw/blob/v2026
 
 Install the disclosure guidance in the Friends workspace’s `AGENTS.md` and include it in scheduled runs. Use the sender and conversation from the trusted route, plus available context about participants. Keep the shared calendar visible to the agent. Do not require a participant directory, event tags or a new authorization layer.
 
-Configure iMessage with `dmPolicy` and `groupPolicy` set to `allowlist`. Maintain `allowFrom`, `groupAllowFrom`, numeric `groups` entries with `requireMention: false` and exact direct and group peer `bindings`. Keep per-peer DM scope and the existing owner DM. Test unmatched routes. Add no membership monitor or custom router.
+Leave channel configuration unchanged for this release. For future enrollment, configure iMessage with `dmPolicy` and `groupPolicy` set to `allowlist`. Maintain `allowFrom`, `groupAllowFrom`, numeric `groups` entries with `requireMention: false` and exact direct and group peer `bindings`. Keep per-peer DM scope and the existing owner DM. Test unmatched routes. Add no membership monitor or custom router.
 
 Register only the Friends parent in the existing `persona-inherit` hook. Give all three roles separate workspaces. Preserve Household’s sandboxed editing, shell and scoped memory rules. Configure `friends-internet` through the [browser plugin’s existing agent mapping](../../openclaw-plugins/agent-browser/src/register.mjs) in `additionalAgents`. Provision its own launcher configuration, browser home, saved-login vault, profile, sockets, shutdown lock and downloads in each environment. Reuse the Household tool grants. Copy no browser data or credentials.
 
@@ -217,7 +221,7 @@ Exercise denied IDs, same-name calendars, missing profiles, read-only providers,
 
 ### Rollout and rollback
 
-Begin with one opted-in DM after audience review. Verify read access before exercising full event management. Check one configured group with recorded delivery. Use recording fixtures in DEV and TEST and bounded read-only PROD checks. To withdraw access, pause Friends jobs, stop Friends admission and pending returns, stop its browser, remove its persona entry and revoke its calendar and worker grants and restore previous bindings through CI. Preserve Household and Main. Reconcile any uncertain event with the owner before manual correction. Rolling back configuration does not remove shared events.
+Verify app selection and exact preservation of existing iMessage routes. No Friends DM or group enrollment in this release. Use recording fixtures in DEV and TEST and bounded read-only PROD checks. To withdraw access, pause Friends jobs, stop Friends admission and pending returns, stop its browser, remove its persona entry and revoke its calendar and worker grants and restore previous bindings through CI. Preserve Household and Main. Reconcile any uncertain event with the owner before manual correction. Rolling back configuration does not remove shared events.
 
 ### Review log
 
@@ -226,6 +230,6 @@ December 23, 2026. Checked Household persona inheritance, browser isolation and 
 ### Checklist
 
 - [x] Reconcile Household calendar and reminder behavior with the proposal.
-- [ ] Obtain design approval and confirm the shared audience.
+- [x] Obtain production approval for app access without channel bindings.
 - [ ] Verify route isolation, calendar enforcement, skill scope, scheduled runs and owner returns with recorded fixtures.
 - [ ] Complete review and approved release checks before enrolling friends.
