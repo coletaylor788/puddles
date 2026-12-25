@@ -1,0 +1,92 @@
+diff --git a/extensions/facetime/openclaw.plugin.json b/extensions/facetime/openclaw.plugin.json
+index 27b6449..b54a803 100644
+--- a/extensions/facetime/openclaw.plugin.json
++++ b/extensions/facetime/openclaw.plugin.json
+@@ -18,6 +18,7 @@
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
++      "captureApp": { "type": "boolean", "default": false },
+       "enabled": { "type": "boolean", "default": true },
+       "allowedCallers": {
+         "type": "array",
+diff --git a/extensions/facetime/src/config.ts b/extensions/facetime/src/config.ts
+index 8ba36f7..0ad1ed8 100644
+--- a/extensions/facetime/src/config.ts
++++ b/extensions/facetime/src/config.ts
+@@ -61,6 +61,7 @@ export function resolveFaceTimeConfig(input: unknown) {
+     throw new Error("realtime.instructions must not exceed 4000 characters");
+   }
+   return {
++    ...(raw.captureApp === true ? { captureApp: true } : {}),
+     enabled: asBoolean(raw.enabled) ?? true,
+     allowedCallers: normalizeTrimmedStringList(raw.allowedCallers),
+     realtime: {
+diff --git a/extensions/facetime/src/plugin-paths.ts b/extensions/facetime/src/plugin-paths.ts
+index 1a0e648..d545d8f 100644
+--- a/extensions/facetime/src/plugin-paths.ts
++++ b/extensions/facetime/src/plugin-paths.ts
+@@ -119,7 +119,21 @@ export async function inspectFaceTimeArtifacts() {
+   };
+ }
+ 
+-export async function ensureCaptureBinary(): Promise<string> {
++export async function ensureCaptureBinary(captureAppPluginRoot?: string): Promise<string> {
++  if (captureAppPluginRoot) {
++    const client = resolve(
++      captureAppPluginRoot,
++      "../../..",
++      "tools",
++      "facetime-capture",
++      "Puddles FaceTime Capture.app",
++      "Contents",
++      "Helpers",
++      "facetime-capture-client",
++    );
++    await access(client, constants.X_OK);
++    return client;
++  }
+   return (await resolveNativeInstall()).capture;
+ }
+ 
+diff --git a/extensions/facetime/src/runtime.ts b/extensions/facetime/src/runtime.ts
+index 257bd89..95ec1ab 100644
+--- a/extensions/facetime/src/runtime.ts
++++ b/extensions/facetime/src/runtime.ts
+@@ -96,7 +96,9 @@ export async function createFaceTimeRuntime(params: {
+   let driverInstallAbortController: AbortController | undefined;
+   let driverInstallTask: Promise<void> | undefined;
+   const isDriverInstallPending = () => driverInstall.phase === "installing";
+-  const captureBinary = await ensureCaptureBinary();
++  const captureBinary = await ensureCaptureBinary(
++    config.captureApp ? params.pluginRoot : undefined,
++  );
+   const { buildId: helperBuildId, ipcKey: helperIpcKey } = await ensureHelperArtifacts({
+     pluginRoot: params.pluginRoot,
+     runCommandWithTimeout: params.runtime.system.runCommandWithTimeout,
+diff --git a/extensions/facetime/tests/plugin-paths.test.ts b/extensions/facetime/tests/plugin-paths.test.ts
+index 89ef4e2..71aa238 100644
+--- a/extensions/facetime/tests/plugin-paths.test.ts
++++ b/extensions/facetime/tests/plugin-paths.test.ts
+@@ -37,6 +37,21 @@ describe("plugin paths", () => {
+     await expect(inspectFaceTimeNativePackage()).resolves.toBe(false);
+   });
+ 
++  it("uses the signed app's client for calls and preflight when selected", async () => {
++    vi.mocked(access).mockResolvedValue(undefined);
++    const client = await ensureCaptureBinary("/fixture/runtime/dist/extensions/facetime");
++    expect(client).toBe(
++      "/fixture/runtime/tools/facetime-capture/Puddles FaceTime Capture.app/Contents/Helpers/facetime-capture-client",
++    );
++    expect(access).toHaveBeenCalledTimes(1);
++    expect(readFile).not.toHaveBeenCalled();
++    vi.mocked(access).mockRejectedValue(new Error("capture app missing"));
++    await expect(ensureCaptureBinary("/fixture/runtime/dist/extensions/facetime")).rejects.toThrow(
++      "capture app missing",
++    );
++    expect(readFile).not.toHaveBeenCalled();
++  });
++
+   it("rejects an incompatible native protocol", async () => {
+     vi.mocked(readFile).mockImplementation(async (path) =>
+       typeof path === "string" && path.endsWith("native-protocol.env")
