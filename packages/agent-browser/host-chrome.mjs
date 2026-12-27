@@ -52,23 +52,30 @@ export async function stopHostChrome(spec, owned) {
     }
     return;
   }
-  const expected = () => {
+  const expected = (waitForExit = false) => {
     const actual = identity(data.pid);
     if (actual && actual !== data.identity) {
       const command = actual.slice(24).trim();
       if (actual.slice(0,24) !== data.identity.slice(0,24) ||
-        !(command === data.chromeCommand || command.endsWith(' ' + data.chromeCommand)))
+        (!waitForExit && !(command === data.chromeCommand || command.endsWith(' ' + data.chromeCommand))))
         throw new Error('Host Chrome process identity changed');
     }
     return Boolean(actual);
   };
   if (owned && owned.child.pid !== data.pid) throw new Error('Host Chrome child identity differs');
-  if (expected()) process.kill(data.pid, 'SIGTERM');
+  const signal = name => {
+    try { process.kill(data.pid, name); }
+    catch (error) { if (error.code !== 'ESRCH') throw error; }
+  };
+  if (expected()) signal('SIGTERM');
   for (const deadline = Date.now() + 10_000; ; ) {
-    if ((!owned || owned.exited()) && !expected()) break;
+    // A signalled process can change its displayed command while exiting.
+    // Waiting still requires the same start identity; another signal requires
+    // the exact owned command again, including before forced shutdown.
+    if ((!owned || owned.exited()) && !expected(true)) break;
     if (Date.now() >= deadline) {
-      if (expected()) process.kill(data.pid, 'SIGKILL');
-      for (const forceDeadline = Date.now() + 5000; expected() || (owned && !owned.exited()); ) {
+      if (expected()) signal('SIGKILL');
+      for (const forceDeadline = Date.now() + 5000; expected(true) || (owned && !owned.exited()); ) {
         if (Date.now() >= forceDeadline) throw new Error('Host Chrome remains after shutdown');
         await delay(50);
       }

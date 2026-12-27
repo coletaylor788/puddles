@@ -18,7 +18,7 @@ writeFileSync('arguments.json',JSON.stringify(process.argv.slice(2)));
 if(process.env.FIXTURE_MODE==='exit')process.exit(7);
 const server=http.createServer((_,res)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify({webSocketDebuggerUrl:endpoint}));});
 server.listen(port,'127.0.0.1',()=>{if(process.env.FIXTURE_MODE!=='timeout')process.stderr.write('DevTools listening on '+endpoint+'\\n');});
-process.on('SIGTERM',()=>server.close(()=>process.exit(0)));\n`, {mode:0o755});
+process.on('SIGTERM',()=>{if(process.env.FIXTURE_MODE==='delayed-exit'){process.title='chrome-exiting';setTimeout(()=>server.close(()=>process.exit(0)),200);}else server.close(()=>process.exit(0));});\n`, {mode:0o755});
   const server=createServer();
   await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
   const port=server.address().port;
@@ -103,4 +103,12 @@ setInterval(()=>{},1000);
  assert.equal(running,false,'Unauthorised Chrome worker survived its parent');
  assert.equal(existsSync(join(spec.stateDir,'arguments.json')),false);
  await stopHostChrome(spec);
+});
+
+test('shutdown waits for its signalled child when its displayed command changes during exit',async t=>{
+ const spec=await fixture(t);
+ const owned=await startHostChrome(spec,'http://fixture',{PATH:process.env.PATH,FIXTURE_MODE:'delayed-exit'});
+ try {await stopHostChrome(spec);} finally {await owned.closed;}
+ assert.ok(owned.exited());
+ assert.equal(existsSync(join(spec.stateDir,'host-chrome.json')),false);
 });
