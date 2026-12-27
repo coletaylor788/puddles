@@ -60,7 +60,7 @@ function recoveryBackend(config, fromSnapshot, manifestDigest) {
       ? (single && multiple) || !Array.isArray(stops) || stops.length !== others.length ||
         stops.some((stop, index) => stop !== others[index])
       : single || multiple;
-    if (spec.version !== 2 || spec.stateDir !== control || spec.profile !== join(control,'native-profile') ||
+    if (![2,3].includes(spec.version) || (spec.version === 3 && (!Number.isInteger(spec.cdpPort) || spec.cdpPort < 1024 || spec.cdpPort > 65535)) || spec.stateDir !== control || spec.profile !== join(control,'native-profile') ||
         spec.downloads !== join(control,'downloads') || invalidStops)
       throw Error('Recovery browser specification is mixed or outside its assigned identity');
   }

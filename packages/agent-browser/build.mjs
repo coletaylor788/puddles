@@ -25,7 +25,7 @@ export async function prepareAgentBrowser(destination) {
   const binary = target && findNativeBinary(upstream, target);
   if (!binary) throw new Error('Packaged agent-browser platform executable is missing');
   materializeBinary(upstream, binary, target);
-  for (const file of ['launch.mjs', 'native.mjs', 'egress.mjs'])
+  for (const file of ['launch.mjs', 'native.mjs', 'egress.mjs', 'host-chrome.mjs'])
     cpSync(fileURLToPath(new URL('./' + file, import.meta.url)), join(destination, file));
   return resolve(destination);
 }

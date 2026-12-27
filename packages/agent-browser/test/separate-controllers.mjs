@@ -35,7 +35,7 @@ export async function verifySeparateControllers(runtime, paths) {
       await call(i,'open',{url:'about:blank'});
       await call(i,'eval',{script:'document.title="synthetic-role-'+i+'"'});
     }
-    const ports=specs.map(s=>readFileSync(join(s.profile,'DevToolsActivePort'),'utf8').trim().split('\n')[0]);
+    const ports=specs.map(s=>s.version===3 ? String(s.cdpPort) : readFileSync(join(s.profile,'DevToolsActivePort'),'utf8').trim().split('\n')[0]);
     assert.notEqual(ports[0],ports[1]);
     for (const i of [0,1]) {
       const logins=await call(i,'auth_list');

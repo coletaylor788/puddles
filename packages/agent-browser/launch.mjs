@@ -8,7 +8,7 @@ import { dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export function validateSpec(spec) {
-  if (spec.version === 2) return validateNative(spec);
+  if ([2,3].includes(spec.version)) return validateNative(spec);
   if (spec.version !== 1 || !/^sha256:[a-f0-9]{64}$/.test(spec.image ?? '')) throw new Error('Pinned browser image required');
   for (const key of ['docker', 'stateDir', 'profile', 'downloads']) {
     if (typeof spec[key] !== 'string' || !isAbsolute(spec[key]) || /[\0\r\n,]/.test(spec[key])) throw new Error('Absolute browser binding required: ' + key);
@@ -151,7 +151,7 @@ export function stopBrowser(spec, execute = dockerCommand) {
 // The native daemon outlives individual MCP clients. Close it before Docker
 // shutdown so backup and rollback see neither browser nor controller writers.
 export function stopService(spec, execute = execFileSync) {
-  if (spec.version === 2) return stopNative(spec);
+  if ([2,3].includes(spec.version)) return stopNative(spec);
   validateSpec(spec);
   const sockets = join(spec.stateDir, 'sockets');
   if (existsSync(sockets)) {
@@ -167,14 +167,14 @@ export function stopService(spec, execute = execFileSync) {
 }
 export function readBrowserSpec(specPath) {
   const spec = validateSpec(JSON.parse(readFileSync(specPath, 'utf8')));
-  if (spec.version === 2 && (realpathSync(specPath) !== specPath || dirname(specPath) !== spec.stateDir)) {
+  if ([2,3].includes(spec.version) && (realpathSync(specPath) !== specPath || dirname(specPath) !== spec.stateDir)) {
     throw new Error('Native browser state must belong to its own specification directory');
   }
   return spec;
 }
 export async function launch(specPath) {
   const spec = readBrowserSpec(specPath);
-  if (spec.version === 2) return launchNative(spec);
+  if ([2,3].includes(spec.version)) return launchNative(spec);
   const browser = await ensureBrowser(spec);
   const home = join(spec.stateDir, 'home'), sockets = join(spec.stateDir, 'sockets');
   mkdirSync(home, { recursive: true, mode: 0o700 });

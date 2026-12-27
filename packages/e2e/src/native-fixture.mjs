@@ -51,6 +51,9 @@ export function fixtureEnv(context) {
   return {
     ...(process.env.PUDDLES_PROCESS_SCOPES === undefined ? {} : { PUDDLES_PROCESS_SCOPES: process.env.PUDDLES_PROCESS_SCOPES }),
     PATH: `${dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+    // This fixture owns its mocked channel and provider, including their children.
+    // An outer rehearsal preload must not intercept its independent recordings.
+    NODE_OPTIONS: "",
     HOME: context.home, USERPROFILE: context.home,
     TMPDIR: context.tempDir, TMP: context.tempDir, TEMP: context.tempDir,
     XDG_CONFIG_HOME: join(context.home, ".config"), XDG_CACHE_HOME: join(context.home, ".cache"),

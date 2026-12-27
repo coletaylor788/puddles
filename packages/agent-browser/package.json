@@ -5,8 +5,8 @@
   "type": "module",
   "devDependencies": { "agent-browser": "0.43.0" },
   "scripts": {
-    "build": "node --check build.mjs && node --check configuration.mjs && node --check launch.mjs",
-    "lint": "node --check build.mjs && node --check configuration.mjs && node --check launch.mjs",
+    "build": "node --check build.mjs && node --check configuration.mjs && node --check launch.mjs && node --check native.mjs && node --check host-chrome.mjs && node --check egress.mjs",
+    "lint": "node --check build.mjs && node --check configuration.mjs && node --check launch.mjs && node --check native.mjs && node --check host-chrome.mjs && node --check egress.mjs",
     "test": "node --test test/*.test.mjs"
   }
 }
