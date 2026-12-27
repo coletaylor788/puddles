@@ -142,7 +142,7 @@ where its inputs are safely available. Focused results never replace full qualif
 The native cohost adapter checks frozen slot rendering, shared assets, packaged
 executables and installed shutdown compatibility before running or reusing the
 full suite. It also checks the current browser shutdown roster through the
-installed reader. These checks are read-only. Deployment repeats the checks
+installed reader and backup format validator. These checks are read-only. Deployment repeats the checks
 that depend on current state. Cheap companion source tests run before the
 expensive installed and mapped checks.
 

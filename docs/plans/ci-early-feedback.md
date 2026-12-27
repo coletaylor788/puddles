@@ -22,7 +22,7 @@ Final fixture cleanup attempts the installed service join before verifying its r
 
 #### Earlier checks
 
-The application adapter validates frozen slot configuration, shared assets, packaged executables and installed shutdown compatibility before full qualification or reuse. It reads the current browser shutdown roster without starting services or changing state. Deployment repeats state-sensitive checks.
+The application adapter validates frozen slot configuration, shared assets, packaged executables and installed shutdown compatibility before full qualification or reuse. It reads the current browser shutdown roster and invokes the installed backup format validator without starting services or changing state. Deployment repeats state-sensitive checks.
 
 Cheap companion source tests run before installed preflight and mapped upstream tests. The compatibility gate includes the regressions implicated by recent late failures. Feature owners run affected focused cases locally before submission; full qualification remains required.
 
@@ -55,7 +55,7 @@ The companion adapter owns the executable changes. The public CI guide records t
 
 ### Validation
 
-All 25 focused regressions, 28 early source cases and 511 private tooling tests pass, with no skips. Maintenance checks also pass. The read-only prerequisites pass against a retained real candidate and current host bindings.
+All 26 focused regressions, 28 early source cases and 512 private tooling tests pass, with no skips. Maintenance checks also pass. The read-only prerequisites pass against a retained real candidate and current host bindings, and reject the actual old backup validator. The public release suite passes 188 Node tests and 387 Vitest tests before adopting the already-landed backup compatibility correction.
 
 ### Rollout and rollback
 
@@ -63,7 +63,7 @@ Publish the paired source and install the reviewed tool version between closed t
 
 ### Review log
 
-The retained reviewer reports no actionable findings and independently passes all 25 focused regressions. Callback tests use a fake installed join; recovery from every unusable candidate launcher is not claimed.
+The retained reviewer reports no actionable findings and independently passes all 26 focused regressions. Callback tests use a fake installed join; recovery from every unusable candidate launcher is not claimed.
 
 ### Checklist
 
