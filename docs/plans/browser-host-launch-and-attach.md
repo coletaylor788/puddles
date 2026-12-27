@@ -1,7 +1,7 @@
 # Host-launched Chrome with agent-browser attachment
 
 Status: Implemented and reviewed. Final validation and release are in progress.
-Issue: Not yet published
+Issue: https://github.com/coletaylor788/puddles/issues/445
 Last updated: 2026-12-26
 
 ## Human section
@@ -41,7 +41,7 @@ Each browser role and environment keeps separate state and ports. Retain existin
 
 **Approval:** Production approved. **Approval reference:** The requester replied “Approved” on 2026-12-26 after reviewing this design. Scope includes implementation, validation, landing and production deployment. The explicit prohibition on inspecting or communicating with other sessions remains in force.
 
-The implementation and complete paired review are complete. Focused launch, binding, recovery and ordering tests pass. Final installed qualification and the full application build are in progress. No production state has changed. The session owns one registered workspace on Work; other sessions have not been inspected or contacted.
+The implementation and complete paired review are complete. Focused launch, binding, recovery and ordering tests pass. Final installed qualification and the complete native application build pass. Full application qualification is in progress. No production state has changed. The session owns one registered workspace on Work; other sessions have not been inspected or contacted.
 
 ## Agent section
 
@@ -76,7 +76,7 @@ The paired companion checkout was created from freshly fetched main. It generate
 
 ### Validation
 
-Run focused browser package and plugin checks through `puddles-dev`, with all scratch on Work. Qualify the actual packaged stock CLI against host-launched Chrome, including renderer sandbox, network denial, persistence, login, downloads and owned cleanup. Then follow the application build, DEV, review and production CI gates within the approved scope. Focused browser tests and plugin tests pass. The installed proof passed on direct host launch; it is being repeated after the worker remediation. Both complete independent release suites passed. The full native application build uses this task's fresh pinned source and unchanged maintained patches. Full application qualification and DEV, TEST and PROD are still required.
+Run focused browser package and plugin checks through `puddles-dev`, with all scratch on Work. Qualify the actual packaged stock CLI against host-launched Chrome, including renderer sandbox, network denial, persistence, login, downloads and owned cleanup. Then follow the application build, DEV, review and production CI gates within the approved scope. Focused browser tests and plugin tests pass. The final worker-based installed proof passed. Both complete independent release suites passed; the affected recovery tests passed again after remediation. The full native application build uses this task's fresh pinned source and unchanged maintained patches. Full application qualification and DEV, TEST and PROD are still required. The first qualification attempt stopped at setup without the paired public-root binding. A later run exposed an omitted unchanged packaged CLI; its owned processes closed and the output was rebuilt with that asset. The corrected full run is in progress. The installed tool-version guard currently holds the reviewed stop adapter with “CI tooling retention is busy”; shared locks and other sessions are untouched.
 
 ### Rollout and rollback
 
