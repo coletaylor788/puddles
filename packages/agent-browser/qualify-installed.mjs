@@ -14,7 +14,7 @@ for(const path of [spec.stateDir,spec.profile,spec.downloads]) {
  const child=relative(disposableRoot,path);
  assert.ok(child && !child.startsWith('..') && !isAbsolute(child),'Qualification must use the disposable installed environment');
 }
-if (spec.version === 2) {
+if ([2,3].includes(spec.version)) {
  const { qualifyNative } = await import('./qualify-native.mjs');
  await qualifyNative(runtime, specPathInput);
  for (const additionalPath of additionalPaths) {

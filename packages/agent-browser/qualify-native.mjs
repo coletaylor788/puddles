@@ -10,7 +10,9 @@ import { connect } from './test/mcp-client.mjs';
 // Use the browser socket from this synthetic profile. Agent tools do not expose
 // browser-level CDP or this qualification entry point.
 async function assertNativeSandbox(spec) {
-  const [port, path] = readFileSync(join(spec.profile, 'DevToolsActivePort'), 'utf8').trim().split('\n');
+  const [port, path] = spec.version === 3
+    ? [String(spec.cdpPort), new URL((await (await fetch('http://127.0.0.1:' + spec.cdpPort + '/json/version')).json()).webSocketDebuggerUrl).pathname]
+    : readFileSync(join(spec.profile, 'DevToolsActivePort'), 'utf8').trim().split('\n');
   assert.match(port, /^\d+$/);
   assert.match(path, /^\/devtools\/browser\/[a-f0-9-]+$/);
   const cdp = new WebSocket('ws://127.0.0.1:' + port + path);
@@ -28,6 +30,13 @@ async function assertNativeSandbox(spec) {
     const {processInfo} = await diagnostic('SystemInfo.getProcessInfo');
     const browser = processInfo.find(p=>p.type.toLowerCase()==='browser');
     assert.ok(Number.isSafeInteger(browser?.id) && browser.id>1, 'Missing fixture browser PID');
+    if (spec.version === 3) {
+      const owner = JSON.parse(readFileSync(join(spec.stateDir,'host-chrome.json'),'utf8'));
+      assert.equal(browser.id, owner.pid, 'Agent-browser must control the Chrome child launched by the host');
+      const config = JSON.parse(readFileSync(join(spec.stateDir,'native-config.json'),'utf8'));
+      assert.equal(new URL(config.cdp).port, String(spec.cdpPort));
+      for (const key of ['executablePath','profile','args','headed']) assert.ok(!Object.hasOwn(config,key));
+    }
     // Chrome exposes Browser.getBrowserCommandLine only with --enable-automation.
     // Read the command of this browser PID without changing the product launch.
     const command = execFileSync('/bin/ps',['-ww','-p',String(browser.id),'-o','command='],{encoding:'utf8',timeout:3000});
@@ -90,7 +99,10 @@ export async function qualifyNative(runtime, specPath) {
   try {
     for (const server of [target,site]) { server.listen(0, '127.0.0.1'); await once(server, 'listening'); }
     mcp = await connect(join(runtime, 'launch.mjs'), env, [specPath]);
+    console.log('Checking stock attachment to the host browser');
+    await call('get_title');
     for (const name of ['open','read']) {
+      console.log('Checking native private-network denial:', name);
       const result = await mcp.call('agent_browser_' + name, { url: 'http://127.0.0.1:' + target.address().port + '/' });
       assert.ok(result.result?.isError, name + ' must deny a local URL');
     }
@@ -105,6 +117,7 @@ export async function qualifyNative(runtime, specPath) {
       '--username','fixture','--password-stdin'], { cwd: spec.stateDir, env: { ...env, AGENT_BROWSER_SOCKET_DIR:'owner-sockets' },
         input: password + '\n', timeout: 15_000, stdio: ['pipe','pipe','pipe'] });
     mcp = await start();
+    console.log('Checking synthetic login navigation');
     await call('open', { url: origin + '/login' });
     await call('auth_login', { name: 'fixture' });
     assert.match(JSON.stringify(await call('eval',{script:'document.body.innerText'})), /Signed in to fixture/);

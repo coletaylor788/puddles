@@ -1,8 +1,10 @@
 # Native browser integration
 
 The Gateway registers a selected set of Vercel agent-browser MCP tools for the
-browser role. Vercel launches the configured Chrome executable and controls it
-through CDP. Chrome uses its normal renderer sandbox and a dedicated user-data
+browser role. The host launcher starts the configured Chrome executable on the
+port specified in its trusted version 3 configuration, waits for its CDP endpoint,
+then runs stock agent-browser attached to that browser. Agent-browser controls
+Chrome through CDP. Chrome uses its normal renderer sandbox and a dedicated user-data
 directory. Set `headless: false` to let the owner use that window for sign-in or
 MFA. The launch specification accepts an optional IANA time zone.
 
@@ -12,7 +14,7 @@ Keep the primary browser’s existing configuration. To give another role its ow
 
 ## State and owner access
 
-The version 2 specification names an absolute `stateDir`, the Chrome
+The version 3 specification adds an explicit integer `cdpPort` (1024–65535) and names an absolute `stateDir`, the Chrome
 `executable`, `stateDir/native-profile` as its `profile`, and
 `stateDir/downloads` as its `downloads`. Use a control directory outside the
 agent's writable mounts. Grant the browser role read-only access to the exact
@@ -41,10 +43,13 @@ spec. Closing an individual MCP session still affects only that role.
 The launcher starts a loopback proxy. For each new origin the proxy calls
 OpenClaw's SSRF policy to resolve and validate addresses, then connects to a
 validated address. Chrome proxies loopback destinations too. The stateless
-Vercel URL reader uses the same proxy. The controller closes Chrome before
-stopping the proxy. The normal host shutdown calls `launch.mjs stop SPEC` before
+Vercel URL reader uses the same proxy. The host closes the agent-browser controller, stops and joins its owned Chrome
+process, then closes the proxy. It records Chrome's exact process identity for
+interrupted cleanup. A port collision or startup failure never attaches to an
+unowned browser. The normal host shutdown calls `launch.mjs stop SPEC` before
 backup or rollback. The launcher can also close the previous version's Docker
-controller when it receives a version 1 specification.
+controller when it receives a version 1 specification. Version 2 retains the
+previous agent-browser-owned native launch for recovery.
 
 The dedicated Chrome profile disables file selection dialogs, direct UDP for
 WebRTC, and local file navigation. The plugin omits upload, browser launch
@@ -60,3 +65,8 @@ against a loopback witness and positive cases against a synthetic site. The
 synthetic site handles requests on a test-only proxy port. Qualification covers
 saved login, persistent state, expiry, MFA, chooser cancellation, screenshots,
 downloads, and closure.
+
+For a focused installed check with explicit host prerequisites, run
+`node test/qualify-host-attach.mjs /absolute/chrome /absolute/openclaw-package`
+through the development wrapper. It uses disposable Work state, the packaged
+stock CLI, and synthetic sites.

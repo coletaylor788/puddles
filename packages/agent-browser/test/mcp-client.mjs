@@ -27,7 +27,7 @@ export async function connect(entry, env, args = ['mcp', '--tools', 'core,state,
   function request(method, params = {}) {
     const id = next++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { pending.delete(id); reject(new Error('MCP request timed out: ' + method)); }, 30_000);
+      const timer = setTimeout(() => { pending.delete(id); reject(new Error('MCP request timed out: ' + method)); }, 60_000);
       pending.set(id, { resolve, reject, timer }); send({ id, method, params });
     });
   }

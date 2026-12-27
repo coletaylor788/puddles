@@ -321,15 +321,19 @@ flowchart TB
 
 The shipped [Vercel browser integration](../plans/completed/vercel-browser-authentication.md)
 uses stock agent-browser MCP on the trusted host. Claude Code runs the personal
-browser agent with workspace Bash and file restrictions. Chromium runs in a Docker
-container with only its profile and downloads mounted. The Vercel vault, encryption
-key, and CDP control files stay in protected host state. The browser profile holds
-website sessions inside that dedicated browser boundary, not the agent's shell.
+browser agent with workspace Bash and file restrictions. Native Chrome uses its
+renderer sandbox and a dedicated profile outside the agent's writable mounts.
+The host launcher starts Chrome on an explicit loopback CDP port, waits for the
+owned endpoint, and starts stock agent-browser attached to it. The host owns
+Chrome shutdown and interrupted cleanup. The Vercel vault, encryption key, CDP
+control files and browser profile stay in protected host state. Agents receive
+only a read-only downloads mount. The existing policy proxy validates web
+destinations before dialing, including loopback destinations.
 
 The trusted MCP server is not itself filesystem-confined. Native screenshots
 accept an output path and can overwrite a writable host file with image bytes.
 This accepted file-corruption risk does not grant shell/file tools vault access;
-it also means the browser container does not confine every host MCP write.
+the trusted browser controller is not confined by Chrome's renderer sandbox.
 
 Vercel performs named login internally. Normal results do not return the password.
 Page evaluation remains available under an explicit behavioral rule: the agent must

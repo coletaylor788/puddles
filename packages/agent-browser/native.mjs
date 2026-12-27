@@ -5,12 +5,16 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { startBrowserProxy } from './egress.mjs';
+import { startHostChrome, stopHostChrome } from './host-chrome.mjs';
 
 const cli = fileURLToPath(new URL('./upstream/bin/agent-browser.js', import.meta.url));
 export function validateNative(spec) {
-  const keys = new Set(['version','stateDir','executable','profile','downloads','headless','timezone','additionalStopSpec','additionalStopSpecs']);
+  const keys = new Set(['version','stateDir','executable','profile','downloads','headless','timezone','additionalStopSpec','additionalStopSpecs','cdpPort']);
   if (Object.keys(spec).some(key => !keys.has(key))) throw new Error('Unsupported native browser setting');
-  if (spec.version !== 2 || typeof spec.headless !== 'boolean') throw new Error('Invalid native browser spec');
+  if (![2,3].includes(spec.version) || typeof spec.headless !== 'boolean') throw new Error('Invalid native browser spec');
+  if (spec.version === 3 && (!Number.isInteger(spec.cdpPort) || spec.cdpPort < 1024 || spec.cdpPort > 65535))
+    throw new Error('Explicit native Chrome CDP port required');
+  if (spec.version === 2 && spec.cdpPort !== undefined) throw new Error('Host Chrome requires specification version 3');
   for (const field of ['stateDir','executable','profile','downloads']) {
     if (typeof spec[field] !== 'string' || !isAbsolute(spec[field]) || /[\0\r\n]/.test(spec[field]))
       throw new Error('Absolute native browser binding required: ' + field);
@@ -101,6 +105,7 @@ function closeDaemonSessions(spec, socketDir, executable) {
 }
 function closeBrowserClient(spec, executable) {
   closeDaemonSessions(spec, 'native-sockets', executable);
+  if (spec.version === 3) return; // The host closes externally launched Chrome separately.
   const singleton = join(spec.profile, 'SingletonLock');
   for (const deadline = Date.now() + 5000; lstatSync(singleton, {throwIfNoEntry:false}); ) {
     const pid = Number(/-(\d+)$/.exec(readlinkSync(singleton))?.[1]);
@@ -140,7 +145,7 @@ export async function stopNative(spec) {
   for (const owned of nativeStopOrder(spec)) {
     if (!existsSync(owned.stateDir)) continue;
     const lock = await acquireFileLock(join(owned.stateDir, 'native-controller'), lockOptions);
-    try { closeNative(owned); } finally { await lock.release(); }
+    try { closeNative(owned); if (owned.version === 3) await stopHostChrome(owned); } finally { await lock.release(); }
   }
 }
 export async function launchNative(spec, { executable = cli, connectionProxy = startBrowserProxy,
@@ -149,27 +154,50 @@ export async function launchNative(spec, { executable = cli, connectionProxy = s
   directory(spec.stateDir);
   const { acquireFileLock } = await sdk('file-lock');
   const lock = await acquireFileLock(join(spec.stateDir, 'native-controller'), lockOptions);
-  let proxy, child;
-  const stop = () => child?.kill('SIGTERM');
+  let proxy, child, chrome, forceStop;
+  const terminateMcp = () => {
+    child?.kill('SIGTERM');
+    forceStop ??= setTimeout(() => child?.kill('SIGKILL'), 5000);
+    forceStop.unref();
+  };
+  const abort = new AbortController();
+  const stop = () => { abort.abort(new Error('Browser launcher stopped')); terminateMcp(); };
+  process.once('SIGINT', stop); process.once('SIGTERM', stop);
   try {
     closeBrowserClient(spec, executable);
+    if (spec.version === 3) await stopHostChrome(spec);
     prepareNative(spec);
     const { resolvePinnedHostnameWithPolicy } = await sdk('ssrf-runtime');
     proxy = await connectionProxy(host => resolvePinnedHostnameWithPolicy(host, { signal: AbortSignal.timeout(10_000) }));
     const config = join(spec.stateDir, 'native-config.json');
-    writeJson(config, { headed: !spec.headless, executablePath: spec.executable, profile: spec.profile,
+    const settings = { headed: !spec.headless, executablePath: spec.executable, profile: spec.profile,
       downloadPath: spec.downloads, proxy: proxy.url, proxyBypass: '<-loopback>',
       args: ['--disable-quic','--webrtc-ip-handling-policy=disable_non_proxied_udp','--disable-sync',
-        '--disable-extensions','--disable-background-networking','--disable-component-update','--no-first-run'].join('\n') });
+        '--disable-extensions','--disable-background-networking','--disable-component-update','--no-first-run'].join('\n') };
     const env = { ...nativeEnvironment(spec), HTTP_PROXY: proxy.url, HTTPS_PROXY: proxy.url, ALL_PROXY: proxy.url, NO_PROXY: '' };
+    if (spec.version === 3) {
+      chrome = await startHostChrome(spec, proxy.url, nativeEnvironment(spec), {signal:abort.signal});
+      for (const key of ['headed','executablePath','profile','args','proxyBypass']) delete settings[key];
+      settings.cdp = chrome.endpoint;
+      env.AGENT_BROWSER_CDP = chrome.endpoint;
+    }
+    abort.signal.throwIfAborted();
+    writeJson(config, settings);
     child = spawn(process.execPath, [executable, 'mcp', '--tools', 'core,state,tabs,mobile', '--config', config], {
       env, cwd: spec.stateDir, stdio: 'inherit' });
-    process.once('SIGINT', stop); process.once('SIGTERM', stop);
-    const [code, signal] = await once(child, 'close');
+    const finished = once(child, 'close');
+    let browserExited = false;
+    if (chrome) chrome.closed.then(() => { browserExited = true; terminateMcp(); });
+    const [code, signal] = await finished;
+    if (browserExited && !abort.signal.aborted) throw new Error('Host Chrome exited while MCP was active');
     if (code && !signal) throw new Error('Native browser MCP exited with code ' + code);
   } finally {
+    clearTimeout(forceStop);
     process.off('SIGINT', stop); process.off('SIGTERM', stop);
     try { closeBrowserClient(spec, executable); }
-    finally { await proxy?.close(); await lock.release(); }
+    finally {
+      try { if (spec.version === 3) await stopHostChrome(spec, chrome); }
+      finally { try { await proxy?.close(); } finally { await lock.release(); } }
+    }
   }
 }

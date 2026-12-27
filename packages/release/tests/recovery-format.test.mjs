@@ -18,7 +18,7 @@ test('ordinary captures rotate the sole recovery point from mixed to native and 
   const settings = {agents:{defaults:{sandbox:{backend:'macos-workspace',docker:{image}}}},plugins:{entries:{'macos-workspace':{enabled:true}}}};
   save(config,settings);
   const personal = join(root,'personal'), secondary = join(root,'secondary');
-  const spec = path => ({version:2,stateDir:path,profile:join(path,'native-profile'),downloads:join(path,'downloads')});
+  const spec = path => ({version:3,cdpPort:path===personal?9222:9223,stateDir:path,profile:join(path,'native-profile'),downloads:join(path,'downloads')});
   for (const [name,path] of [['personal',personal],['secondary',secondary]]) {
     mkdirSync(path); backup.paths.push({name,path});
     save(join(path,'config.json'),{...spec(path),...(path === personal ? {additionalStopSpec:join(secondary,'config.json')} : {})});
@@ -45,6 +45,9 @@ test('ordinary captures rotate the sole recovery point from mixed to native and 
   delete settings.agents.defaults.sandbox.docker.image;
   save(config,settings);
   save(join(secondary,'config.json'),{version:1});
+  await assert.rejects(replaceBackup(backup,{},run), /browser specification is mixed/);
+  save(join(secondary,'config.json'),spec(secondary));
+  save(join(secondary,'config.json'),{...spec(secondary),cdpPort:0});
   await assert.rejects(replaceBackup(backup,{},run), /browser specification is mixed/);
   save(join(secondary,'config.json'),spec(secondary));
   const native = await replaceBackup(backup,{},run);
