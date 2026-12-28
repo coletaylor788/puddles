@@ -352,6 +352,10 @@
       ]
     },
     {
+      "name": "facetime-capture-app",
+      "tests": ["extensions/facetime/tests/plugin-paths.test.ts"]
+    },
+    {
       "name": "talk-command-failure-delivery",
       "tests": [
         "src/gateway/server.talk-consult-session-runtime.test.ts"

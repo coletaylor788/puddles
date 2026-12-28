@@ -38,6 +38,7 @@ patch inventory and application commands do not authorize a new or changed patch
 | [`subagent-cross-agent-spawn-fix.patch`](subagent-cross-agent-spawn-fix.md) | Allow an explicitly named specialist to use its configured tools in its own sandbox |
 | [`skill-workshop-sandbox-fix.patch`](skill-workshop-sandbox-fix.md) | Honor a named sandbox grant for a chat to manage its agent’s own learned skills |
 | [`facetime-live-consult.patch`](facetime-live-consult.md) | Let a voice model ask the agent for help during an authorized FaceTime call |
+| [`facetime-capture-app.patch`](facetime-capture-app.md) | Use the signed capture app for FaceTime calls and audio preflight |
 | [`talk-gateway-binding.patch`](talk-gateway-binding.md) | Preserve the authenticated Gateway binding in admitted voice consultations |
 
 Each patch has a neighboring document explaining its behavior and history.
