@@ -134,6 +134,18 @@ This early check complements installed DEV acceptance. The full application
 suite remains required before TEST and production deployment; its receipt cannot
 be replaced by a compatibility result.
 
+Run changed package tests and affected source, mapped and installed cases in the
+feature's local loop before submitting DEV. Use the maintained focused runner
+described in the application guide. A late failure should gain an earlier check
+where its inputs are safely available. Focused results never replace full qualification.
+
+The native cohost adapter checks frozen slot rendering, shared assets, packaged
+executables and installed shutdown compatibility before running or reusing the
+full suite. It also checks the current browser shutdown roster through the
+installed reader and backup format validator. These checks are read-only. Deployment repeats the checks
+that depend on current state. Cheap companion source tests run before the
+expensive installed and mapped checks.
+
 ## Recovery and storage
 
 An interrupted worker's child PID, start identity, and process scope are reconciled
@@ -141,6 +153,11 @@ before recovery. DEV interruption fails that run and tears down. Production uses
 the existing backup recovery state machine. Cleanup failure retains environment
 ownership; a later run cannot occupy a slot that an old cleanup can still stop.
 Host restart resumes registration, interrupted execution, and unfinished cleanup.
+
+Final fixture cleanup attempts the installed service join before verifying
+recorded fixture consumers. A candidate launcher failure must not prevent the
+independent join attempt. Uncertain consumers or failed shutdown still retain
+ownership and block slot removal.
 
 Each registration retains source heads/bases/trees and content digests. The
 source references its implementer's output; trust and exclusive ownership replace
