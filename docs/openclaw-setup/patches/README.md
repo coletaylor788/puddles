@@ -5,13 +5,15 @@ runner applies them in a detached worktree, builds the real runtime, runs the
 cumulative regressions, and rehearses the installed package. It never modifies
 the configured source checkout or patches installed distribution chunks.
 
-The selected stable release is OpenClaw 2026.12.14 at
-`2b74bd89eaeb454340f892c909d8c50dba9dff15`. It requires Node 24.16.0 or later
+The selected stable release is OpenClaw 2026.12.22 at
+`4c846a0888237bb5d255af8c4f21b62acf30b82e`. It requires Node 24.16.0 or later
 on 24.x, or Node 26.1.0 or later. Earlier runtimes can truncate SQLite text.
 Use the same exact Node binary for packaging, installed rehearsal, and the
 activated gateway. Keep the previous interpreter available for rollback.
 
-The 12.14 audit retains all current patch contracts. CLI sandbox preparation
+OpenClaw 12.22 binds the admitted Talk context itself. We keep the delegation
+regression. Native transcript probes use the resolved child environment.
+The profile patch still selects and isolates the login. CLI sandbox preparation
 now uses the native preparer and its resource stack once. The handoff patch
 keeps effective tool selection, host-only workspace custody, exact invocation
 checks, and the approved Claude child and cron exceptions. Specialist delegation
@@ -38,7 +40,7 @@ patch inventory and application commands do not authorize a new or changed patch
 | [`subagent-cross-agent-spawn-fix.patch`](subagent-cross-agent-spawn-fix.md) | Allow an explicitly named specialist to use its configured tools in its own sandbox |
 | [`skill-workshop-sandbox-fix.patch`](skill-workshop-sandbox-fix.md) | Honor a named sandbox grant for a chat to manage its agent’s own learned skills |
 | [`facetime-live-consult.patch`](facetime-live-consult.md) | Let a voice model ask the agent for help during an authorized FaceTime call |
-| [`talk-gateway-binding.patch`](talk-gateway-binding.md) | Preserve the authenticated Gateway binding in admitted voice consultations |
+| [`talk-gateway-binding.patch`](talk-gateway-binding.md) | Test the native Gateway binding in admitted voice consultations |
 
 Each patch has a neighboring document explaining its behavior and history.
 Register new patches and every applicable test in the cumulative manifest at

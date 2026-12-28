@@ -1,9 +1,8 @@
 diff --git a/extensions/skill-workshop/src/tool-availability.ts b/extensions/skill-workshop/src/tool-availability.ts
-index 0fe18d5223b..980cb16f6a5 100644
+index af43a8cc0..980cb16f6 100644
 --- a/extensions/skill-workshop/src/tool-availability.ts
 +++ b/extensions/skill-workshop/src/tool-availability.ts
-@@ -1,8 +1,12 @@
--/** Host-side Workshop access requires an unsandboxed run. */
+@@ -1,7 +1,12 @@
 +import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 +import { sandboxGrantsSkillWorkshop } from "openclaw/plugin-sdk/skill-workshop-host-runtime";
 +
@@ -18,17 +17,13 @@ index 0fe18d5223b..980cb16f6a5 100644
        detail: '"skill_workshop" is unavailable in sandboxed runs.',
        fix: "Use a non-sandboxed session for this agent, or manage its learned skills with the openclaw skills workshop CLI.",
 diff --git a/extensions/skill-workshop/src/tool-factory.ts b/extensions/skill-workshop/src/tool-factory.ts
-index fcd2f23b7c1..fc8cf76905a 100644
+index ce66fc9ef..616f9559c 100644
 --- a/extensions/skill-workshop/src/tool-factory.ts
 +++ b/extensions/skill-workshop/src/tool-factory.ts
-@@ -10,12 +10,17 @@ import { createSkillWorkshopTool } from "./tool.js";
+@@ -10,16 +10,23 @@ import { createSkillWorkshopTool } from "./tool.js";
  
  const WORKSHOP_PLUGIN_ID = "skill-workshop";
  
--/**
-- * Builds the Workshop tool for one run, or none. Sandboxed runs get none: Workshop writes the
-- * host-side skills root. The run owner withholds the tool in personal-default library turns.
-- */
 +/** The effective agent grant applies to every invocation source. */
  function createConfiguredSkillWorkshopTool(ctx: OpenClawPluginToolContext<2>) {
 -  if (resolveSkillWorkshopToolConstructionBlock({ sandboxed: ctx.sandboxed })) {
@@ -43,8 +38,7 @@ index fcd2f23b7c1..fc8cf76905a 100644
 +  ) {
      return null;
    }
-   // Only this plugin's own background fork is a review; core forks carry no plugin owner.
-@@ -23,8 +28,6 @@ function createConfiguredSkillWorkshopTool(ctx: OpenClawPluginToolContext<2>) {
+   const reviewOf =
      ctx.backgroundRun?.ownerPluginId === WORKSHOP_PLUGIN_ID
        ? ctx.backgroundRun.sourceSessionKey
        : undefined;
@@ -54,7 +48,7 @@ index fcd2f23b7c1..fc8cf76905a 100644
    const runId = ctx.runId?.trim();
    return createSkillWorkshopTool({
 diff --git a/extensions/skill-workshop/src/tool-policy-diagnostic.test.ts b/extensions/skill-workshop/src/tool-policy-diagnostic.test.ts
-index 79467d188a6..50e49576574 100644
+index 79467d188..50e495765 100644
 --- a/extensions/skill-workshop/src/tool-policy-diagnostic.test.ts
 +++ b/extensions/skill-workshop/src/tool-policy-diagnostic.test.ts
 @@ -68,6 +68,42 @@ describe("detectSkillWorkshopToolPolicyDiagnostic", () => {
@@ -101,12 +95,12 @@ index 79467d188a6..50e49576574 100644
      expect(await detect({ tools: { profile: "messaging" } }, false)).toBeNull();
    });
 diff --git a/extensions/skill-workshop/src/tool-policy-diagnostic.ts b/extensions/skill-workshop/src/tool-policy-diagnostic.ts
-index d14310b9185..b959520f801 100644
+index 41b0408d3..4e7e7e07b 100644
 --- a/extensions/skill-workshop/src/tool-policy-diagnostic.ts
 +++ b/extensions/skill-workshop/src/tool-policy-diagnostic.ts
-@@ -67,6 +67,8 @@ export async function detectSkillWorkshopToolPolicyDiagnostic(params: {
+@@ -61,6 +61,8 @@ export async function detectSkillWorkshopToolPolicyDiagnostic(params: {
+   }
    const { agentId, sandbox } = report;
-   const prefix = `Skill Workshop is active, but ${JSON.stringify(SKILL_WORKSHOP_TOOL_NAME)} is hidden for agent ${JSON.stringify(agentId)}:`;
    const constructionBlock = resolveSkillWorkshopToolConstructionBlock({
 +    config: params.config,
 +    agentId,
@@ -114,18 +108,18 @@ index d14310b9185..b959520f801 100644
    });
    if (constructionBlock) {
 diff --git a/src/agents/openclaw-plugin-tools.ts b/src/agents/openclaw-plugin-tools.ts
-index 1ec081455c2..74f419c9c7a 100644
+index f43546a79..4734ba78d 100644
 --- a/src/agents/openclaw-plugin-tools.ts
 +++ b/src/agents/openclaw-plugin-tools.ts
-@@ -65,6 +65,7 @@ import {
- import { preparePluginToolExecutionCapabilities } from "./plugin-tool-execution.js";
+@@ -70,6 +70,7 @@ import { preparePluginToolExecutionCapabilities } from "./plugin-tool-execution.
  import type { PreparedModelRuntimeSnapshot } from "./prepared-model-runtime.types.js";
  import type { AgentToolResult } from "./runtime/index.js";
+ import { markToolExecutionRefused } from "./tool-effect-receipt.js";
 +import { sandboxGrantsSkillWorkshop } from "./sandbox/tool-policy.js";
  import { normalizeToolPolicyName } from "./tool-policy.js";
  import { listsFixedToolSet } from "./tool-search-config.js";
  import { jsonResult, type AnyAgentTool } from "./tools/common.js";
-@@ -288,6 +289,7 @@ function applySkillLibraryGrant(
+@@ -302,6 +303,7 @@ function applySkillLibraryGrant(
    options: ResolveOpenClawPluginToolsOptions | undefined,
    registry: ReturnType<typeof getActivePluginRegistry> | undefined,
    fixedListing: boolean,
@@ -133,7 +127,7 @@ index 1ec081455c2..74f419c9c7a 100644
  ): AnyAgentTool[] {
    const grant = options?.skillLibraryAuthoring;
    if (!grant) {
-@@ -301,6 +303,16 @@ function applySkillLibraryGrant(
+@@ -315,6 +317,16 @@ function applySkillLibraryGrant(
      if (!pluginId || !skillAuthors.has(pluginId)) {
        return [tool];
      }
@@ -150,7 +144,7 @@ index 1ec081455c2..74f419c9c7a 100644
      if (grant.defaultTarget === "personal") {
        if (!fixedListing) {
          return [];
-@@ -567,6 +579,7 @@ function* resolveOpenClawPluginToolSteps(
+@@ -589,6 +601,7 @@ function* resolveOpenClawPluginToolSteps(
      params.options,
      runtimeRegistry,
      listsFixedToolSet(pluginToolInputs.context.sessionKey),
@@ -159,10 +153,10 @@ index 1ec081455c2..74f419c9c7a 100644
    for (const tool of pluginTools) {
      existingToolNames.add(tool.name);
 diff --git a/src/agents/sandbox/tool-policy.ts b/src/agents/sandbox/tool-policy.ts
-index 443eb6cdfbb..6c2f51ca560 100644
+index 56977ba3c..a8f4407d8 100644
 --- a/src/agents/sandbox/tool-policy.ts
 +++ b/src/agents/sandbox/tool-policy.ts
-@@ -152,6 +152,20 @@ export function isToolAllowed(policy: SandboxToolPolicy, name: string) {
+@@ -147,6 +147,20 @@ export function isToolAllowed(policy: SandboxToolPolicy, name: string) {
    return !blockedByDeny && !blockedByAllow;
  }
  
@@ -184,7 +178,7 @@ index 443eb6cdfbb..6c2f51ca560 100644
    cfg?: OpenClawConfig,
    agentId?: string,
 diff --git a/src/gateway/mcp-http.configured-mcp-authority.test.ts b/src/gateway/mcp-http.configured-mcp-authority.test.ts
-index 23ecc7b6749..4601e15ed82 100644
+index 167176c85..ed462d37c 100644
 --- a/src/gateway/mcp-http.configured-mcp-authority.test.ts
 +++ b/src/gateway/mcp-http.configured-mcp-authority.test.ts
 @@ -23,6 +23,7 @@ import {
@@ -195,9 +189,9 @@ index 23ecc7b6749..4601e15ed82 100644
  import { setRuntimeConfigSnapshot } from "../config/runtime-snapshot.js";
  import { resolveSessionStorePathCore } from "../config/sessions/paths.js";
  import { replaceSessionEntry } from "../config/sessions/session-accessor.js";
-@@ -198,6 +199,21 @@ beforeAll(async () => {
+@@ -187,6 +188,22 @@ beforeAll(async () => {
+       entries: {
          main: { workspace: state.workspaceDir },
-         // Same workspace, but every session runs sandboxed.
          sbx: { workspace: state.workspaceDir, sandbox: { mode: "all" } },
 +        sbxstar: {
 +          workspace: state.workspaceDir,
@@ -214,15 +208,22 @@ index 23ecc7b6749..4601e15ed82 100644
 +          sandbox: { mode: "all" },
 +          tools: { allow: ["skill_workshop"], sandbox: { tools: { deny: ["skill_workshop"] } } },
 +        },
-         // Sandboxed, with Workshop named in the sandbox tool policy.
++        // Sandboxed, with Workshop named in the sandbox tool policy.
          sbxw: {
            workspace: state.workspaceDir,
-@@ -273,11 +289,18 @@ async function prepareTurn(
-   signal: AbortSignal,
-   skillLibraryAuthoring?: SkillLibraryAuthoringCapability,
-   agentId = "main",
--  toolsAllow?: string[],
-+  toolsAllowOrSource?: string[] | boolean | "child" | "voice" | "cron" | "exec",
+           sandbox: { mode: "all" },
+@@ -261,16 +278,23 @@ async function prepareTurn(
+   {
+     skillLibraryAuthoring,
+     agentId = "main",
+-    toolsAllow,
++    toolsAllow: toolsAllowOrSource,
+   }: {
+     skillLibraryAuthoring?: SkillLibraryAuthoringCapability;
+     agentId?: string;
+-    toolsAllow?: string[];
++    toolsAllow?: string[] | boolean | "child" | "voice" | "cron" | "exec";
+   } = {},
  ) {
 +  const channelChat = Array.isArray(toolsAllowOrSource) ? false : (toolsAllowOrSource ?? false);
 +  const toolsAllow = Array.isArray(toolsAllowOrSource)
@@ -238,7 +239,7 @@ index 23ecc7b6749..4601e15ed82 100644
    const childEntry = (spawnedBy: string) => ({
      sessionId: sessionId + "-child",
      updatedAt: Date.now(),
-@@ -291,6 +314,7 @@ async function prepareTurn(
+@@ -284,6 +308,7 @@ async function prepareTurn(
      updatedAt: Date.now(),
      sessionStartedAt: Date.now(),
      permissionMode: "full" as const,
@@ -246,10 +247,11 @@ index 23ecc7b6749..4601e15ed82 100644
    };
    await replaceSessionEntry({ agentId, sessionKey }, entry);
    if (completion) {
-@@ -319,8 +343,19 @@ async function prepareTurn(
+@@ -312,9 +337,20 @@ async function prepareTurn(
      model: "sonnet",
      modelHasVision: false,
      prompt: "Use the probe server.",
+-    toolsAllow,
 +    ...(channelChat === "child" ? { spawnedBy: parentSessionKey } : {}),
 +    ...(channelChat === "cron" || channelChat === "exec"
 +      ? { inputProvenance: { kind: "internal_system" as const, sourceTool: channelChat } }
@@ -263,20 +265,21 @@ index 23ecc7b6749..4601e15ed82 100644
 +          senderIsOwner: !["voice", "cron", "exec", "child"].includes(String(channelChat)),
 +        }
 +      : {}),
-     toolsAllow,
++    toolsAllow,
      ...(skillLibraryAuthoring ? { skillLibraryAuthoring } : {}),
      runId,
-@@ -357,6 +392,7 @@ async function prepareTurn(
+     timeoutMs: 60_000,
+@@ -350,6 +386,7 @@ async function prepareTurn(
      };
    };
    return {
 +    context,
      rpc,
      call,
-     // The real grant store revokes the minted token.
-@@ -398,6 +434,67 @@ async function workshopDefinition(
-   return expectDefined(listed.body.result?.tools, "MCP catalog").find((tool) => tool.name === name);
- }
+     preparedToolNames: context.params.cliToolAvailability?.openClaw,
+@@ -441,6 +478,66 @@ it("skips unrelated plugin factories when the CLI mints an empty MCP grant", asy
+   expect(factory).not.toHaveBeenCalled();
+ });
  
 +it("creates and reads a learned skill from an explicitly granted sandboxed chat", async ({
 +  signal,
@@ -285,14 +288,14 @@ index 23ecc7b6749..4601e15ed82 100644
 +  const content =
 +    "---\nname: channel-workshop\ndescription: Fixture skill\n---\n\nRead the fixture.\n";
 +  const create = { action: "create", name, content };
-+  const denied = await prepareTurn("chat-denied", false, signal, undefined, "sbx", true);
++  const denied = await prepareTurn("chat-denied", false, signal, {agentId:"sbx", toolsAllow:true});
 +  expect(await workshopDefinition(denied)).toBeUndefined();
 +  expect((await denied.call("skill_workshop", create)).isError).toBe(true);
 +  const previous = await prepareTurn(
 +    "chat-granted",
 +    false,
 +    signal,
-+    {
++    {skillLibraryAuthoring:{
 +      target: "personal",
 +      defaultTarget: "personal",
 +      multipleProfiles: true,
@@ -301,11 +304,10 @@ index 23ecc7b6749..4601e15ed82 100644
 +        throw new Error("prior personal authority is unavailable");
 +      },
 +    },
-+    "sbxw",
-+    true,
++    agentId:"sbxw",toolsAllow:true},
 +  );
 +  expect(await workshopDefinition(previous)).toBeDefined();
-+  const granted = await prepareTurn("chat-granted", false, signal, undefined, "sbxw", true);
++  const granted = await prepareTurn("chat-granted", false, signal, {agentId:"sbxw", toolsAllow:true});
 +  expect(await workshopDefinition(granted)).toBeDefined();
 +  expect((await granted.call("skill_workshop", create)).isError).toBe(false);
 +  const result = await granted.call("skill_workshop", { action: "view", name });
@@ -317,9 +319,9 @@ index 23ecc7b6749..4601e15ed82 100644
 +  "uses granted Workshop through %s without changing its catalog",
 +  async (source, { signal }) => {
 +    const name = "workshop-" + source;
-+    const ownerTurn = await prepareTurn(name, false, signal, undefined, "sbxw", true);
++    const ownerTurn = await prepareTurn(name, false, signal, {agentId:"sbxw", toolsAllow:true});
 +    const ownerDefinition = await workshopDefinition(ownerTurn);
-+    const turn = await prepareTurn(name, false, signal, undefined, "sbxw", source);
++    const turn = await prepareTurn(name, false, signal, {agentId:"sbxw", toolsAllow:source});
 +    expect(await workshopDefinition(turn)).toEqual(ownerDefinition);
 +    expect(turn.context.promptToolNamesHash).toBe(ownerTurn.context.promptToolNamesHash);
 +    expect(await workshopDefinition(turn)).toBeDefined();
@@ -334,7 +336,7 @@ index 23ecc7b6749..4601e15ed82 100644
 +);
 +
 +it("uses granted Workshop on the conversation's completion turn", async ({ signal }) => {
-+  const turn = await prepareTurn("workshop-completion", true, signal, undefined, "sbxw");
++  const turn = await prepareTurn("workshop-completion", true, signal, {agentId:"sbxw", toolsAllow:undefined});
 +  expect(await workshopDefinition(turn)).toBeDefined();
 +  expect((await turn.call("skill_workshop", { action: "list" })).isError).toBe(false);
 +});
@@ -342,7 +344,7 @@ index 23ecc7b6749..4601e15ed82 100644
  it("serves complete configured-server instructions", async ({ signal }) => {
    const turn = await prepareTurn("allowed", false, signal);
    const initialized = await turn.rpc("initialize", {});
-@@ -504,7 +601,7 @@ it.for([
+@@ -543,7 +640,7 @@ it.for([
    { agentId: "sbx", policy: "default sandbox tool policy" },
    { agentId: "sbxw", policy: "sandbox policy allowing skill_workshop" },
  ])(
@@ -351,9 +353,9 @@ index 23ecc7b6749..4601e15ed82 100644
    async ({ agentId }, { signal }) => {
      const human: SkillLibraryAuthoringCapability = {
        target: "personal",
-@@ -534,11 +631,143 @@ it.for([
-     const completionTurn = await prepareTurn(name, true, signal, undefined, agentId, toolsAllow);
-     // The plugin withholds Workshop in sandboxed runs even when tool policy allows it.
+@@ -572,11 +669,139 @@ it.for([
+     );
+     const completionTurn = await prepareTurn(name, true, signal, { agentId, toolsAllow });
      expect(await workshopDefinition(completionTurn)).toEqual(humanDefinition);
 -    expect(humanDefinition).toBeUndefined();
 -    expect(await completionTurn.call("skill_workshop", create)).toEqual({
@@ -375,8 +377,8 @@ index 23ecc7b6749..4601e15ed82 100644
 +      expect(saved.isError).toBe(false);
 +      expect(saved.text).toContain(create.content.trim());
 +    }
-   },
- );
++  },
++);
 +
 +// Goal and stalled-turn followups carry an explicit expired capability.
 +it.for([
@@ -399,15 +401,15 @@ index 23ecc7b6749..4601e15ed82 100644
 +      },
 +    };
 +    const name = "expired-" + defaultTarget + "-" + explicitExpired;
-+    const owner = await prepareTurn(name, false, signal, human, "sbxw");
++    const owner = await prepareTurn(name, false, signal, {skillLibraryAuthoring:human,agentId:"sbxw"});
 +    const definitions = (await owner.rpc("tools/list")).body.result?.tools;
 +    const hash = owner.context.promptToolNamesHash;
 +    const continuation = await prepareTurn(
 +      name,
 +      true,
 +      signal,
-+      explicitExpired ? expireSkillLibraryAuthoring(human, "expired personal grant") : undefined,
-+      "sbxw",
++      {skillLibraryAuthoring:explicitExpired ? expireSkillLibraryAuthoring(human, "expired personal grant") : undefined,
++      agentId:"sbxw"},
 +    );
 +    expect((await continuation.rpc("tools/list")).body.result?.tools).toEqual(definitions);
 +    expect(continuation.context.promptToolNamesHash).toBe(hash);
@@ -421,8 +423,8 @@ index 23ecc7b6749..4601e15ed82 100644
 +    expect(read.text).toContain(content.trim());
 +    expect((await continuation.call("skill_library", { action: "list" })).isError).toBe(true);
 +    expect(personalCalls).toEqual([]);
-+  },
-+);
+   },
+ );
 +
 +async function withSharedSandboxWildcard(run: () => Promise<void>) {
 +  const previous = config.tools!.sandbox;
@@ -452,7 +454,7 @@ index 23ecc7b6749..4601e15ed82 100644
 +        },
 +      };
 +      const name = "wildcard-" + source;
-+      const owner = await prepareTurn(name, false, signal, human, "sbxstar", true);
++      const owner = await prepareTurn(name, false, signal, {skillLibraryAuthoring:human,agentId:"sbxstar",toolsAllow:true});
 +      const catalog = (await owner.rpc("tools/list")).body.result?.tools;
 +      const hash = owner.context.promptToolNamesHash;
 +      expect(catalog?.some((tool) => tool.name === "skill_workshop")).toBe(true);
@@ -460,9 +462,7 @@ index 23ecc7b6749..4601e15ed82 100644
 +        name,
 +        source === "completion",
 +        signal,
-+        expireSkillLibraryAuthoring(human, "personal authority expired"),
-+        "sbxstar",
-+        source === "chat" ? true : source === "completion" ? false : source,
++        {skillLibraryAuthoring:expireSkillLibraryAuthoring(human, "personal authority expired"), agentId:"sbxstar", toolsAllow:source === "chat" ? true : source === "completion" ? false : source},
 +      );
 +      expect((await turn.rpc("tools/list")).body.result?.tools).toEqual(catalog);
 +      expect(turn.context.promptToolNamesHash).toBe(hash);
@@ -485,9 +485,7 @@ index 23ecc7b6749..4601e15ed82 100644
 +        "wildcard-denied-" + agentId,
 +        false,
 +        signal,
-+        undefined,
-+        agentId,
-+        true,
++        {agentId,toolsAllow:true},
 +      );
 +      expect(await workshopDefinition(turn)).toBeUndefined();
 +      expect(
@@ -502,12 +500,10 @@ index 23ecc7b6749..4601e15ed82 100644
 +    }),
 +);
 diff --git a/src/plugin-sdk/skill-workshop-host-runtime.ts b/src/plugin-sdk/skill-workshop-host-runtime.ts
-index cbf3b1e2c92..998694e7623 100644
+index ec5d239e8..af7537448 100644
 --- a/src/plugin-sdk/skill-workshop-host-runtime.ts
 +++ b/src/plugin-sdk/skill-workshop-host-runtime.ts
-@@ -3,6 +3,9 @@
- // the plugin records and lists rows here. The other exports are read-only host facts that have
- // no public SDK contract yet.
+@@ -1,4 +1,7 @@
  import type { OpenClawConfig } from "../config/types.openclaw.js";
 +export { sandboxGrantsSkillWorkshop } from "../agents/sandbox/tool-policy.js";
 +export { isDeliverableMessageChannel } from "../utils/message-channel-normalize.js";

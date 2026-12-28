@@ -1,5 +1,5 @@
 {
-  "openclawRef": "2b74bd89eaeb454340f892c909d8c50dba9dff15",
+  "openclawRef": "4c846a0888237bb5d255af8c4f21b62acf30b82e",
   "testProjects": {
     "src/agents/provider-local-service.test.ts": "agents-core",
     "src/agents/provider-local-service.readiness.test.ts": "unit-fast",

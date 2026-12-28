@@ -1,12 +1,12 @@
 diff --git a/src/commands/doctor/legacy-config-repair.ts b/src/commands/doctor/legacy-config-repair.ts
-index cef5b365d1d..4a241562b5c 100644
+index ef3b47559..8fea30763 100644
 --- a/src/commands/doctor/legacy-config-repair.ts
 +++ b/src/commands/doctor/legacy-config-repair.ts
-@@ -1,8 +1,20 @@
+@@ -1,7 +1,20 @@
+-import { readConfigFileSnapshot, replaceConfigFile } from "../../config/config.js";
 +import { isDeepStrictEqual } from "node:util";
 +import { listAgentEntries } from "../../agents/agent-scope-config.js";
- // Update-channel config repair for legacy config files before normal command startup.
--import { readConfigFileSnapshot, replaceConfigFile } from "../../config/config.js";
++// Update-channel config repair for legacy config files before normal command startup.
 +import {
 +  readConfigFileSnapshot,
 +  readConfigFileSnapshotForWrite,
@@ -24,7 +24,7 @@ index cef5b365d1d..4a241562b5c 100644
  import type { OpenClawConfig } from "../../config/types.openclaw.js";
  import type { ValidateConfigWithPluginsParams } from "../../config/validation-plugin-rules.js";
  import { validateConfigObjectRawWithPlugins } from "../../config/validation.js";
-@@ -14,8 +26,10 @@ import {
+@@ -13,8 +26,10 @@ import {
  import {
    prepareDoctorConfigReferenceSource,
    restoreDoctorConfigReferences,
@@ -35,7 +35,7 @@ index cef5b365d1d..4a241562b5c 100644
  import { migrateLegacyConfig } from "./shared/legacy-config-migrate.js";
  
  type ConfigSnapshot = Awaited<ReturnType<typeof readConfigFileSnapshot>>;
-@@ -26,6 +40,138 @@ export const planLegacyConfigForUpdateChannel = (planWithSynchronousDoctorContra
+@@ -24,6 +39,138 @@ export const planLegacyConfigForUpdateChannel = (planWithSynchronousDoctorContra
    ValidateConfigWithPluginsParams["semanticValidation"],
    LegacyConfigUpdatePlan | undefined
  >).bind(undefined, planLegacyConfigWithPluginContracts);
@@ -176,7 +176,7 @@ index cef5b365d1d..4a241562b5c 100644
    snapshot: ConfigSnapshot;
 diff --git a/src/commands/doctor/stopped-config-repair.test.ts b/src/commands/doctor/stopped-config-repair.test.ts
 new file mode 100644
-index 00000000000..04488d528c9
+index 000000000..04488d528
 --- /dev/null
 +++ b/src/commands/doctor/stopped-config-repair.test.ts
 @@ -0,0 +1,192 @@
@@ -373,10 +373,10 @@ index 00000000000..04488d528c9
 +  });
 +});
 diff --git a/src/config/sessions/session-accessor.sqlite-entry-mutation.ts b/src/config/sessions/session-accessor.sqlite-entry-mutation.ts
-index b6cd098cb4c..d40a67c2750 100644
+index 5f7532bcb..95622657b 100644
 --- a/src/config/sessions/session-accessor.sqlite-entry-mutation.ts
 +++ b/src/config/sessions/session-accessor.sqlite-entry-mutation.ts
-@@ -58,8 +58,17 @@ export function applySessionEntryPatchInDatabase(
+@@ -56,8 +56,17 @@ export function applySessionEntryPatchInDatabase(
      next: SessionEntry | undefined;
      options: Pick<
        SessionEntryPatchOptions,
@@ -395,8 +395,8 @@ index b6cd098cb4c..d40a67c2750 100644
 +    };
    },
  ): SessionEntryPatchMutation {
-   // Canonical validation belongs to the current connection, not the captured rows.
-@@ -80,6 +89,9 @@ export function writeSessionEntryPatchInDatabase(
+   if (params.validateCanonicalKeys) {
+@@ -76,6 +85,9 @@ export function writeSessionEntryPatchInDatabase(
    > & { fresh: SqliteLifecycleTargetSnapshot },
  ): SessionEntryPatchMutation {
    const { fresh } = params;
@@ -406,7 +406,7 @@ index b6cd098cb4c..d40a67c2750 100644
    params.options.assertCommitAllowed?.();
    const conversation = params.options.workerGuard?.conversation;
    if (conversation) {
-@@ -99,6 +111,10 @@ export function writeSessionEntryPatchInDatabase(
+@@ -94,6 +106,10 @@ export function writeSessionEntryPatchInDatabase(
      shellCallMutation: params.shellCallMutation,
      authoringPresentationMutation: params.authoringPresentationMutation,
      archiveUndo: params.invalidateArchiveUndo ? { kind: "invalidate" } : undefined,
@@ -418,7 +418,7 @@ index b6cd098cb4c..d40a67c2750 100644
      ...(params.options.providerReviewMutation ? { providerReviewMutation: true } : {}),
      previousEntry: selectedPreviousEntry,
 diff --git a/src/config/sessions/session-accessor.sqlite-entry-write-queries.ts b/src/config/sessions/session-accessor.sqlite-entry-write-queries.ts
-index 1feebb282d7..357b90c8f83 100644
+index 233b5bf1f..cb6c08721 100644
 --- a/src/config/sessions/session-accessor.sqlite-entry-write-queries.ts
 +++ b/src/config/sessions/session-accessor.sqlite-entry-write-queries.ts
 @@ -20,7 +20,7 @@ type SessionNodeWriteRow = ReturnType<typeof bindSessionNode> & {
@@ -431,7 +431,7 @@ index 1feebb282d7..357b90c8f83 100644
  
  export function buildSessionEntryWindowUpsert(
 diff --git a/src/config/sessions/session-accessor.sqlite-entry-write.ts b/src/config/sessions/session-accessor.sqlite-entry-write.ts
-index f678bc4d664..18fade8207e 100644
+index 345ca4233..8fb0f1a10 100644
 --- a/src/config/sessions/session-accessor.sqlite-entry-write.ts
 +++ b/src/config/sessions/session-accessor.sqlite-entry-write.ts
 @@ -1,5 +1,9 @@
@@ -475,7 +475,7 @@ index f678bc4d664..18fade8207e 100644
  import { applySessionEntryWritePolicy } from "./session-entry-write-policy.js";
  import type { SessionEntryWritePostimages } from "./session-entry-write-postimage.js";
  import { createSessionEntryWriteRow } from "./session-entry-write-postimage.js";
-@@ -196,6 +205,22 @@ function prepareSessionEntryWrite(
+@@ -191,6 +200,25 @@ function prepareSessionEntryWrite(
    if (archiveUndo === "requires-transaction") {
      return undefined;
    }
@@ -495,10 +495,13 @@ index f678bc4d664..18fade8207e 100644
 +      canonicalPreviousEntry,
 +    );
 +  }
-   // Public/plugin projections omit this server-owned field. Same-session replacements
-   // retain publication; only an explicit field clear or a new session id revokes it.
-   // Manual reset commits clear the field while retaining the transcript id.
-@@ -215,6 +240,34 @@ function prepareSessionEntryWrite(
++  // Public/plugin projections omit this server-owned field. Same-session replacements
++  // retain publication; only an explicit field clear or a new session id revokes it.
++  // Manual reset commits clear the field while retaining the transcript id.
+   if (
+     !Object.hasOwn(normalizedEntry, "publicShare") &&
+     canonicalPreviousEntry?.sessionId === normalizedEntry.sessionId
+@@ -218,6 +246,34 @@ function prepareSessionEntryWrite(
    }
    const previousEntry = normalized.previousEntry;
    const updatedAt = normalizedEntry.updatedAt;
@@ -533,7 +536,7 @@ index f678bc4d664..18fade8207e 100644
    const canonicalEntry = stripRuntimeOnlySessionSkillsFields(
      projectCanonicalSessionEntryShape({ ...normalizedEntry }),
    );
-@@ -284,12 +337,56 @@ function prepareSessionEntryWrite(
+@@ -282,12 +338,56 @@ function prepareSessionEntryWrite(
      () => {
        const boundSessionRoot = bindSessionRoot({ entry: normalizedEntry, sessionKey, updatedAt });
        const preparedWindow = options.canonicalPreviousWindow ?? canonicalFacts?.window;
@@ -591,7 +594,7 @@ index f678bc4d664..18fade8207e 100644
          observeConversation: options.observeConversation || options.allowStoredAliases,
          ...(options.routeContext !== undefined ? { routeContext: options.routeContext } : {}),
          sessionScope: boundSessionRoot.session_scope,
-@@ -309,6 +406,14 @@ function prepareSessionEntryWrite(
+@@ -307,6 +407,14 @@ function prepareSessionEntryWrite(
          entry: normalizedEntry,
          previousEntry,
          retainOwner: retainWindowOwner,
@@ -607,11 +610,11 @@ index f678bc4d664..18fade8207e 100644
          stagedTranscriptUpdatedAt: actor
            ? undefined
 diff --git a/src/config/sessions/session-accessor.sqlite-entry-write.types.ts b/src/config/sessions/session-accessor.sqlite-entry-write.types.ts
-index 4e3093e0488..ad35d6da3e2 100644
+index 773f671ac..7a7e614fb 100644
 --- a/src/config/sessions/session-accessor.sqlite-entry-write.types.ts
 +++ b/src/config/sessions/session-accessor.sqlite-entry-write.types.ts
-@@ -35,6 +35,10 @@ export type SessionEntryWriteOptions = {
-   /** A rehome can bind historical windows to an otherwise unchanged target. */
+@@ -29,6 +29,10 @@ export type SessionEntryWriteOptions = {
+   preserveVisibility?: boolean;
    publishConversationBinding?: boolean;
    preserveNodeSuggestions?: boolean;
 +  preserveConversation?: boolean;
@@ -621,7 +624,7 @@ index 4e3093e0488..ad35d6da3e2 100644
    previousEntry?: SessionEntry | null;
    observeConversation?: boolean;
    routeContext?: ConversationRouteContext | null;
-@@ -48,7 +52,7 @@ export type PreparedSessionEntryWrite = {
+@@ -42,7 +46,7 @@ export type PreparedSessionEntryWrite = {
    window:
      | (Omit<ReturnType<typeof bindSessionRoot>, "primary_conversation_id"> & {
          primary_conversation_id: string | null;
@@ -631,10 +634,10 @@ index 4e3093e0488..ad35d6da3e2 100644
      | undefined;
    windowPostimage: SessionEntryWindowRow;
 diff --git a/src/config/sessions/session-accessor.sqlite-entry.ts b/src/config/sessions/session-accessor.sqlite-entry.ts
-index 63a377555c1..2a5af705638 100644
+index e838b2b01..ab8ece477 100644
 --- a/src/config/sessions/session-accessor.sqlite-entry.ts
 +++ b/src/config/sessions/session-accessor.sqlite-entry.ts
-@@ -327,6 +327,14 @@ async function patchSqliteSessionEntrySnapshot(
+@@ -325,6 +325,14 @@ async function patchSqliteSessionEntrySnapshot(
    params: SqliteSessionEntrySnapshotPatchParams,
  ): Promise<SessionEntry | null> {
    const { options, sessionKey } = params;
@@ -649,7 +652,7 @@ index 63a377555c1..2a5af705638 100644
    const captured = params.capturedSource;
    const {
      resolved,
-@@ -398,6 +406,11 @@ async function patchSqliteSessionEntrySnapshot(
+@@ -396,6 +404,11 @@ async function patchSqliteSessionEntrySnapshot(
        validateCanonicalKeys: params.validateCanonicalKeys,
        consumePendingReset: options.consumePendingReset,
        providerReviewMutation: options.providerReviewMutation,
@@ -661,7 +664,7 @@ index 63a377555c1..2a5af705638 100644
        shouldCommitIf: options.workerGuard?.shouldCommitIf,
        conversation: options.workerGuard?.conversation,
      };
-@@ -451,6 +464,11 @@ async function patchSqliteSessionEntrySnapshot(
+@@ -458,6 +471,11 @@ async function patchSqliteSessionEntrySnapshot(
                preserveActivity: options.preserveActivity,
                consumePendingReset: options.consumePendingReset,
                providerReviewMutation: options.providerReviewMutation,
@@ -674,10 +677,10 @@ index 63a377555c1..2a5af705638 100644
                conversation: options.workerGuard?.conversation,
                ensureIdentitySource,
 diff --git a/src/config/sessions/session-accessor.sqlite-provenance.ts b/src/config/sessions/session-accessor.sqlite-provenance.ts
-index 31cc119a151..07d1ab5855d 100644
+index a839b39e9..bf2f61671 100644
 --- a/src/config/sessions/session-accessor.sqlite-provenance.ts
 +++ b/src/config/sessions/session-accessor.sqlite-provenance.ts
-@@ -83,8 +83,9 @@ export function prepareSessionEntryWindowRow<
+@@ -80,8 +80,9 @@ export function prepareSessionEntryWindowRow<
    retainOwner: boolean;
    prepared?: SessionEntryWindowFacts;
    stagedTranscriptUpdatedAt?: number;
@@ -688,8 +691,8 @@ index 31cc119a151..07d1ab5855d 100644
    postimage: SessionEntryWindowRow;
    changed: boolean;
  } {
-@@ -112,7 +113,10 @@ export function prepareSessionEntryWindowRow<
-   // distinguish same-millisecond transcript writes before and after this row.
+@@ -107,7 +108,10 @@ export function prepareSessionEntryWindowRow<
+       : (existingRoot?.transcript_updated_at ?? null);
    let row = {
      ...params.boundSessionRow,
 -    transcript_observed_at: transcriptUpdatedAt ?? params.entry.updatedAt,
@@ -698,15 +701,15 @@ index 31cc119a151..07d1ab5855d 100644
 +      ? params.windowActivity.transcriptObservedAt
 +      : (transcriptUpdatedAt ?? params.entry.updatedAt),
    };
-   // Updates cannot prove provenance for a migrated transcript. Known exclusion metadata is monotonic.
    if (
+     existingRoot?.session_entry_provenance === 0 &&
 diff --git a/src/config/sessions/session-accessor.types.ts b/src/config/sessions/session-accessor.types.ts
-index 6790b4b8d92..15f9ff41ae7 100644
+index 8f257138f..ee767e47f 100644
 --- a/src/config/sessions/session-accessor.types.ts
 +++ b/src/config/sessions/session-accessor.types.ts
-@@ -612,6 +612,14 @@ export type SessionEntryPatchOptions = SessionEntryUpdateOptions & {
+@@ -440,6 +440,15 @@ export type SessionEntryPatchOptions = SessionEntryUpdateOptions & {
+   fallbackEntry?: SessionEntry;
    maintenanceConfig?: ResolvedSessionMaintenanceConfig;
-   /** Keep the previous updatedAt value when the patch should not count as activity. */
    preserveActivity?: boolean;
 +  /** Preserve conversation rows and bindings; rejects generation or route changes. */
 +  preserveConversation?: boolean;
@@ -716,14 +719,15 @@ index 6790b4b8d92..15f9ff41ae7 100644
 +  preserveWindowActivity?: boolean;
 +  /** Retain canonical private metadata during guarded same-generation repairs. */
 +  preservePrivateMetadata?: boolean;
-   /** Replace the whole entry instead of merging the returned patch. */
++  /** Replace the whole entry instead of merging the returned patch. */
    replaceEntry?: boolean;
  };
+ 
 diff --git a/src/config/sessions/session-entry-patch.types.ts b/src/config/sessions/session-entry-patch.types.ts
-index 1669fa3f9c1..cc24adb519a 100644
+index cb4c2671c..15e9cecf0 100644
 --- a/src/config/sessions/session-entry-patch.types.ts
 +++ b/src/config/sessions/session-entry-patch.types.ts
-@@ -54,6 +54,10 @@ export type SessionEntryPatchCommit = SessionEntryPatchWriteIntent & {
+@@ -49,6 +49,10 @@ export type SessionEntryPatchCommit = SessionEntryPatchWriteIntent & {
    };
    consumePendingReset?: boolean;
    providerReviewMutation?: boolean;
@@ -735,10 +739,10 @@ index 1669fa3f9c1..cc24adb519a 100644
    conversation?: SessionEntryPatchGuard["conversation"];
    sources?: SessionSourcePredicate[];
 diff --git a/src/config/sessions/session-entry-patch.worker.ts b/src/config/sessions/session-entry-patch.worker.ts
-index 554a294ff31..49b6f87c4cb 100644
+index 6dbaaac47..64f90c413 100644
 --- a/src/config/sessions/session-entry-patch.worker.ts
 +++ b/src/config/sessions/session-entry-patch.worker.ts
-@@ -192,6 +192,10 @@ export function commitSessionEntryPatch(
+@@ -189,6 +189,10 @@ export function commitSessionEntryPatch(
        const options = {
          consumePendingReset: input.consumePendingReset,
          providerReviewMutation: input.providerReviewMutation,
@@ -750,12 +754,12 @@ index 554a294ff31..49b6f87c4cb 100644
          assertCommitAllowed: () => {
            const validation = readSessionSourceValidation(database, input.sources);
 diff --git a/src/config/sessions/session-entry-projection.ts b/src/config/sessions/session-entry-projection.ts
-index 02d645e0bf5..d4007fcee46 100644
+index 57c53a48d..c69805602 100644
 --- a/src/config/sessions/session-entry-projection.ts
 +++ b/src/config/sessions/session-entry-projection.ts
-@@ -59,6 +59,21 @@ const PRIVATE_SESSION_ENTRY_KEYS = [
-   "transcriptByteCompactionLatch",
- ] as const satisfies readonly (keyof SessionEntryWithForkRequesterInput)[];
+@@ -75,6 +75,21 @@ export function projectPublicForkSource(
+   );
+ }
  
 +/** Copy only supported native private fields, never caller-provided claims or retired metadata. */
 +export function preserveCanonicalPrivateSessionMetadata(
@@ -777,7 +781,7 @@ index 02d645e0bf5..d4007fcee46 100644
    identity: "public" | "execution",
 diff --git a/src/cron/stopped-state-sdk.test.ts b/src/cron/stopped-state-sdk.test.ts
 new file mode 100644
-index 00000000000..c0f3f3baaed
+index 000000000..c0f3f3baa
 --- /dev/null
 +++ b/src/cron/stopped-state-sdk.test.ts
 @@ -0,0 +1,284 @@
@@ -1066,15 +1070,16 @@ index 00000000000..c0f3f3baaed
 +  });
 +});
 diff --git a/src/cron/store.ts b/src/cron/store.ts
-index bf2202b2dff..971a1e920fe 100644
+index b3f6addce..e0a52dc8b 100644
 --- a/src/cron/store.ts
 +++ b/src/cron/store.ts
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,5 @@
 +import path from "node:path";
- /** Public cron store load/save API backed entirely by shared SQLite state. */
++/** Public cron store load/save API backed entirely by shared SQLite state. */
  import { pruneMapToMaxSize } from "../infra/map-size.js";
  import type { EngineConnection } from "../infra/sql-connection.js";
-@@ -19,7 +20,9 @@ import {
+ import { deferSqlitePostCommitPublication } from "../infra/sqlite-post-commit.js";
+@@ -18,7 +20,9 @@ import {
    resolveDefaultCronStorePath,
    prepareMutableCronStoreKey,
    resolveCronStoreKeyInDatabase,
@@ -1084,7 +1089,7 @@ index bf2202b2dff..971a1e920fe 100644
  import {
    assertCronStoreCanPersist,
    readCronJobsFingerprint,
-@@ -454,6 +457,59 @@ export async function saveCronJobsStore(
+@@ -432,6 +436,60 @@ export async function saveCronJobsStore(
    await saveCronJobsStoreWithRevision(storePath, store, opts);
  }
  
@@ -1141,14 +1146,15 @@ index bf2202b2dff..971a1e920fe 100644
 +  };
 +}
 +
- // Public plugin SDK seam; core callers use the SQLite-backed cron-jobs names above.
++// Public plugin SDK seam; core callers use the SQLite-backed cron-jobs names above.
  /** @deprecated Await resolveCronStorePathAsync. Final compatibility day: 2026-12-31. Removal in the first January 2027 stable release. */
  export function resolveCronStorePath(storePath?: string) {
+   warnPluginSdkDeprecation({
 diff --git a/src/cron/store/config-state.ts b/src/cron/store/config-state.ts
-index 30c3849bb2c..d57ca9e1c5f 100644
+index d888c9813..4a5e47552 100644
 --- a/src/cron/store/config-state.ts
 +++ b/src/cron/store/config-state.ts
-@@ -12,8 +12,11 @@ export function readCronStoreStatePathInDatabase(db: EngineConnection): string |
+@@ -11,8 +11,11 @@ export function readCronStoreStatePathInDatabase(db: EngineConnection): string |
    return typeof value === "string" && value.trim() ? value.trim() : undefined;
  }
  
@@ -1163,10 +1169,10 @@ index 30c3849bb2c..d57ca9e1c5f 100644
  }
  
 diff --git a/src/cron/store/paths.ts b/src/cron/store/paths.ts
-index cfbaa912104..92b858638a0 100644
+index 739491c07..77959a392 100644
 --- a/src/cron/store/paths.ts
 +++ b/src/cron/store/paths.ts
-@@ -195,8 +195,9 @@ export function resolveCronJobsStorePath(
+@@ -197,8 +197,9 @@ export function resolveCronJobsStorePath(
    storePath?: string,
    env: NodeJS.ProcessEnv = process.env,
    stateEnv: NodeJS.ProcessEnv = env,
@@ -1193,9 +1199,9 @@ index cfbaa912104..92b858638a0 100644
 +  );
  }
  
- /** Runtime path selection never opens SQLite on the caller's thread. */
+ export async function resolveCronJobsStorePathAsync(
 diff --git a/src/cron/store/read-only.ts b/src/cron/store/read-only.ts
-index 88df58c5814..9e9b8078c7f 100644
+index 9e031f364..35374d340 100644
 --- a/src/cron/store/read-only.ts
 +++ b/src/cron/store/read-only.ts
 @@ -39,6 +39,7 @@ import type {
@@ -1206,7 +1212,7 @@ index 88df58c5814..9e9b8078c7f 100644
  import type { CronRunRecord } from "./run-history.types.js";
  import type { LoadedCronStore } from "./types.js";
  
-@@ -94,18 +95,25 @@ function emptyLoadedCronStore(): LoadedCronStore {
+@@ -91,17 +92,24 @@ function emptyLoadedCronStore(): LoadedCronStore {
  export async function loadCronJobsStoreWithConfigJobsReadOnly(
    storePath: string,
    env: NodeJS.ProcessEnv = process.env,
@@ -1218,7 +1224,6 @@ index 88df58c5814..9e9b8078c7f 100644
 +  return loadCronJobsStoreWithConfigJobsReadOnlyByKey(storeKey, env, options);
  }
  
- /** Reads a captured opaque partition without applying public pathname selection again. */
  export async function loadCronJobsStoreWithConfigJobsReadOnlyByKey(
    storeKey: string,
    env: NodeJS.ProcessEnv = process.env,
@@ -1233,8 +1238,8 @@ index 88df58c5814..9e9b8078c7f 100644
 +  );
  }
  
- /** PostgreSQL state is read in the cron worker, never on the Gateway thread. */
-@@ -136,11 +144,15 @@ async function readCronState({
+ export async function readCronJobOwnerRowsReadOnly(
+@@ -130,11 +138,15 @@ async function readCronState({
    env,
    history,
    inspect,
@@ -1250,8 +1255,8 @@ index 88df58c5814..9e9b8078c7f 100644
  }): Promise<Extract<CronReadOnlyResult, { ok: true }>> {
    const statePath = resolveOpenClawStateSqlitePath(env);
    if (!(await canAccess(statePath))) {
-@@ -154,7 +166,8 @@ async function readCronState({
-   // journal and artifact preservation for Doctor's all-partition inventory.
+@@ -146,7 +158,8 @@ async function readCronState({
+   const maintenance = getOpenClawDatabaseMaintenanceScope();
    const preserveArtifacts =
      !isStatePostgres() &&
 -    (storeKey === undefined ||
@@ -1260,7 +1265,7 @@ index 88df58c5814..9e9b8078c7f 100644
        (isArtifactPreservingStateRead() &&
          (!maintenance?.ownsSchemaMaintenance ||
            !isLiveStateRead() ||
-@@ -240,6 +253,7 @@ async function readCronState({
+@@ -225,6 +238,7 @@ async function readCronState({
            location,
            storeKey,
            history,
@@ -1269,7 +1274,7 @@ index 88df58c5814..9e9b8078c7f 100644
            inspect,
          },
 diff --git a/src/cron/store/read-only.types.ts b/src/cron/store/read-only.types.ts
-index 246a3acd7d3..dfea1a821c2 100644
+index ae6da1f0a..84ac521e7 100644
 --- a/src/cron/store/read-only.types.ts
 +++ b/src/cron/store/read-only.types.ts
 @@ -15,6 +15,7 @@ export type CronRunHistoryBinding = {
@@ -1281,7 +1286,7 @@ index 246a3acd7d3..dfea1a821c2 100644
      jobId?: string;
      query?: string;
 diff --git a/src/cron/store/read-only.worker.ts b/src/cron/store/read-only.worker.ts
-index cd8398e6ce1..9003bdc0e39 100644
+index 229caa2f4..1445b2f3d 100644
 --- a/src/cron/store/read-only.worker.ts
 +++ b/src/cron/store/read-only.worker.ts
 @@ -20,6 +20,7 @@ import type {
@@ -1292,7 +1297,7 @@ index cd8398e6ce1..9003bdc0e39 100644
  import {
    readCronRunHistoryCandidatesInDatabase,
    readCronRunHistoryRecordsInDatabase,
-@@ -166,7 +167,12 @@ serveWorkerTasks<CronReadOnlyResult, CronReadOnlyRequest>(async (input, _channel
+@@ -161,7 +162,12 @@ serveWorkerTasks<CronReadOnlyResult, CronReadOnlyRequest>(async (input, _channel
                inventory: storeKey === undefined ? inspectCronRowsForDoctor(db) : undefined,
                loaded:
                  storeKey !== undefined && tableExists(db, "cron_jobs")
@@ -1307,7 +1312,7 @@ index cd8398e6ce1..9003bdc0e39 100644
              } satisfies CronReadOnlyResult;
            } finally {
 diff --git a/src/plugin-sdk/config-mutation.ts b/src/plugin-sdk/config-mutation.ts
-index c0773c6919b..4e4e47ac166 100644
+index c0773c691..4e4e47ac1 100644
 --- a/src/plugin-sdk/config-mutation.ts
 +++ b/src/plugin-sdk/config-mutation.ts
 @@ -1,5 +1,7 @@
@@ -1319,10 +1324,10 @@ index c0773c6919b..4e4e47ac166 100644
 +export { previewLegacyConfigRepair } from "../commands/doctor/legacy-config-repair.js";
  export { updateConfig } from "../commands/models/shared.js";
 diff --git a/src/plugin-sdk/cron-store-runtime.ts b/src/plugin-sdk/cron-store-runtime.ts
-index 62d2cb0f808..e59a79887f2 100644
+index e4848569f..4ed148070 100644
 --- a/src/plugin-sdk/cron-store-runtime.ts
 +++ b/src/plugin-sdk/cron-store-runtime.ts
-@@ -7,3 +7,10 @@ export {
+@@ -4,3 +4,10 @@ export {
    resolveCronStorePathAsync,
    saveCronStore,
  } from "../cron/store.js";
@@ -1334,10 +1339,10 @@ index 62d2cb0f808..e59a79887f2 100644
 +} from "../cron/store.js";
 +export { resolveCronJobConfigRevision } from "../cron/config-revision.js";
 diff --git a/src/plugin-sdk/doctor-repair-runtime.ts b/src/plugin-sdk/doctor-repair-runtime.ts
-index bf7c38bb70f..81e2994232d 100644
+index e1f927bcb..425a0e1cf 100644
 --- a/src/plugin-sdk/doctor-repair-runtime.ts
 +++ b/src/plugin-sdk/doctor-repair-runtime.ts
-@@ -18,6 +18,10 @@ export {
+@@ -7,6 +7,10 @@ export {
    detectOpenClawStateDatabaseSchemaMigrations,
    repairOpenClawStateDatabaseSchema,
  } from "../state/openclaw-state-db.js";
@@ -1349,7 +1354,7 @@ index bf7c38bb70f..81e2994232d 100644
  export { backupDoctorSqliteRepair } from "../infra/sqlite-index-recovery.js";
  
 diff --git a/src/plugin-sdk/session-store-runtime.conversation.test.ts b/src/plugin-sdk/session-store-runtime.conversation.test.ts
-index cff8ec31d9f..27770aa8eb0 100644
+index 1c78b96c8..8c1addcdc 100644
 --- a/src/plugin-sdk/session-store-runtime.conversation.test.ts
 +++ b/src/plugin-sdk/session-store-runtime.conversation.test.ts
 @@ -10,11 +10,17 @@ import {
@@ -1370,7 +1375,7 @@ index cff8ec31d9f..27770aa8eb0 100644
    runOpenClawAgentWriteTransaction,
  } from "../state/openclaw-agent-db.js";
  import {
-@@ -316,3 +322,396 @@ it("does not let a later parent turn replace an existing thread owner", async ()
+@@ -313,3 +319,397 @@ it("does not let a later parent turn replace an existing thread owner", async ()
    await deleteSessionEntry({ agentId: "main", sessionKey: threadKey, storePath });
    expect(getConversationSession(address)).toBeUndefined();
  });
@@ -1441,7 +1446,8 @@ index cff8ec31d9f..27770aa8eb0 100644
 +    } else {
 +      // Existing SDK replacement semantics remain unchanged for other callers.
 +      expect(after.lastRunId).toBeUndefined();
-+      expect(after.pendingWorktree).toBeUndefined();
++      // Since 12.22 the native SDK preserves this field on same-generation writes.
++      expect(after.pendingWorktree).toEqual(before.pendingWorktree);
 +      expect(after.activeWriterRunId).toBe(before.activeWriterRunId);
 +    }
 +    expect(getSessionEntry(scope)).not.toHaveProperty("lastRunId");
@@ -1768,10 +1774,10 @@ index cff8ec31d9f..27770aa8eb0 100644
 +  },
 +);
 diff --git a/src/plugin-sdk/session-store-runtime.ts b/src/plugin-sdk/session-store-runtime.ts
-index 593d30b8a00..2b2681aec67 100644
+index dbeb4ec6f..d520a2f42 100644
 --- a/src/plugin-sdk/session-store-runtime.ts
 +++ b/src/plugin-sdk/session-store-runtime.ts
-@@ -106,6 +106,14 @@ type PatchSessionEntryParams = SessionStoreReadParams & {
+@@ -113,6 +113,14 @@ type PatchSessionEntryParams = SessionStoreReadParams & {
    fallbackEntry?: SessionEntry;
    maintenanceConfig?: ResolvedSessionMaintenanceConfigInput;
    preserveActivity?: boolean;
@@ -1786,7 +1792,7 @@ index 593d30b8a00..2b2681aec67 100644
    requireWriteSuccess?: boolean;
    replaceEntry?: boolean;
    skipMaintenance?: boolean;
-@@ -117,7 +125,12 @@ export type { PreparedSessionSourceAssertion as SessionEntrySourceAuthority } fr
+@@ -124,7 +132,12 @@ export type { PreparedSessionSourceAssertion as SessionEntrySourceAuthority } fr
  
  export type PrepareSessionEntryPatchParams = Omit<
    PatchSessionEntryParams,
@@ -1800,7 +1806,7 @@ index 593d30b8a00..2b2681aec67 100644
  > & {
    prepare: SessionStoreEntryPatch;
    authority?: SessionEntryPatchAuthority;
-@@ -443,6 +456,10 @@ function sessionEntryPatchFields(params: Omit<PatchSessionEntryParams, "update">
+@@ -437,6 +450,10 @@ function sessionEntryPatchFields(params: Omit<PatchSessionEntryParams, "update">
          ? normalizeResolvedMaintenanceConfigInput(params.maintenanceConfig)
          : undefined,
      preserveActivity: params.preserveActivity,
@@ -1812,10 +1818,10 @@ index 593d30b8a00..2b2681aec67 100644
      replaceEntry: params.replaceEntry,
      skipMaintenance: params.skipMaintenance,
 diff --git a/src/plugin-sdk/state-paths.ts b/src/plugin-sdk/state-paths.ts
-index 61b8db6a481..f54848bc97a 100644
+index e80c1b487..e7cd5dfec 100644
 --- a/src/plugin-sdk/state-paths.ts
 +++ b/src/plugin-sdk/state-paths.ts
-@@ -13,3 +13,4 @@ export function resolveManagedResourceStateDir(): string {
+@@ -12,3 +12,4 @@ export function resolveManagedResourceStateDir(): string {
      ? resolveActivePluginInstallRoots().stateDir
      : resolveStateDir();
  }

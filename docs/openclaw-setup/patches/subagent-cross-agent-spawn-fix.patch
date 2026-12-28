@@ -1,8 +1,8 @@
 diff --git a/src/agents/agent-tools.assembly.ts b/src/agents/agent-tools.assembly.ts
-index 37157aa0f5b..1ff9af99e5f 100644
+index 9f9ff7e2b..e7bc5a7bd 100644
 --- a/src/agents/agent-tools.assembly.ts
 +++ b/src/agents/agent-tools.assembly.ts
-@@ -577,6 +577,17 @@ export function* assembleOpenClawCodingTools(
+@@ -537,6 +537,17 @@ export function* assembleOpenClawCodingTools(
              inheritedToolAllowlist,
              inheritedToolDenylist,
              delegatedToolDenyFloor,
@@ -21,10 +21,10 @@ index 37157aa0f5b..1ff9af99e5f 100644
              readDelegationConfig:
                options?.readDelegationConfig ??
 diff --git a/src/agents/cli-runner/mcp-grant-context.ts b/src/agents/cli-runner/mcp-grant-context.ts
-index b3ae1a39486..304464600cc 100644
+index 336459226..43fb2df08 100644
 --- a/src/agents/cli-runner/mcp-grant-context.ts
 +++ b/src/agents/cli-runner/mcp-grant-context.ts
-@@ -136,6 +136,7 @@ function buildCliMcpChannelContext(
+@@ -137,6 +137,7 @@ function buildCliMcpChannelContext(
  
  export function buildCliMcpGrantContext(params: {
    run: RunCliAgentParams;
@@ -32,19 +32,19 @@ index b3ae1a39486..304464600cc 100644
    config: OpenClawConfig;
    requireExplicitMessageTarget: boolean;
    agentId: string;
-@@ -194,6 +195,7 @@ export function buildCliMcpGrantContext(params: {
+@@ -193,6 +194,7 @@ export function buildCliMcpGrantContext(params: {
      grantedToolsAllow[0] === "message";
    return {
      sessionKey,
 +    ...(params.agentRoleSpawn ? { agentRoleSpawn: true } : {}),
      ...(Object.keys(requester).length > 0 ? { requester } : {}),
      requesterOrigin: captureRequesterOrigin({ ...params.run, sessionKey }),
-     operatorProfileId: params.run.operatorProfileId,
+     ...(params.run.toolPolicyCeilingOrigin
 diff --git a/src/agents/cli-runner/prepare.test.ts b/src/agents/cli-runner/prepare.test.ts
-index 8903f393d0b..fb975e1db2f 100644
+index 9b6ebdd68..97991c66b 100644
 --- a/src/agents/cli-runner/prepare.test.ts
 +++ b/src/agents/cli-runner/prepare.test.ts
-@@ -2716,6 +2716,9 @@ describe("prepareCliRunContext", () => {
+@@ -2690,6 +2690,9 @@ describe("prepareCliRunContext", () => {
      expect(resolveMcpLoopbackPolicyTools).toHaveBeenCalledWith(
        expect.objectContaining({ context: expect.objectContaining({ toolsAllow: ["write"] }) }),
      );
@@ -55,18 +55,28 @@ index 8903f393d0b..fb975e1db2f 100644
  
    it.each([
 diff --git a/src/agents/cli-runner/prepare.ts b/src/agents/cli-runner/prepare.ts
-index a70b0ea7fc0..41472e0a6bb 100644
+index 8ac0f620a..5424160d4 100644
 --- a/src/agents/cli-runner/prepare.ts
 +++ b/src/agents/cli-runner/prepare.ts
-@@ -742,6 +742,7 @@ async function prepareCliRunContextWithinReadFence(
+@@ -91,6 +91,7 @@ import {
+   applyEmbeddedAttemptToolsAllow,
+   mergeForcedEmbeddedAttemptToolsAllow,
+ } from "../embedded-agent-runner/run/attempt-tool-construction-plan.js";
++import { toolGrantNames } from "../../shared/tool-grant.js";
+ import { applyEmbeddedToolGrant } from "../embedded-agent-runner/run/attempt-tool-grant.js";
+ import { AgentHarnessToolPolicyError } from "../harness/errors.js";
+ import { assertAgentHarnessExecutionEnvironment } from "../harness/execution-environment.js";
+@@ -738,7 +739,8 @@ async function prepareCliRunContextWithinReadFence(
+       skipPreparation: skipsTurnPrefix,
      });
    const shouldMaterializeRuntimePolicy =
-     runtimeToolsAllowPolicy !== undefined && canUseGatewayTools && params.disableTools !== true;
+-    runtimeToolsAllowPolicy !== undefined && canUseGatewayTools;
++    runtimeToolsAllowPolicy !== undefined && canUseGatewayTools && params.disableTools !== true;
 +  const admittedParams = await admitCliRunParams(params, workspaceResolution.agentId);
    const skillLibraryAuthoring: RunCliAgentParams["skillLibraryAuthoring"] =
      resolveStableCliSkillAuthoring(
        params.sessionKey,
-@@ -759,6 +760,14 @@ async function prepareCliRunContextWithinReadFence(
+@@ -757,6 +759,14 @@ async function prepareCliRunContextWithinReadFence(
        ? {
            ...buildCliMcpGrantContext({
              run: { ...params, workspaceDir },
@@ -75,13 +85,13 @@ index a70b0ea7fc0..41472e0a6bb 100644
 +              !promptBuildRestrictsTools &&
 +              !inputParams.cliToolAvailability &&
 +              (!inputParams.toolsAllow ||
-+                inputParams.toolsAllow.some((name) => normalizeToolPolicyName(name) === "*") ||
++                toolGrantNames(inputParams.toolsAllow).some((name) => normalizeToolPolicyName(name) === "*") ||
 +                Boolean(inputParams.scheduledToolPolicy) ||
 +                admittedParams.admittedRunContext.admissionSource !== undefined),
              config: runConfig,
              requireExplicitMessageTarget,
              agentId: sessionAgentId,
-@@ -778,6 +787,7 @@ async function prepareCliRunContextWithinReadFence(
+@@ -777,6 +787,7 @@ async function prepareCliRunContextWithinReadFence(
          store: authStore ?? (await loadScopedAuthStore()),
        }
      : undefined;
@@ -89,7 +99,7 @@ index a70b0ea7fc0..41472e0a6bb 100644
    params.assertCurrent?.();
    const resolveNativeMcpCapabilityProfile = () =>
      mcp.resolveCliNativeMcpPolicy(params, {
-@@ -836,7 +846,13 @@ async function prepareCliRunContextWithinReadFence(
+@@ -842,7 +853,13 @@ async function prepareCliRunContextWithinReadFence(
          resolvePolicyTools: resolveMcpLoopbackPolicyTools,
          resolveScopedTools: resolveMcpLoopbackScopedTools,
        })
@@ -104,19 +114,19 @@ index a70b0ea7fc0..41472e0a6bb 100644
    params = await retainPolicyAllowedManagedNativeTools(
      mcpProjection.params,
      managedNativeTools,
+@@ -1218,6 +1235,7 @@ async function prepareCliRunContextWithinReadFence(
+     });
+     transportCleanup = sequenceCliCleanups(preparedBackend.cleanup, grant?.cleanup);
+     const prepareExecutionContext = {
++      agentId: workspaceResolution.agentId,
+       config: params.config,
+       workspaceDir,
+       agentDir,
 diff --git a/src/agents/delegated-tool-policy.test.ts b/src/agents/delegated-tool-policy.test.ts
-index 49e62a19634..6aa012e1a4d 100644
+index f29735f64..ba08ca427 100644
 --- a/src/agents/delegated-tool-policy.test.ts
 +++ b/src/agents/delegated-tool-policy.test.ts
-@@ -12,6 +12,7 @@ import {
- import { projectConversationToolNames } from "./conversation-tool-policy-pipeline.js";
- import {
-   captureDelegatedToolPolicyAssertion,
-+  prepareNativeDelegatedToolPolicy,
-   readDelegatedToolPolicy,
-   selectDelegatedToolPolicy,
- } from "./delegated-tool-policy.js";
-@@ -375,3 +376,65 @@ describe("deny-only native tool delegation", () => {
+@@ -583,3 +583,65 @@ describe("native tool delegation", () => {
      expect(assertCurrent).toThrow("authorization changed");
    });
  });
@@ -183,23 +193,27 @@ index 49e62a19634..6aa012e1a4d 100644
 +  });
 +});
 diff --git a/src/agents/delegated-tool-policy.ts b/src/agents/delegated-tool-policy.ts
-index cafa2b17653..9e9d2f30618 100644
+index b14dd676c..0f40a3da4 100644
 --- a/src/agents/delegated-tool-policy.ts
 +++ b/src/agents/delegated-tool-policy.ts
-@@ -14,6 +14,8 @@ export type DelegatedToolPolicyContext = {
+@@ -18,6 +18,9 @@ export type DelegatedToolPolicyContext = {
+   inheritedToolAllowlist?: string[];
    inheritedToolDenylist?: string[];
-   /** Prepared by the host before policy flattening; never accepted from tool arguments. */
    delegatedToolDenyFloor?: DelegatedToolDenyFloor;
 +  /** Non-role restrictions supplied by the host for an admitted native agent turn. */
 +  childExecutionDeny?: string[];
-   /** Immediate requester execution snapshot; ordinary inherited denies retain revocation fallback. */
++  /** Immediate requester execution snapshot; ordinary inherited denies retain revocation fallback. */
    requesterToolDenylist?: string[];
-   /** Bound at tool construction so an awaited spawn cannot pin a superseded runtime config. */
-@@ -35,21 +37,22 @@ function hasCurrentDelegationGrant(
-   config: OpenClawConfig,
-   requesterSessionKey: string,
-   targetAgentId: string,
-+  agentTools = false,
+   readDelegationConfig?: () => OpenClawConfig;
+   delegatedToolPolicyUnavailable?: boolean;
+@@ -46,16 +49,16 @@ function hasCurrentDelegationGrant(
+   {
+     requesterSessionKey,
+     targetAgentId,
+-    allow,
+-  }: Pick<DelegatedToolPolicy, "requesterSessionKey" | "targetAgentId" | "allow">,
++    allow, agentTools,
++  }: Pick<DelegatedToolPolicy, "requesterSessionKey" | "targetAgentId" | "allow" | "agentTools">,
  ): boolean {
    const requesterAgentId = parseAgentSessionKey(requesterSessionKey)?.agentId;
 -  if (!requesterAgentId || requesterAgentId === targetAgentId) {
@@ -207,12 +221,13 @@ index cafa2b17653..9e9d2f30618 100644
      return false;
    }
    const requester = resolveAgentConfig(config, requesterAgentId)?.subagents;
-   // This exact per-agent grant has no wildcard or global-default fallback.
--  if (!requester?.delegateToolsTo?.includes(targetAgentId)) {
-+  if (!agentTools && !requester?.delegateToolsTo?.includes(targetAgentId)) {
+   if (
+-    !requester?.delegateToolsTo?.includes(targetAgentId) ||
++    (!agentTools && !requester?.delegateToolsTo?.includes(targetAgentId)) ||
+     (allow !== undefined && !canDelegateToolAllowlist(requester))
+   ) {
      return false;
-   }
-   return resolveSubagentTargetPolicy({
+@@ -64,7 +67,7 @@ function hasCurrentDelegationGrant(
      requesterAgentId,
      targetAgentId,
      requestedAgentId: targetAgentId,
@@ -221,21 +236,7 @@ index cafa2b17653..9e9d2f30618 100644
      configuredAgentIds: listAgentIds(config),
    }).ok;
  }
-@@ -65,7 +68,12 @@ export function captureDelegatedToolPolicyAssertion(
-   }
-   return () => {
-     if (
--      !hasCurrentDelegationGrant(readConfig(), policy.requesterSessionKey, policy.targetAgentId)
-+      !hasCurrentDelegationGrant(
-+        readConfig(),
-+        policy.requesterSessionKey,
-+        policy.targetAgentId,
-+        policy.agentTools,
-+      )
-     ) {
-       throw new Error("Delegated tool target authorization changed.");
-     }
-@@ -128,15 +136,43 @@ export function prepareNativeDelegatedToolPolicy(params: {
+@@ -149,23 +152,53 @@ export function prepareNativeDelegatedToolPolicy(params: {
    requesterAgentId: string;
    targetAgentId: string;
    context?: DelegatedToolPolicyContext;
@@ -252,6 +253,9 @@ index cafa2b17653..9e9d2f30618 100644
 -  });
 +  // Local native admission already checked the target. Preserve the parent snapshot
 +  // for completion and attach only the restrictions imposed on this child.
+   const floor = context?.delegatedToolDenyFloor;
+   const inheritedToolDenylist = context?.inheritedToolDenylist ?? [];
+   const fallbackDeny = floor?.fallbackDeny;
 +  const agentTools =
 +    context?.childExecutionDeny !== undefined &&
 +    !params.remotePlacement &&
@@ -259,9 +263,7 @@ index cafa2b17653..9e9d2f30618 100644
 +    params.requesterAgentId === parseAgentSessionKey(params.requesterSessionKey)?.agentId &&
 +    hasCurrentDelegationGrant(
 +      params.config,
-+      params.requesterSessionKey,
-+      params.targetAgentId,
-+      true,
++      {requesterSessionKey:params.requesterSessionKey, targetAgentId:params.targetAgentId, agentTools:true},
 +    );
 +  const policy: DelegatedToolPolicy | undefined = agentTools
 +    ? {
@@ -285,32 +287,40 @@ index cafa2b17653..9e9d2f30618 100644
 +      });
    return {
      policy,
+     inheritedToolDenylist:
+       fallbackDeny?.length &&
+-      (policy || (floor?.continuation && !context?.inheritedToolAllowlist?.length))
++      ((policy && (!policy.agentTools || hasCurrentDelegationGrant(params.config, {
++          requesterSessionKey: policy.requesterSessionKey,
++          targetAgentId: policy.targetAgentId,
++          allow: floor?.allow,
++        }))) || (floor?.continuation && !context?.inheritedToolAllowlist?.length))
+         ? inheritedToolDenylist.concat(fallbackDeny)
+         : inheritedToolDenylist,
      assertCurrent: captureDelegatedToolPolicyAssertion(
-@@ -156,8 +192,21 @@ export function readDelegatedToolPolicy(value: unknown): DelegatedToolPolicy | u
-     typeof value.targetAgentId !== "string" ||
-     !isStringArray(value.deny) ||
-     !isStringArray(value.requesterDeny) ||
+@@ -189,13 +222,19 @@ export function readDelegatedToolPolicy(value: unknown): DelegatedToolPolicy | u
+         !value.allow.every(isStringArray) ||
+         !isStringArray(value.requesterAllow))) ||
+     (value.allow === undefined && value.requesterAllow !== undefined) ||
++    (value.allow !== undefined && (value.agentTools || value.workerTools)) ||
 +    (value.agentTools !== undefined && value.agentTools !== true) ||
 +    (value.workerTools !== undefined &&
 +      (value.agentTools ||
 +        !isStringArray(value.workerTools) ||
 +        !value.workerTools.every((name) => /^[a-z0-9_-]+$/u.test(name)))) ||
      Object.keys(value).some(
--      (key) => !["requesterSessionKey", "targetAgentId", "deny", "requesterDeny"].includes(key),
-+      (key) =>
-+        ![
-+          "requesterSessionKey",
-+          "targetAgentId",
-+          "deny",
-+          "requesterDeny",
-+          "agentTools",
-+          "workerTools",
-+        ].includes(key),
-     )
-   ) {
-     return undefined;
-@@ -167,6 +216,8 @@ export function readDelegatedToolPolicy(value: unknown): DelegatedToolPolicy | u
-     targetAgentId: value.targetAgentId,
+       (key) =>
+         ![
+           "requesterSessionKey",
+           "targetAgentId",
+           "allow",
+-          "requesterAllow",
++          "requesterAllow", "agentTools","workerTools",
+           "deny",
+           "requesterDeny",
+         ].includes(key),
+@@ -214,6 +253,8 @@ export function readDelegatedToolPolicy(value: unknown): DelegatedToolPolicy | u
+       : {}),
      deny: normalizeInheritedToolDenylist(value.deny),
      requesterDeny: normalizeInheritedToolDenylist(value.requesterDeny),
 +    ...(isStringArray(value.workerTools) ? { workerTools: value.workerTools } : {}),
@@ -318,20 +328,10 @@ index cafa2b17653..9e9d2f30618 100644
    };
  }
  
-@@ -187,12 +238,31 @@ export function resolveDelegatedExecutionToolPolicy(params: {
-     !child ||
-     !(child.rest.startsWith("subagent:") || child.rest.startsWith("dashboard:")) ||
-     child.agentId !== floor.targetAgentId ||
--    !hasCurrentDelegationGrant(params.config, floor.requesterSessionKey, floor.targetAgentId)
-+    !hasCurrentDelegationGrant(
-+      params.config,
-+      floor.requesterSessionKey,
-+      floor.targetAgentId,
-+      floor.agentTools,
-+    )
-   ) {
-     return undefined;
-   }
+@@ -246,12 +287,24 @@ export function resolveDelegatedExecutionToolPolicy(params: {
+           : []),
+       ]
+     : undefined;
 +  if (floor.workerTools) {
 +    if (!hasRestrictiveAllowPolicy({ allow: params.inheritedToolAllow })) return undefined;
 +    const tools = resolveAgentConfig(params.config, floor.targetAgentId)?.tools;
@@ -345,15 +345,17 @@ index cafa2b17653..9e9d2f30618 100644
 +    return { allow: [...params.inheritedToolAllow, ...current], deny: [...floor.deny] };
 +  }
    return {
--    ...(params.inheritedToolAllow.length ? { allow: [...params.inheritedToolAllow] } : {}),
-+    ...(!floor.agentTools && params.inheritedToolAllow.length
-+      ? { allow: [...params.inheritedToolAllow] }
-+      : {}),
+     ...(allow !== undefined
+       ? allow.length
+         ? { allow: attachToolAllowlistIntersection(allow.flat(), allow) }
+         : {}
+-      : params.inheritedToolAllow.length
++      : !floor.agentTools && params.inheritedToolAllow.length
+         ? { allow: [...params.inheritedToolAllow] }
+         : {}),
      deny: [...floor.deny],
-   };
- }
 diff --git a/src/agents/subagents/spawn/subagent-spawn.ts b/src/agents/subagents/spawn/subagent-spawn.ts
-index 1a9030ccef3..ed3ac9d0c6b 100644
+index 641c58534..80d152e46 100644
 --- a/src/agents/subagents/spawn/subagent-spawn.ts
 +++ b/src/agents/subagents/spawn/subagent-spawn.ts
 @@ -140,6 +140,7 @@ export async function spawnSubagentDirect(
@@ -365,10 +367,10 @@ index 1a9030ccef3..ed3ac9d0c6b 100644
      const delegatedToolPolicy = delegation.policy;
      assertDelegationCurrent = delegation.assertCurrent;
 diff --git a/src/agents/tools/sessions-spawn-tool.ts b/src/agents/tools/sessions-spawn-tool.ts
-index 3e6906a2e81..afc7b072a6e 100644
+index 12d266ce0..a942d9e5e 100644
 --- a/src/agents/tools/sessions-spawn-tool.ts
 +++ b/src/agents/tools/sessions-spawn-tool.ts
-@@ -445,6 +445,7 @@ export function createSessionsSpawnTool(
+@@ -483,6 +483,7 @@ export function createSessionsSpawnTool(
            ...(runtime === "subagent"
              ? {
                  delegatedToolDenyFloor: opts?.delegatedToolDenyFloor,
@@ -377,7 +379,7 @@ index 3e6906a2e81..afc7b072a6e 100644
                  readDelegationConfig: opts?.readDelegationConfig,
                }
 diff --git a/src/agents/tools/sessions-spawn-visible.ts b/src/agents/tools/sessions-spawn-visible.ts
-index 5086b0feb71..5fef128af5e 100644
+index 14d0c80a6..71c0d86c8 100644
 --- a/src/agents/tools/sessions-spawn-visible.ts
 +++ b/src/agents/tools/sessions-spawn-visible.ts
 @@ -266,6 +266,7 @@ export async function maybeSpawnVisibleSession(
@@ -389,12 +391,12 @@ index 5086b0feb71..5fef128af5e 100644
    assertDelegationCurrent = delegation.assertCurrent;
    assertActive();
 diff --git a/src/config/sessions/types.ts b/src/config/sessions/types.ts
-index a68e8e77553..2e0bb122bf6 100644
+index f82ac4176..99df87f48 100644
 --- a/src/config/sessions/types.ts
 +++ b/src/config/sessions/types.ts
-@@ -415,6 +415,9 @@ type SessionEntryCore = SessionEntryProvenance &
+@@ -326,6 +326,9 @@ type SessionEntryCore = SessionEntryProvenance &
+       requesterAllow?: string[];
        deny: string[];
-       /** The immediate parent’s effective deny snapshot, separately from revocation fallback. */
        requesterDeny: string[];
 +      agentTools?: true;
 +      /** Exact specialist tools persisted by earlier releases. */
@@ -403,11 +405,11 @@ index a68e8e77553..2e0bb122bf6 100644
      systemSent?: boolean;
      abortedLastRun?: boolean;
 diff --git a/src/gateway/agent-runtime-identity-token.ts b/src/gateway/agent-runtime-identity-token.ts
-index 7484b3afbea..fa571934bfa 100644
+index 4e551092c..c1b9b626b 100644
 --- a/src/gateway/agent-runtime-identity-token.ts
 +++ b/src/gateway/agent-runtime-identity-token.ts
-@@ -171,6 +171,7 @@ const sessionSpawnContextSchema = z
-           targetAgentId: normalizedRequiredStringSchema,
+@@ -173,6 +173,7 @@ const sessionSpawnContextSchema = z
+           requesterAllow: stringListSchema.optional(),
            deny: stringListSchema,
            requesterDeny: stringListSchema,
 +          agentTools: z.literal(true).optional(),
@@ -415,20 +417,21 @@ index 7484b3afbea..fa571934bfa 100644
          .strict()
          .optional(),
 diff --git a/src/gateway/mcp-grant-store.ts b/src/gateway/mcp-grant-store.ts
-index 8b643587b06..fb45bb17cdf 100644
+index ac7b6ced2..c852b6470 100644
 --- a/src/gateway/mcp-grant-store.ts
 +++ b/src/gateway/mcp-grant-store.ts
-@@ -109,6 +109,8 @@ export type McpLoopbackRequestContext = {
-    * hard enforcement. Unset keeps the full session-scoped surface.
-    */
-   toolsAllow?: string[];
+@@ -100,6 +100,9 @@ export type McpLoopbackRequestContext = {
+   toolsAllowCatalogOnly?: true;
+   /** Present only for native agent runs. Empty still opts into the agent's Lean policy. */
+   localModelLeanPreserveToolNames?: string[];
 +  /** Native agent turn with role-based spawn authority before CLI catalog projection. */
 +  agentRoleSpawn?: true;
-   /** Host-minted search exclusion; independent of coding-tool authority in toolsAllow. */
++  /** Host-minted search exclusion; independent of coding-tool authority in toolsAllow. */
    webSearchDisabled?: true;
-   /** Host-bound tool scope, such as a phone consult's active call; never read from headers. */
+   excludedToolNames?: string[];
+   toolSurfacePresentation?: AgentToolSurfacePresentation;
 diff --git a/src/gateway/tool-resolution.ts b/src/gateway/tool-resolution.ts
-index 03c8335b07c..87e5edf2d2d 100644
+index 6ea321d44..b5bbb78e8 100644
 --- a/src/gateway/tool-resolution.ts
 +++ b/src/gateway/tool-resolution.ts
 @@ -507,7 +507,28 @@ export async function resolveGatewayScopedTools(
