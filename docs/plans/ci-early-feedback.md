@@ -33,7 +33,7 @@ Cheap companion source tests run before installed preflight and mapped upstream 
 **Scope:** Cleanup reliability, earlier installed-environment checks, and earlier local/source feedback through publication and installation.
 **Limits:** No resource monitoring, failure-reporting project, daemon restart, upstream patch or change to deployment safeguards.
 
-Implementation, validation and retained independent review pass. Publication and installation are pending. The behavior lives in the companion CI adapter; this public change documents the shared contract.
+Implementation is merged and installed. Independent review and the relevant complete suites pass. All CI services are running, read-only prerequisites pass against a retained real candidate, and production health passes. The recovery manifest is unchanged. The behavior lives in the companion CI adapter; this public change documents the shared contract.
 
 ## Agent section
 
@@ -65,11 +65,14 @@ Publish the paired source and install the reviewed tool version between closed t
 
 The retained reviewer reports no actionable findings and independently passes all 26 focused regressions. Callback tests use a fake installed join; recovery from every unusable candidate launcher is not claimed.
 
+
+The installed tool also adopts the already-landed backup format correction. No application deployment or backup rotation was performed. Cleanup retains the registered workspace scaffolding because the CI workspace registration still refers to it. Generated files and published worktrees are eligible only after their remaining consumers close.
+
 ### Checklist
 
 - [x] Record approval and exclusions.
 - [x] Isolate and register the paired workspace.
 - [x] Focused regressions and full relevant suites.
 - [x] Retained review.
-- [ ] Publish, merge and install.
+- [x] Publish, merge and install.
 - [ ] Close owned processes and eligible workspace resources.
