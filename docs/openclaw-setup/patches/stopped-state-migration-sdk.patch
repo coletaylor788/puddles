@@ -754,10 +754,10 @@ index 6dbaaac47..64f90c413 100644
          assertCommitAllowed: () => {
            const validation = readSessionSourceValidation(database, input.sources);
 diff --git a/src/config/sessions/session-entry-projection.ts b/src/config/sessions/session-entry-projection.ts
-index 57c53a48d..c69805602 100644
+index 57c53a48d..78c3e4db7 100644
 --- a/src/config/sessions/session-entry-projection.ts
 +++ b/src/config/sessions/session-entry-projection.ts
-@@ -75,6 +75,21 @@ export function projectPublicForkSource(
+@@ -75,6 +75,27 @@ export function projectPublicForkSource(
    );
  }
  
@@ -767,6 +767,12 @@ index 57c53a48d..c69805602 100644
 +  canonical: SessionEntryWithForkRequesterInput,
 +): InternalSessionEntry {
 +  const result: SessionEntryWithForkRequesterInput = { ...entry };
++  // The public projection also omits the next turn's summary. A guarded
++  // metadata repair can keep only the one from this exact generation.
++  delete result.idleSummary;
++  if (canonical.idleSummary) {
++    result.idleSummary = canonical.idleSummary;
++  }
 +  for (const key of PRIVATE_SESSION_ENTRY_KEYS) {
 +    delete result[key];
 +    if (Object.hasOwn(canonical, key)) {
@@ -1354,7 +1360,7 @@ index e1f927bcb..425a0e1cf 100644
  export { backupDoctorSqliteRepair } from "../infra/sqlite-index-recovery.js";
  
 diff --git a/src/plugin-sdk/session-store-runtime.conversation.test.ts b/src/plugin-sdk/session-store-runtime.conversation.test.ts
-index 1c78b96c8..8c1addcdc 100644
+index 1c78b96c8..cec042c90 100644
 --- a/src/plugin-sdk/session-store-runtime.conversation.test.ts
 +++ b/src/plugin-sdk/session-store-runtime.conversation.test.ts
 @@ -10,11 +10,17 @@ import {
@@ -1375,7 +1381,7 @@ index 1c78b96c8..8c1addcdc 100644
    runOpenClawAgentWriteTransaction,
  } from "../state/openclaw-agent-db.js";
  import {
-@@ -313,3 +319,397 @@ it("does not let a later parent turn replace an existing thread owner", async ()
+@@ -313,3 +319,407 @@ it("does not let a later parent turn replace an existing thread owner", async ()
    await deleteSessionEntry({ agentId: "main", sessionKey: threadKey, storePath });
    expect(getConversationSession(address)).toBeUndefined();
  });
@@ -1385,6 +1391,15 @@ index 1c78b96c8..8c1addcdc 100644
 +  async (preservePrivateMetadata) => {
 +    const scope = { agentId: "main", storePath, sessionKey: "agent:main:private-repair" };
 +    const privateFields = {
++      idleSummary: {
++        source: {
++          ...scope, sessionId: "private-session", generation: "transcript-generation",
++          entryId: "answer-1", rawSeq: 1, effectiveParentId: null, activeMessagePosition: 1,
++        },
++        route: { provider: "fixture", model: "test-model" },
++        expiresAt: 110, endedAt: 100,
++        result: {summary: "Held summary", firstKeptEntryId: "answer-1", tokensBefore: 1000},
++      },
 +      activeWriterRunId: "writer",
 +      lastRunId: "last",
 +      lifecycleRunId: "lifecycle",
@@ -1450,6 +1465,7 @@ index 1c78b96c8..8c1addcdc 100644
 +      expect(after.pendingWorktree).toEqual(before.pendingWorktree);
 +      expect(after.activeWriterRunId).toBe(before.activeWriterRunId);
 +    }
++    expect(getSessionEntry(scope)).not.toHaveProperty("idleSummary");
 +    expect(getSessionEntry(scope)).not.toHaveProperty("lastRunId");
 +    expect(getSessionEntry(scope)).not.toHaveProperty("activeWriterRunId");
 +  },
