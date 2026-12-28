@@ -15,7 +15,10 @@ import {writeFileSync} from 'node:fs';
 const port=Number(process.argv.find(a=>a.startsWith('--remote-debugging-port=')).split('=')[1]);
 const endpoint='ws://127.0.0.1:'+port+'/devtools/browser/fixture';
 writeFileSync('arguments.json',JSON.stringify(process.argv.slice(2)));
-if(process.env.FIXTURE_MODE==='exit')process.exit(7);
+if(process.env.FIXTURE_MODE==='exit') {
+  await new Promise(resolve => setTimeout(resolve, 400));
+  process.exit(7);
+}
 const server=http.createServer((_,res)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify({webSocketDebuggerUrl:endpoint}));});
 server.listen(port,'127.0.0.1',()=>{if(process.env.FIXTURE_MODE!=='timeout')process.stderr.write('DevTools listening on '+endpoint+'\\n');});
 process.on('SIGTERM',()=>{if(process.env.FIXTURE_MODE==='delayed-exit'){process.title='chrome-exiting';setTimeout(()=>server.close(()=>process.exit(0)),200);}else server.close(()=>process.exit(0));});\n`, {mode:0o755});
@@ -54,10 +57,13 @@ test('an occupied port fails without attaching or launching Chrome', async t=>{
 test('early exit, readiness timeout and cancellation leave no owned browser behind', async t=>{
   for(const mode of ['exit','timeout','abort']) {
     const spec=await fixture(t), abort=new AbortController();
+    // Only the timeout case needs a short deadline. A slow worker must still
+    // report the fixture's exit or cancellation before the normal startup limit.
     const pending=startHostChrome(spec,'http://fixture',{PATH:process.env.PATH,FIXTURE_MODE:mode==='abort'?'timeout':mode},
-      {timeoutMs:300,signal:abort.signal});
+      {timeoutMs:mode==='timeout'?300:undefined,signal:abort.signal});
     if(mode==='abort')setTimeout(()=>abort.abort(new Error('Fixture cancelled')),100);
-    await assert.rejects(pending,mode==='exit'?/exited/:mode==='timeout'?/timed out/:/cancelled|aborted/);
+    await assert.rejects(pending,mode==='exit'?/Host Chrome exited before CDP readiness/:mode==='timeout'?/timed out/:/cancelled|aborted/);
+    if(mode==='exit') assert.ok(existsSync(join(spec.stateDir,'arguments.json')));
     assert.equal(existsSync(join(spec.stateDir,'host-chrome.json')),false);
   }
 });
