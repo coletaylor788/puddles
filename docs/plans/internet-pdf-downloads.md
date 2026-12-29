@@ -35,6 +35,11 @@ to the stock pdf tool instead of passing a remote URL. Keep source attribution,
 untrusted-document handling and explicit failure or partial-result reporting.
 Verify the existing configured model route rather than adding another account.
 
+Disable the extra workspace-only file filter for Internet. That filter rejects
+the already-granted downloads mount for media tools. The native sandbox bridge
+continues to allow only its existing mounted paths and rejects writes to the
+downloads directory. The global file policy and other agents remain unchanged.
+
 #### Scope
 
 No extraction service, new PDF parser, custom downloader, OpenClaw source patch
