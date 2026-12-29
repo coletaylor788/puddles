@@ -57,7 +57,9 @@ No OpenClaw patch is approved.
 
 Implementation and focused checks pass. Isolated Chrome downloads pass for
 both a synthetic PDF and the public document that previously failed.
-Sandboxed PDF analysis and the release gates remain required before deployment.
+Sandboxed PDF analysis and the existing-model check pass. Full CI stopped on
+two companion configuration assertions. Their focused regressions now pass;
+the repaired candidate still needs full CI and deployed acceptance.
 
 ## Agent section
 
@@ -99,6 +101,11 @@ tool discovery and process cleanup. Installed acceptance uses real Chrome and
 synthetic public-site responses to prove downloaded PDF bytes and the native
 wait behavior. Validate the complete current diff with one retained independent
 reviewer, then run the application and installed DEV/TEST/PROD gates.
+
+The first CI run failed before DEV on existing Internet migration assertions.
+The companion keeps its inherited sandbox tool policy and inserts the two new
+tool entries before the existing delegation and web entries. Focused
+configuration and migration checks pass (17).
 
 ### Rollout and rollback
 
