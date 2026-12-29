@@ -57,9 +57,10 @@ No OpenClaw patch is approved.
 
 Implementation and focused checks pass. Isolated Chrome downloads pass for
 both a synthetic PDF and the public document that previously failed.
-Sandboxed PDF analysis and the existing-model check pass. Full CI stopped on
-two companion configuration assertions. Their focused regressions now pass;
-the repaired candidate still needs full CI and deployed acceptance.
+Sandboxed PDF analysis and the existing-model check pass. The repaired candidate
+passed the full application suite. Deployed DEV stopped on a frozen expectation
+for an absent, disabled legacy plugin. Correct its acceptance inventory and
+repeat the release gate. Production remains pending.
 
 ## Agent section
 
@@ -106,6 +107,12 @@ The first CI run failed before DEV on existing Internet migration assertions.
 The companion keeps its inherited sandbox tool policy and inserts the two new
 tool entries before the existing delegation and web entries. Focused
 configuration and migration checks pass (17).
+
+The replacement full application suite passed in about 42 minutes, with cleanup
+closed. Deployed DEV failed before browser acceptance because the frozen plugin
+inventory included a disabled legacy placeholder that has no installed module.
+Keep enabled and packaged disabled plugins in acceptance; omit absent disabled
+placeholders. The failed DEV transaction completed its cleanup.
 
 ### Rollout and rollback
 
