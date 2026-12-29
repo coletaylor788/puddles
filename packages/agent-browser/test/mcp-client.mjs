@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 
-export async function connect(entry, env, args = ['mcp', '--tools', 'core,state,tabs,mobile'], cwd) {
+export async function connect(entry, env, args = ['mcp', '--tools', 'all'], cwd) {
   const child = spawn(process.execPath, [entry, ...args], { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
   const pending = new Map();
   let buffer = '', next = 1, errors = '';

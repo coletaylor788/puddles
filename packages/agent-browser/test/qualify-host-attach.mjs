@@ -20,7 +20,7 @@ try {
     const server=createServer();await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
     const cdpPort=server.address().port;await new Promise(ok=>server.close(ok));
     const spec={version:3,stateDir,executable:chrome,profile:join(stateDir,'native-profile'),
-      downloads:join(stateDir,'downloads'),headless:true,timezone:'America/Los_Angeles',cdpPort};
+      downloads:join(stateDir,'downloads'),headless:true,timezone:'America/Los_Angeles',cdpPort,downloadPdfs:true};
     const path=join(stateDir,'config.json');paths.push(path);
     writeFileSync(path,JSON.stringify(spec),{mode:0o600});
   }

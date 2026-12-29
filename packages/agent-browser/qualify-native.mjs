@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { connect } from './test/mcp-client.mjs';
+import { pdfFixture } from './test/pdf-fixture.mjs';
 
 // Use the browser socket from this synthetic profile. Agent tools do not expose
 // browser-level CDP or this qualification entry point.
@@ -53,10 +54,12 @@ async function assertNativeSandbox(spec) {
   } finally { cdp.close(); }
 }
 
-export async function qualifyNative(runtime, specPath) {
+export async function qualifyNative(runtime, specPath, { inspectPdf } = {}) {
   const spec = JSON.parse(readFileSync(specPath, 'utf8'));
   const env = { PATH: process.env.PATH, HOME: join(spec.stateDir, 'home') };
-  const origin = 'http://example.org:8080';
+  // Chrome treats .localhost as a secure context. The fixture proxy serves this
+  // synthetic site directly, without disabling insecure-download protection.
+  const origin = 'http://example.localhost:8080';
   const password = 'synthetic-browser-only';
   const cli = join(runtime, 'upstream/bin/agent-browser.js');
   const stop = () => execFileSync(process.execPath, [join(runtime, 'launch.mjs'), 'stop', specPath], {
@@ -79,9 +82,14 @@ export async function qualifyNative(runtime, specPath) {
       });
     } else if (url.pathname === '/download') {
       res.setHeader('content-disposition', 'attachment; filename="browser-fixture.txt"'); res.end('synthetic download');
+    } else if (url.pathname === '/manual.pdf') {
+      res.setHeader('content-type', 'application/pdf');
+      res.setHeader('content-disposition', 'attachment; filename="manual.pdf"');
+      res.end(pdfFixture());
     } else if (url.pathname === '/challenge') res.end('<h1>MFA required</h1>');
     else if (url.pathname === '/welcome' && req.headers.cookie?.split('; ').includes('fixture=' + session)) {
       res.end('<h1>Signed in to fixture</h1><a id="download" href="/download">Download</a>' +
+        '<a id="pdf" href="/manual.pdf">PDF manual</a>' +
         '<input type="file" id="file" oncancel="document.title=\'chooser blocked\'">');
     } else res.end('<form method="POST" action="/login"><label>Username<input name="username" autocomplete="username"></label>' +
         '<label>Password<input type="password" name="password" autocomplete="current-password"></label><button>Log in</button></form>');
@@ -129,9 +137,19 @@ export async function qualifyNative(runtime, specPath) {
     await call('click', {selector:'#file'});
     await call('wait_for_text', {text:'Signed in to fixture'});
     assert.match(JSON.stringify(await call('get_title')), /chooser blocked/);
-    await call('click', {selector:'#download'});
-    for (let i=0; i<100 && !existsSync(join(spec.downloads, 'browser-fixture.txt')); i++) await new Promise(ok=>setTimeout(ok,50));
-    assert.equal(readFileSync(join(spec.downloads, 'browser-fixture.txt'), 'utf8'), 'synthetic download');
+    if (spec.downloadPdfs) {
+      console.log('Checking native CDP PDF download and wait without a destination');
+      await call('click', {selector:'#pdf'});
+      const downloaded = await call('wait_for_download', {waitTimeoutMs:5000, timeoutMs:10000});
+      const path = join(spec.downloads, 'manual.pdf');
+      for (let i=0; i<300 && !existsSync(path); i++) await new Promise(ok=>setTimeout(ok,50));
+      assert.deepEqual(readFileSync(path), pdfFixture(), 'PDF download differs from the website bytes');
+      if (inspectPdf) await inspectPdf(path, downloaded);
+    } else {
+      await call('click', {selector:'#download'});
+      for (let i=0; i<100 && !existsSync(join(spec.downloads, 'browser-fixture.txt')); i++) await new Promise(ok=>setTimeout(ok,50));
+      assert.equal(readFileSync(join(spec.downloads, 'browser-fixture.txt'), 'utf8'), 'synthetic download');
+    }
     await close();
     assert.ok(!readdirSync(join(spec.stateDir,'native-sockets')).some(name=>name.endsWith('.pid')||name.endsWith('.sock')));
     mcp = await start();
