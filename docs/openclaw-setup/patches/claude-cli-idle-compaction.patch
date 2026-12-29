@@ -347,14 +347,15 @@ index 000000000..4fc87d0ae
 +}
 diff --git a/src/agents/session-maintenance/cli-idle-run.test.ts b/src/agents/session-maintenance/cli-idle-run.test.ts
 new file mode 100644
-index 000000000..99a5b6c65
+index 000000000..6686061f1
 --- /dev/null
 +++ b/src/agents/session-maintenance/cli-idle-run.test.ts
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,234 @@
 +import { afterEach, expect, it, vi } from "vitest";
 +import { setRuntimeConfigSnapshot } from "../../config/config.js";
 +import { patchSessionEntryCore } from "../../config/sessions/session-accessor.sqlite-entry.js";
 +import { readSessionEntryReadOnlyInWorker } from "../../config/sessions/session-entry-read-runtime.js";
++import { resolveSessionStorePathForScope } from "../../config/sessions/session-store-path.js";
 +import type { OpenClawConfig } from "../../config/types.openclaw.js";
 +import { createAbortError } from "../../infra/abort-signal.js";
 +import { createEmptyPluginRegistry } from "../../plugins/registry-empty.js";
@@ -371,7 +372,12 @@ index 000000000..99a5b6c65
 +
 +type CliRun = Parameters<typeof import("../cli-runner.js").runCliAgent>[0];
 +const { native } = vi.hoisted(() => ({ native: vi.fn() }));
-+vi.mock("../cli-runner.js", () => ({ runCliAgent: native }));
++vi.mock("../cli-runner.js", () => ({
++  runCliAgent: async (params: CliRun) => {
++    const { runWithCliTurn } = await import("../cli-runner/turn-admission.js");
++    return runWithCliTurn(params, native);
++  },
++}));
 +
 +afterEach(() => {
 +  cliBackends.resetDepsForTest();
@@ -463,6 +469,12 @@ index 000000000..99a5b6c65
 +    const plan = planCliIdleCompaction(cfg, scope, facts!.entry, facts!.measurement)!;
 +    expect(plan).toBeDefined();
 +    const { request } = await state.prepare();
++    // The existing native control resolves the configured logical store locator.
++    // Keep its controller admission identical while SQLite reads resolve the file.
++    const storePath = resolveSessionStorePathForScope(
++      { agentId: "main", sessionKey: scope.sessionKey, env },
++      cfg,
++    );
 +    const schedule = () =>
 +      withPluginRuntimeGatewayRequestScope(
 +        {
@@ -472,7 +484,8 @@ index 000000000..99a5b6c65
 +        () =>
 +          scheduleSessionMaintenance({
 +            ...request,
-+            prepared: { ...request.prepared, cfg },
++            prepared: { ...request.prepared, cfg, storePath },
++            sourceTarget: { ...request.sourceTarget, storePath },
 +            startedAt: Date.now(),
 +            cliIdle: { source: plan.source },
 +          }),
@@ -739,10 +752,10 @@ index 000000000..9bbec7845
 +}
 diff --git a/src/agents/session-maintenance/cli-idle.test.ts b/src/agents/session-maintenance/cli-idle.test.ts
 new file mode 100644
-index 000000000..b09e11851
+index 000000000..794e20fb4
 --- /dev/null
 +++ b/src/agents/session-maintenance/cli-idle.test.ts
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,153 @@
 +import { afterEach, beforeEach, expect, it, vi } from "vitest";
 +import type { OpenClawConfig } from "../../config/types.openclaw.js";
 +import { createEmptyPluginRegistry } from "../../plugins/registry-empty.js";
@@ -759,9 +772,6 @@ index 000000000..b09e11851
 +  prepareSessionMaintenanceRequest: prepare,
 +  scheduleSessionMaintenance: dispatch,
 +}));
-+vi.mock("../../config/sessions/session-store-path.js", () => ({
-+  resolvePhysicalSessionStorePath: () => "/fixture/main.sqlite",
-+}));
 +
 +const startedAt = Date.UTC(2026, 0, 1);
 +const controllers: AbortController[] = [];
@@ -776,6 +786,7 @@ index 000000000..b09e11851
 +  vi.setSystemTime(startedAt);
 +  const model = "claude-opus-5-6";
 +  cfg = {
++    session: { store: "/fixture/session-store.json" },
 +    agents: {
 +      entries: {
 +        main: {
@@ -844,6 +855,7 @@ index 000000000..b09e11851
 +  await advance(1);
 +  expect(dispatch).toHaveBeenCalledOnce();
 +  expect(prepare.mock.calls[0]![0]).toMatchObject({
++    prepared: { storePath: "/fixture/session-store.json" },
 +    startedAt: startedAt + 30 * 60_000,
 +    cliIdle: { source: expect.any(String) },
 +    sessionId: "current",
@@ -899,12 +911,12 @@ index 000000000..b09e11851
 +});
 diff --git a/src/agents/session-maintenance/cli-idle.ts b/src/agents/session-maintenance/cli-idle.ts
 new file mode 100644
-index 000000000..b309cd083
+index 000000000..1f38cb1ed
 --- /dev/null
 +++ b/src/agents/session-maintenance/cli-idle.ts
 @@ -0,0 +1,179 @@
 +import { getRuntimeConfig } from "../../config/config.js";
-+import { resolvePhysicalSessionStorePath } from "../../config/sessions/session-store-path.js";
++import { resolveSessionStorePathForScope } from "../../config/sessions/session-store-path.js";
 +import type { OpenClawConfig } from "../../config/types.openclaw.js";
 +import type { GatewayContextResolver } from "../../gateway/server-methods/types.js";
 +import { getAgentEventLifecycleGeneration } from "../../infra/agent-events.js";
@@ -1019,7 +1031,7 @@ index 000000000..b309cd083
 +          const target = {
 +            agentId,
 +            sessionKey,
-+            storePath: resolvePhysicalSessionStorePath({ agentId, sessionKey }, cfg),
++            storePath: resolveSessionStorePathForScope({ agentId, sessionKey }, cfg),
 +          };
 +          const facts = await runWithGatewayDetachedWorkAdmission(
 +            () => readCliIdleFacts(target, signal),
