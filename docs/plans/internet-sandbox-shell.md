@@ -20,7 +20,7 @@ flowchart LR
 
 Grant read, write, exec, process, view_image and native download waiting to the
 three Internet roles. The existing top-level allowlist continues to select
-tools. Preserve the explicit Haiku research-only model policies. Enable Chrome
+tools. Preserve the existing research-only model policies. Enable Chrome
 PDF downloads for all three existing browsers.
 
 Commands run only through macos-workspace with mode all, agent scope and
@@ -46,11 +46,11 @@ workspace from main and sandboxed. And apply to all internet agents".
 This approves the described existing sandbox shell for all three Internet roles.
 Complete review, tests, CI, paired landing, production and eligible cleanup.
 
-Initial implementation, focused checks and all three installed sandbox tests pass
-on the earlier baseline.
-The earlier companion source suite passed (1,213 tests). Its DEV submission
-closed before dispatch because main advanced. Refreshing against the released
-OpenClaw 2026.12.22 baseline. Fresh build, installed checks and CI are required.
+Local checks pass on OpenClaw 2026.12.22: 1,219 companion source tests and all
+three installed PDF image/isolation cases. The full CI test command completed,
+but its final source check rejected a documentation change merged into main
+while it ran. No transfer or deployment started. Refreshing and rejoining CI.
+Deployed DEV/TEST/PROD acceptance remains required.
 
 ## Agent section
 
