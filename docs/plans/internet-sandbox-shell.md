@@ -46,16 +46,18 @@ workspace from main and sandboxed. And apply to all internet agents".
 This approves the described existing sandbox shell for all three Internet roles.
 Complete review, tests, CI, paired landing, production and eligible cleanup.
 
-Implementation, focused checks and all three installed sandbox tests pass.
-The full companion source suite passes (1,213 tests). CI qualification and
-deployed DEV/TEST/PROD acceptance remain required.
+Initial implementation, focused checks and all three installed sandbox tests pass
+on the earlier baseline.
+The earlier companion source suite passed (1,213 tests). Its DEV submission
+closed before dispatch because main advanced. Refreshing against the released
+OpenClaw 2026.12.22 baseline. Fresh build, installed checks and CI are required.
 
 ## Agent section
 
 ### State
 
 Branch codex/internet-sandbox-shell in a fresh paired checkout under this chat's
-existing Work workspace. Public base 84c2fd1. The companion owns private configuration. Prior released
+existing Work workspace. Public base 5c8536c after refreshing the closed stale submission. The companion owns private configuration. Prior released
 source remains retained under its existing CI references.
 
 ### Scope and acceptance criteria
@@ -67,7 +69,9 @@ Preserve existing search, browser, payment, model and delegation policies.
 
 ### Architecture and decisions
 
-Installed OpenClaw 2026.12.14 and latest stable 2026.12.23 checked. Supported
+Initially checked OpenClaw 2026.12.14 and latest stable 2026.12.23.
+Main and production subsequently advanced to 2026.12.22 in a separate release.
+This feature uses that released pin and patch stack unchanged. Supported
 tool allowlists and the existing macos-workspace backend suffice. Latest stable
 retains the stock PDF tool's text-threshold image extraction and model-analysis
 behavior. Shell access avoids that path for local parsing and page rendering.
@@ -78,9 +82,10 @@ No upstream source changes are authorized or necessary.
 Companion configuration grants local tools and updates browser preferences and
 guidance. A bounded configuration migration preserves every workspace and mount.
 Reuse native browser preparation, backup and post-install ordering.
-Household has no existing guidance file. Add explicit allowAbsent backup coverage
-for its AGENTS.md at an idle controller boundary before production admission.
-Do not change shared controller configuration during another active CI run.
+Household has no existing guidance file. Exact allowAbsent backup coverage for
+its AGENTS.md was registered under lifecycle locks after confirming the source
+queue and target transactions had closed. The existing recovery backup was not
+changed. Production preparation also verifies coverage before publishing guidance.
 
 ### Validation
 
@@ -106,6 +111,7 @@ Final frozen controls and any review remediation receive a complete-diff recheck
 
 - [x] Record requester approval and inspect all three Internet roles.
 - [x] Pass configuration and installed isolation regressions.
-- [ ] Complete retained independent review.
+- [x] Complete retained independent review of the initial candidate.
+- [ ] Recheck refreshed build and controls with the same reviewer.
 - [ ] Pass full CI, DEV, TEST and PROD; merge exact source.
 - [ ] Retire eligible owned output or record concrete reference holds.
