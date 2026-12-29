@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { startHostChrome, stopHostChrome, chromeArguments } from '../host-chrome.mjs';
-import { validateNative } from '../native.mjs';
+import { validateNative, prepareNative } from '../native.mjs';
 
 async function fixture(t) {
   const stateDir = realpathSync(mkdtempSync(join(tmpdir(), 'host-chrome-')));
@@ -85,6 +85,26 @@ test('host specification requires a valid explicit port and legacy specs retain 
   const {cdpPort,...legacy}=spec;
   validateNative({...legacy,version:2});
   assert.throws(()=>validateNative({...spec,version:2}),/version 3/);
+});
+
+test('PDF download preference survives preparation without changing other profile settings', async t => {
+  const spec = await fixture(t);
+  const directory = join(spec.profile, 'Default');
+  mkdirSync(directory);
+  const path = join(directory, 'Preferences');
+  writeFileSync(path, JSON.stringify({plugins:{always_open_pdf_externally:false, other:'preserved'}, download:{other:'preserved'}}));
+  prepareNative(spec);
+  assert.equal(JSON.parse(readFileSync(path)).plugins.always_open_pdf_externally, false);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    prepareNative({...spec, downloadPdfs:true});
+    const settings = JSON.parse(readFileSync(path));
+    assert.equal(settings.plugins.always_open_pdf_externally, true);
+    assert.equal(settings.plugins.other, 'preserved');
+    assert.equal(settings.download.other, 'preserved');
+    assert.equal(settings.download.default_directory, spec.downloads);
+    assert.equal(settings.download.prompt_for_download, false);
+  }
+  for (const downloadPdfs of ['true',1,null]) assert.throws(() => validateNative({...spec,downloadPdfs}), /boolean/);
 });
 
 

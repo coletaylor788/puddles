@@ -8,6 +8,14 @@ Chrome through CDP. Chrome uses its normal renderer sandbox and a dedicated user
 directory. Set `headless: false` to let the owner use that window for sign-in or
 MFA. The launch specification accepts an optional IANA time zone.
 
+Set `downloadPdfs: true` to save PDFs instead of opening Chrome's PDF viewer.
+The launcher exposes the stock MCP catalog, while the OpenClaw plugin registers
+only its selected tools. That selection includes `agent_browser_wait_for_download`.
+When attached through CDP, call it without a destination path. The agent reads
+the completed file through its read-only downloads mount and passes the local
+path to OpenClaw's stock `pdf` tool. Keep incomplete `.crdownload` files out
+of analysis.
+
 ## Multiple browser agents
 
 Keep the primary browser’s existing configuration. To give another role its own browser, set `additionalAgents` in the same plugin configuration. For example, `{"research-team":"/srv/browser/team/config.json"}` uses the existing launcher with a second trusted specification. Each specification lives in a separate control directory. The Gateway selects it from the tool caller’s agent ID. Each role has its own Vercel controller, vault, Chrome profile, sockets and downloads. Grant that role access only to its own downloads. Starting both browsers requires no separate Chrome installation.
