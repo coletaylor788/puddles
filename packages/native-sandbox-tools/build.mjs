@@ -23,7 +23,7 @@ export function buildNativeSandboxTools({ output, node, ripgrep, codecArchive, s
   const bin = join(output, 'bin'), runtime = join(output, 'runtime');
   mkdirSync(bin); mkdirSync(runtime);
   cpSync(node, join(bin, 'node'));
-  assert.equal(checksum(ripgrep), '427bb7fe94b1042f31b2838d5f600644fec13eb6b5f0a562d22ed4b42a1f069f', 'Unexpected Darwin arm64 ripgrep binary');
+  assert.equal(checksum(ripgrep), 'd66b4933aa80ed01ff43544d6f1ec0833fdfd33b39766bee83d28976295c4f22', 'Unexpected Darwin arm64 ripgrep binary');
   cpSync(ripgrep, join(bin, 'rg'));
   const git = '/Library/Developer/CommandLineTools/usr/bin/git';
   const gitBin = join(output, 'libexec');

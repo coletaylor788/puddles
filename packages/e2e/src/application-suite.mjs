@@ -26,6 +26,18 @@ const collected = (output, target) => output.split('\n').some(line => {
   return path === target || path.endsWith('/' + target);
 });
 
+// Scoped Vitest list filters match substrings of paths below the project root.
+// Exclude known suffix collisions without dropping an explicitly mapped file.
+function projectFilters(project, targets) {
+  const collisions = {
+    commands: ['doctor-platform-notes.disabled-launchagent.test.ts', 'doctor-sandbox.test.ts',
+      'doctor-session-sqlite.explicit-agent.test.ts', 'onboard-agent.test.ts', 'onboard-non-interactive/local.default-agent.test.ts'],
+    'agents-core': ['progress-card-system-prompt.test.ts'],
+  };
+  return (collisions[project] ?? []).filter(file => !targets.some(target => target.endsWith('/' + file)))
+    .flatMap(file => ['--exclude', file]);
+}
+
 /** Resolve alternatives in batches; run a target only once per selected project. */
 export async function runMappedTests(source, manifests, run, workers = 4) {
   if (!Number.isSafeInteger(workers) || workers < 1) throw new Error('Test workers must be a positive integer');
@@ -53,7 +65,7 @@ export async function runMappedTests(source, manifests, run, workers = 4) {
     for (const [project, items] of batches) {
       const targets = [...new Set(items.map(item => item.target))];
       const config = `test/vitest/vitest.${project}.config.ts`;
-      const output = await run(process.execPath, ['scripts/run-vitest.mjs', 'list', '--filesOnly', '--passWithNoTests', '--config', config, ...flags, ...targets], { cwd: source, capture: true });
+      const output = await run(process.execPath, ['scripts/run-vitest.mjs', 'list', '--filesOnly', '--passWithNoTests', '--config', config, ...projectFilters(project, targets), ...flags, ...targets], { cwd: source, capture: true });
       const listing = output.split('\n').flatMap(line => {
         const match = line.replace(/\x1b\[[0-9;]*m/g, '').trim().match(/^\[([^\]]+)\]\s+(.+)$/);
         return match ? [{ project: match[1], path: match[2].replace(source + '/', '') }] : [];
@@ -80,7 +92,7 @@ export async function runMappedTests(source, manifests, run, workers = 4) {
   // inside its own process lifetime. Await teardown before starting the next
   // project so native serial and exclusive fixtures cannot overlap.
   for (const [project, files] of selected) if (project !== 'e2e') {
-    await withMappedTestArtifacts(source, [...files], () => run(process.execPath, ['scripts/run-vitest.mjs', 'run', '--config', `test/vitest/vitest.${project}.config.ts`, ...files], { cwd: source }));
+    await withMappedTestArtifacts(source, [...files], () => run(process.execPath, ['scripts/run-vitest.mjs', 'run', '--config', `test/vitest/vitest.${project}.config.ts`, ...projectFilters(project, [...files]), ...files], { cwd: source }));
   }
   // The upstream e2e entrypoint deliberately runs distinct transport modes.
   if (selected.has('e2e')) await run(process.execPath, ['scripts/run-vitest.mjs', 'run', '--config', 'test/vitest/vitest.e2e.config.ts', ...selected.get('e2e')], { cwd: source });

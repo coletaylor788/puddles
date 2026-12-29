@@ -77,7 +77,7 @@ export default [
   {
     id: "model-error",
     steps: [{ incoming: [{ text: "Exercise a model failure." }], responses: [{ error: "Synthetic model failure" }], expect: {
-      sends: [["LLM request rejected: Synthetic model failure", "No answer was returned. Ask again if you still need one."]],
+      sends: [["LLM request rejected: Synthetic model failure", "OpenClaw couldn’t finish this reply."]],
     } }],
   },
   reply("fresh-state-reuses-guid", "This run must not inherit the prior replay cursor."),
