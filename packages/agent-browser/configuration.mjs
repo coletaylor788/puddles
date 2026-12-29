@@ -7,7 +7,7 @@ export const pluginId = 'agent-browser';
 export const browserTools = [
   'open', 'read', 'snapshot', 'click', 'fill', 'type', 'press', 'check', 'uncheck',
   'select', 'scroll', 'wait_ms', 'wait_for_selector', 'wait_for_text', 'wait_for_load',
-  'screenshot', 'get_text', 'get_url', 'get_title', 'eval', 'close', 'back', 'forward',
+  'wait_for_download', 'screenshot', 'get_text', 'get_url', 'get_title', 'eval', 'close', 'back', 'forward',
   'reload', 'keydown', 'keyup', 'keyboard_type', 'keyboard_insert_text', 'mouse_move',
   'mouse_down', 'mouse_up', 'mouse_wheel', 'set_viewport', 'set_device', 'set_geo',
   'set_media', 'tab_new', 'tab_list', 'tab_switch', 'tab_close', 'window_new',

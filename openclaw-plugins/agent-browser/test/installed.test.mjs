@@ -32,7 +32,7 @@ test('relocated plugin preserves the pinned live MCP catalog and executes throug
   const home = join(scratch, 'home'); mkdirSync(home);
   const empty = join(scratch, 'empty.json'); writeFileSync(empty, '{}');
   config = { command: process.execPath,
-    args: [join(upstream, 'bin/agent-browser.js'), 'mcp', '--tools', 'core,state,tabs,mobile', '--config', empty],
+    args: [join(upstream, 'bin/agent-browser.js'), 'mcp', '--tools', 'all', '--config', empty],
     env: { HOME: home, PATH: process.env.PATH ?? '', AGENT_BROWSER_SOCKET_DIR: join(scratch, 'sockets') }, agentId: 'browser-agent' };
   native = await connectBrowser(config);
   const catalog = []; let cursor;

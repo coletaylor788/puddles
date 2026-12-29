@@ -19,7 +19,7 @@ let tools = [], instructions = '';
 try {
   const config = join(scratch, 'empty.json'); writeFileSync(config, '{}');
   const transport = new StdioClientTransport({ command: process.execPath,
-    args: [join(upstream, 'bin/agent-browser.js'), 'mcp', '--tools', 'core,state,tabs,mobile', '--config', config],
+    args: [join(upstream, 'bin/agent-browser.js'), 'mcp', '--tools', 'all', '--config', config],
     cwd: scratch, env: { HOME: scratch, PATH: process.env.PATH ?? '', AGENT_BROWSER_SOCKET_DIR: join(scratch, 'sockets') }, stderr: 'pipe' });
   const connecting = client.connect(transport, { timeout: 30_000 }); transport.stderr?.resume(); await connecting;
   if (client.getServerVersion()?.version !== version) throw new Error('Unexpected Vercel MCP version');

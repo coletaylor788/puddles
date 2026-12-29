@@ -62,7 +62,7 @@ test('relocated unmodified upstream CLI supplies selected tools and native encry
   } finally {
     execFileSync(process.execPath,[cli,'close','--all'],{cwd:state,env:ownerEnv,timeout:15_000,stdio:'ignore'});
   }
-  mcp = await connect(cli, env, ['mcp', '--tools', 'core,state,tabs,mobile', '--config', config], state);
+  mcp = await connect(cli, env, ['mcp', '--tools', 'all', '--config', config], state);
   assert.equal(mcp.initialized.result.serverInfo.version, version);
   const tools = await mcp.tools();
   for (const name of browserTools) assert.ok(tools.some(tool => tool.name === name), 'Native tool missing: ' + name);

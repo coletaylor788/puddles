@@ -9,12 +9,13 @@ import { startHostChrome, stopHostChrome } from './host-chrome.mjs';
 
 const cli = fileURLToPath(new URL('./upstream/bin/agent-browser.js', import.meta.url));
 export function validateNative(spec) {
-  const keys = new Set(['version','stateDir','executable','profile','downloads','headless','timezone','additionalStopSpec','additionalStopSpecs','cdpPort']);
+  const keys = new Set(['version','stateDir','executable','profile','downloads','headless','timezone','additionalStopSpec','additionalStopSpecs','cdpPort','downloadPdfs']);
   if (Object.keys(spec).some(key => !keys.has(key))) throw new Error('Unsupported native browser setting');
   if (![2,3].includes(spec.version) || typeof spec.headless !== 'boolean') throw new Error('Invalid native browser spec');
   if (spec.version === 3 && (!Number.isInteger(spec.cdpPort) || spec.cdpPort < 1024 || spec.cdpPort > 65535))
     throw new Error('Explicit native Chrome CDP port required');
   if (spec.version === 2 && spec.cdpPort !== undefined) throw new Error('Host Chrome requires specification version 3');
+  if (spec.downloadPdfs !== undefined && typeof spec.downloadPdfs !== 'boolean') throw new Error('PDF download preference must be boolean');
   for (const field of ['stateDir','executable','profile','downloads']) {
     if (typeof spec[field] !== 'string' || !isAbsolute(spec[field]) || /[\0\r\n]/.test(spec[field]))
       throw new Error('Absolute native browser binding required: ' + field);
@@ -62,6 +63,9 @@ export function prepareNative(spec) {
       (data.webrtc ??= {}).ip_handling_policy = 'disable_non_proxied_udp';
       (data.policy ??= {}).url_blocklist = ['file://*','chrome://*','chrome-untrusted://*','devtools://*','chrome-extension://*'];
       data.download = { ...data.download, default_directory: spec.downloads, prompt_for_download: false, extensions_to_open: '' };
+      if (spec.downloadPdfs !== undefined) {
+        (data.plugins ??= {}).always_open_pdf_externally = spec.downloadPdfs;
+      }
     }
     writeJson(path, data);
   }
@@ -183,7 +187,7 @@ export async function launchNative(spec, { executable = cli, connectionProxy = s
     }
     abort.signal.throwIfAborted();
     writeJson(config, settings);
-    child = spawn(process.execPath, [executable, 'mcp', '--tools', 'core,state,tabs,mobile', '--config', config], {
+    child = spawn(process.execPath, [executable, 'mcp', '--tools', 'all', '--config', config], {
       env, cwd: spec.stateDir, stdio: 'inherit' });
     const finished = once(child, 'close');
     let browserExited = false;

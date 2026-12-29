@@ -195,7 +195,7 @@ export async function launch(specPath) {
   if (!existsSync(cli)) throw new Error('Packaged stock agent-browser CLI missing');
   // Relative socket names keep long slot paths within the Unix address limit.
   process.chdir(spec.stateDir);
-  process.execve(process.execPath, [process.execPath, cli, 'mcp', '--tools', 'core,state,tabs,mobile', '--config', nativeConfig], env);
+  process.execve(process.execPath, [process.execPath, cli, 'mcp', '--tools', 'all', '--config', nativeConfig], env);
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   try {
