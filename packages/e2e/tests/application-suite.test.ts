@@ -50,6 +50,24 @@ it('refuses an uncollected historical regression before running any project', as
   await expect(runMappedTests(root, [{ tests: ['old.test.ts'], testProjects: { 'old.test.ts': 'unit' } }], async (_: string, args: string[]) => { calls.push(args); return ''; })).rejects.toThrow('was not collected');
   expect(calls.every(args => args[1] === 'list')).toBe(true);
 });
+it('keeps suffix collisions out of discovery and execution unless explicitly mapped', async () => {
+  const target = 'src/commands/agent.test.ts';
+  const explicit = 'src/commands/onboard-agent.test.ts';
+  const root = source([target, explicit]);
+  const phases: string[] = [];
+  await runMappedTests(root, [{ tests: [target, explicit], testProjects: { [target]: 'commands', [explicit]: 'commands' } }],
+    async (_: string, args: string[]) => {
+      phases.push(args[1]);
+      expect(args).toContain('--exclude');
+      expect(args).toContain('doctor-session-sqlite.explicit-agent.test.ts');
+      expect(args).not.toContain('onboard-agent.test.ts');
+      expect(args).toContain(explicit);
+      expect(args).toContain(target);
+      return '[commands] ' + target + '\n[commands] ' + explicit;
+    });
+  expect(phases).toEqual(['list', 'run']);
+});
+
 it('preserves native child projects while limiting execution to mapped regressions', async () => {
   const root = source(['serial.test.ts', 'parallel.test.ts', 'ordinary.test.ts']);
   const calls: string[][] = [];

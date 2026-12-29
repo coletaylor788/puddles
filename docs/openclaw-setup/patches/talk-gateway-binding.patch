@@ -1,5 +1,5 @@
 diff --git a/src/gateway/server.talk-consult-session-runtime.test.ts b/src/gateway/server.talk-consult-session-runtime.test.ts
-index 715bb8e82e3..26f22212620 100644
+index db99249e2..88a8e0b17 100644
 --- a/src/gateway/server.talk-consult-session-runtime.test.ts
 +++ b/src/gateway/server.talk-consult-session-runtime.test.ts
 @@ -6,6 +6,7 @@ import {
@@ -24,7 +24,7 @@ index 715bb8e82e3..26f22212620 100644
 +} from "../agents/tools/gateway-caller-context.js";
 +import { callAgentToolGatewayRequest } from "../agents/tools/in-process-gateway.js";
  import { getReplyFromConfig } from "../auto-reply/reply/get-reply.js";
- import { clearConfigCache, getRuntimeConfig } from "../config/config.js";
+ import { getRuntimeConfig } from "../config/config.js";
  import { resolveSessionStorePathCore } from "../config/sessions/paths.js";
  import type { SessionEntry } from "../config/sessions/types.js";
 +import { getGatewayContextResolver } from "../plugins/runtime/gateway-context-binding.js";
@@ -51,8 +51,8 @@ index 715bb8e82e3..26f22212620 100644
 +import { agentCommandMock } from "./test-helpers.runtime-state.js";
  
  // mock-isolation: Declare a Claude CLI backend without loading the bundled Anthropic plugin;
- // runtime selection, admission and dispatch stay real, and the CLI process is never spawned.
-@@ -669,3 +681,82 @@ it.each(["current", "abort", "voice"] as const)(
+ 
+@@ -659,3 +671,82 @@ it.each(["current", "abort", "voice"] as const)(
      expect(runner.runPrompt.claimFailureAppend()).toBe(false);
    },
  );
@@ -135,23 +135,3 @@ index 715bb8e82e3..26f22212620 100644
 +    spawnTesting.setDepsForTest();
 +  }
 +});
-diff --git a/src/gateway/talk/client-agent-runtime.ts b/src/gateway/talk/client-agent-runtime.ts
-index 75712854dcf..6d7d99f0940 100644
---- a/src/gateway/talk/client-agent-runtime.ts
-+++ b/src/gateway/talk/client-agent-runtime.ts
-@@ -6,6 +6,7 @@ import type { SessionEntry } from "../../config/sessions/types.js";
- import type { OpenClawConfig } from "../../config/types.openclaw.js";
- import { drainAgentRunTerminalWrites } from "../../infra/agent-run-terminal-writes.js";
- import { adoptExecRequestSession } from "../../infra/exec-request-context.js";
-+import { bindGatewayContextResolver } from "../../plugins/runtime/gateway-context-binding.js";
- import { createPluginRuntime } from "../../plugins/runtime/index.js";
- import { withSessionTurn } from "../../sessions/session-controller.admission.js";
- import {
-@@ -262,6 +263,7 @@ export function createTalkClientAgentRuntime(params: {
-                     },
-                     onAdmittedRunContext: (context) => {
-                       admitted = context;
-+                      bindGatewayContextResolver(context, params.resolveGatewayContext);
-                       // Closes the admission-to-listener race.
-                       if (runParams.abortSignal?.aborted) {
-                         revoke();

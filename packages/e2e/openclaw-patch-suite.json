@@ -1,5 +1,5 @@
 {
-  "openclawRef": "2b74bd89eaeb454340f892c909d8c50dba9dff15",
+  "openclawRef": "4c846a0888237bb5d255af8c4f21b62acf30b82e",
   "testProjects": {
     "src/agents/provider-local-service.test.ts": "agents-core",
     "src/agents/provider-local-service.readiness.test.ts": "unit-fast",
@@ -235,7 +235,7 @@
     "src/process/spawn-broker/execa.test.ts": "process",
     "extensions/anthropic/cli-backend.managed-native-tools.test.ts": "extension-providers",
     "src/gateway/session-history-worker.integration.test.ts": "gateway-database-workers",
-    "src/agents/delegated-tool-policy.test.ts": "unit-fast",
+    "src/agents/delegated-tool-policy.test.ts": "agents-core",
     "src/agents/cli-runner/prepare-native-history.test.ts": "agents-support",
     "src/gateway/server-methods/cron-caller-scope.test.ts": "gateway-methods",
     "src/gateway/server-methods/cron.list-scoped.test.ts": "gateway-database-workers",
@@ -243,6 +243,7 @@
     "src/agents/tools/sessions-history-tool.exec-view.test.ts": "agents-tools",
     "src/agents/cli-runner/prepare-mcp.selection.test.ts": "agents-support",
     "src/agents/command/cli-compaction.test.ts": "agents-support",
+    "src/agents/cli-runner/prepare-tool-policy.delegation.test.ts": "unit-fast-isolated",
     "src/agents/harness/execution-environment.test.ts": "unit-fast"
   },
   "patches": [
@@ -326,6 +327,7 @@
         "src/agents/bash-tools.exec-background-followup.test.ts",
         "src/process/spawn-broker/execa.test.ts",
         "src/agents/cli-runner/prepare-mcp.selection.test.ts",
+        "src/agents/cli-runner/prepare-tool-policy.delegation.test.ts",
         "src/agents/harness/execution-environment.test.ts"
       ]
     },
