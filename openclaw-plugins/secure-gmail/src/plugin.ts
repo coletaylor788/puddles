@@ -12,7 +12,7 @@ import {
   type LLMClient,
 } from "mcp-hooks";
 import { connectMcpBridge, McpBridge } from "./mcp-bridge.js";
-import { approvalSummary, createSendTool, SEND_NAME } from "./send-email.js";
+import { approvalParams, approvalSummary, createSendTool, prepareEmail, SEND_NAME } from "./send-email.js";
 import { gmailPrefilter } from "./prefilter.js";
 import { wrapReadableEmailCaller } from "./readable-email.js";
 import { wrapMcpTool, type AuditEntry, type AuditLogger } from "./wrap-tool.js";
@@ -371,22 +371,23 @@ const secureGmailPlugin = {
     }
 
     if (config.sendEnabled === true) {
-      api.on("before_tool_call", (event, ctx) => {
+      api.on("before_tool_call", async (event, ctx) => {
         if (event.toolName !== SEND_NAME) return;
         if (ctx.agentId !== "main" || ctx.requester?.senderIsOwner !== true) {
           return { block: true, blockReason: "Sending requires an interactive request from the owner to the main agent." };
         }
         try {
+          const params = await prepareEmail(event.params, lazyCaller);
           // Hooks receive isolated original events. Explicit overrides make the
           // native snapshot match this summary, including after earlier hooks.
-          return { params: event.params, requireApproval: {
+          return { params: approvalParams(params), requireApproval: {
             title: "Send email",
-            description: approvalSummary(event.params),
+            description: approvalSummary(params),
             timeoutMs: 600000,
             allowedDecisions: ["allow-once", "deny"],
           } };
         } catch {
-          return { block: true, blockReason: "Cannot display the full email envelope in the approval summary." };
+          return { block: true, blockReason: "Email preparation failed or its full envelope cannot fit the native approval. No email sent." };
         }
       });
       api.registerTool((ctx: PluginToolContext) => ctx.agentId === "main"

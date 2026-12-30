@@ -55,9 +55,28 @@ structured forwarding path and an explicit `allowFrom` owner. React 👍 or 👎
 the delivered approval message. A normal follow-up is not a decision and may
 wait behind the active tool. Restart or run cancellation closes pending work.
 
-Inputs are `to`, optional `cc`/`bcc` arrays, `subject`, and `body_text`. Use plain
-mailbox addresses and plain text. Unsupported headers, attachments, aliases,
-HTML, and reply threading are rejected. All destinations and the subject must
+`send_email` supports `mode: "new"` (the default), `"reply"`, `"reply_all"`, and
+`"forward"`. Supply `body_text` for every mode, and `source_email_id` for replies
+and forwards. New messages require `to` and `subject`. Forwards require `to` and
+default the subject to `Fwd: <source subject>`. Replies retain the source subject
+and Gmail thread. Source headers are resolved by the integration, not the agent.
+
+Reply defaults respect Reply-To. Reply-all includes the selected message's To/Cc
+and excludes the connected account and its verified send-as addresses. Replies
+to our own sent messages target the original recipients. Bcc is never inherited.
+Explicit `to`, `cc`, and `bcc` arrays replace the corresponding defaults.
+`add_to`, `add_cc`, and `add_bcc` append addresses; `remove_recipients` removes
+addresses from any recipient field. Adding and removing the same address fails.
+Addresses are deduplicated across To, Cc, and Bcc in that order. At least one To
+recipient is required after edits. Explicit edits can include our own address.
+
+The existing native approval receives the final recipient, subject, and body
+parameters. The approved recipient list is never recalculated at dispatch.
+Forwards include a plain-text copy of the source before approval, without its
+Bcc header or attachments. Saving drafts and sending files are unsupported.
+
+Use plain mailbox addresses and plain text. Unsupported headers, attachments,
+sender aliases, and outgoing HTML are rejected. All destinations and the subject must
 fit the native summary. Gmail success returns only provider IDs; an uncertain
 response returns `unknown` and must never be retried automatically.
 
