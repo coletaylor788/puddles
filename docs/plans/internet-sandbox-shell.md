@@ -46,11 +46,12 @@ workspace from main and sandboxed. And apply to all internet agents".
 This approves the described existing sandbox shell for all three Internet roles.
 Complete review, tests, CI, paired landing, production and eligible cleanup.
 
-Local checks pass on OpenClaw 2026.12.22: 1,219 companion source tests and all
-three installed PDF image/isolation cases. The full CI test command completed,
-but its final source check rejected a documentation change merged into main
-while it ran. No transfer or deployment started. Refreshing and rejoining CI.
-Deployed DEV/TEST/PROD acceptance remains required.
+The full application suite passed on OpenClaw 2026.12.22. DEV then failed an
+older browser qualification assertion that required shell access to be absent.
+The assertion now checks the complete approved native sandbox policy and permits
+only its OpenClaw bridge tools. Nineteen focused checks and all seven local
+browser qualification turns pass. Failed DEV cleanup is closed. A fresh candidate
+and deployed DEV/TEST/PROD acceptance remain required.
 
 ## Agent section
 
@@ -81,7 +82,9 @@ No upstream source changes are authorized or necessary.
 
 Companion configuration grants local tools and updates browser preferences and
 guidance. A bounded configuration migration preserves every workspace and mount.
-Reuse native browser preparation, backup and post-install ordering.
+Reuse native browser preparation, backup and post-install ordering. Browser
+qualification checks the approved sandbox shell contract and continues to reject
+native CLI tools, unrelated role grants and changed workspace or mount boundaries.
 Household has no existing guidance file. Exact allowAbsent backup coverage for
 its AGENTS.md was registered under lifecycle locks after confirming the source
 queue and target transactions had closed. The existing recovery backup was not
