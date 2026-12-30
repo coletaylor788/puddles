@@ -23,6 +23,7 @@ PATCHES=(
   facetime-live-consult
   talk-command-failure-delivery
   talk-gateway-binding
+  claude-cli-idle-compaction
 )
 
 if [ -n "${MINI_HOST:-}" ]; then

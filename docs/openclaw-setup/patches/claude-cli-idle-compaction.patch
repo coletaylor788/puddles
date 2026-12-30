@@ -1,0 +1,1218 @@
+diff --git a/src/agents/session-maintenance/cli-idle-policy.test.ts b/src/agents/session-maintenance/cli-idle-policy.test.ts
+new file mode 100644
+index 000000000..90d3ba70e
+--- /dev/null
++++ b/src/agents/session-maintenance/cli-idle-policy.test.ts
+@@ -0,0 +1,215 @@
++import { describe, expect, it } from "vitest";
++import type { SessionEntry } from "../../config/sessions/types.js";
++import type { OpenClawConfig } from "../../config/types.openclaw.js";
++import { AgentEntryBaseSchema } from "../../config/zod-schema.agent-entry-base.js";
++import { planCliIdleCompaction, readCliIdleMeasurement } from "./cli-idle-policy.js";
++
++const target = {
++  agentId: "main",
++  sessionKey: "agent:main:main",
++  storePath: "/fixture/main.sqlite",
++};
++const model = "claude-opus-5-6";
++const cfg: OpenClawConfig = {
++  agents: {
++    entries: {
++      main: {
++        model: { primary: `anthropic/${model}` },
++        models: { [`anthropic/${model}`]: { agentRuntime: { id: "claude-cli" } } },
++        cliIdleCompaction: {
++          afterMinutes: 30,
++          minInputTokens: 128000,
++          sessionKeys: [target.sessionKey],
++        },
++      },
++    },
++  },
++};
++const entry: SessionEntry = {
++  sessionId: "incarnation",
++  lifecycleRevision: "revision",
++  updatedAt: 1000,
++  status: "done",
++  lastInteractionAt: 1000,
++  lastActivityAt: 2000,
++  totalTokensFresh: true,
++  modelProvider: "anthropic",
++  model,
++  cliSessionBindings: { "claude-cli": { sessionId: "native" } },
++};
++const measurement = { historyEntryId: "reply", inputTokens: 128000, model };
++
++describe("native CLI idle eligibility", () => {
++  it("arms at 30 minutes from the latest activity and accepts the exact input boundary", () => {
++    expect(planCliIdleCompaction(cfg, target, entry, measurement)?.dueAt).toBe(1802000);
++    expect(
++      planCliIdleCompaction(cfg, target, entry, { ...measurement, inputTokens: 127999 }),
++    ).toBeUndefined();
++  });
++  it.each(["agent:main:other", "agent:main:cron:job", "agent:reader:main"])(
++    "does not enroll %s",
++    (sessionKey) => {
++      expect(
++        planCliIdleCompaction(cfg, { ...target, sessionKey }, entry, measurement),
++      ).toBeUndefined();
++    },
++  );
++  it.each([
++    { status: "running" as const },
++    { totalTokensFresh: false },
++    { archivedAt: 1 },
++    { agentRuntimeOverride: "openclaw" },
++    { agentRuntimeOverride: "copilot" },
++    { cliSessionBindings: {} },
++    { lastInteractionAt: 0, lastActivityAt: 0 },
++    { pendingFinalDelivery: { kind: "transport-only", intentId: "delivery" } },
++  ])("rejects stale, busy or non-CLI facts: %j", (change) => {
++    expect(
++      planCliIdleCompaction(cfg, target, { ...entry, ...change } as SessionEntry, measurement),
++    ).toBeUndefined();
++  });
++  it("follows a configured runtime change instead of the historical harness", () => {
++    const changed = structuredClone(cfg);
++    changed.agents!.entries!.main!.models![`anthropic/${model}`]!.agentRuntime = { id: "openclaw" };
++    expect(
++      planCliIdleCompaction(
++        changed,
++        target,
++        { ...entry, agentHarnessId: "claude-cli" },
++        measurement,
++      ),
++    ).toBeUndefined();
++  });
++  it("requires a new native measurement after manual compaction", () => {
++    const compacted: SessionEntry = {
++      ...entry,
++      totalTokens: 21000,
++      compactionCount: 1,
++      cliSessionBindings: {
++        "claude-cli": {
++          sessionId: "native",
++          resumeCheckpointId: "summary",
++          compactionAnchor: { checkpointId: "summary", entryId: "reply" },
++        },
++      },
++    };
++    expect(planCliIdleCompaction(cfg, target, compacted, measurement)).toBeUndefined();
++    expect(
++      planCliIdleCompaction(
++        cfg,
++        target,
++        {
++          ...compacted,
++          cliSessionBindings: {
++            "claude-cli": { sessionId: "native", resumeCheckpointId: "summary" },
++          },
++        },
++        measurement,
++      ),
++    ).toBeUndefined();
++    // Normal native settlement advances the checkpoint and removes the anchor.
++    compacted.totalTokens = 128010;
++    compacted.cliSessionBindings = {
++      "claude-cli": { sessionId: "native", resumeCheckpointId: "next-reply" },
++    };
++    expect(
++      planCliIdleCompaction(cfg, target, compacted, {
++        ...measurement,
++        historyEntryId: "next-reply",
++      }),
++    ).toBeDefined();
++  });
++  it("defaults off and follows removal of the per-agent policy", () => {
++    const changed = structuredClone(cfg);
++    delete changed.agents!.entries!.main!.cliIdleCompaction;
++    expect(planCliIdleCompaction(changed, target, entry, measurement)).toBeUndefined();
++  });
++  it("fences an attempt across restart and after a changed native checkpoint", () => {
++    const first = planCliIdleCompaction(cfg, target, entry, measurement)!;
++    const attempted = {
++      ...entry,
++      cliIdleCompactionAttempt: {
++        source: first.source,
++        historyEntryId: "reply",
++        attemptedAt: 1802000,
++      },
++    };
++    expect(
++      planCliIdleCompaction(cfg, target, structuredClone(attempted), measurement),
++    ).toBeUndefined();
++    expect(
++      planCliIdleCompaction(cfg, target, { ...attempted, compactionCount: 1 }, measurement),
++    ).toBeUndefined();
++    expect(planCliIdleCompaction(cfg, target, attempted, measurement, first.source)?.source).toBe(
++      first.source,
++    );
++    expect(
++      planCliIdleCompaction(cfg, target, attempted, {
++        ...measurement,
++        historyEntryId: "new-reply",
++      }),
++    ).toBeDefined();
++  });
++  it("changes the admission digest for activity, account binding, runtime or incarnation changes", () => {
++    const first = planCliIdleCompaction(cfg, target, entry, measurement)!;
++    for (const change of [
++      { sessionId: "reset" },
++      { lifecycleRevision: "next" },
++      { lastActivityAt: 3000 },
++      { cliSessionBindings: { "claude-cli": { sessionId: "other-account-session" } } },
++    ])
++      expect(
++        planCliIdleCompaction(cfg, target, { ...entry, ...change }, measurement)?.source,
++      ).not.toBe(first.source);
++  });
++});
++
++it("uses measured request input including cached input, not a multi-call turn total", () => {
++  const events = [
++    {
++      id: "reply",
++      type: "message",
++      message: {
++        role: "assistant",
++        provider: "claude-cli",
++        model,
++        usage: {
++          input: 2,
++          cacheRead: 1200000,
++          cacheWrite: 4000,
++          totalTokens: 1204500,
++          contextUsage: { state: "available", promptTokens: 127999, totalTokens: 128499 },
++        },
++      },
++    },
++  ];
++  const read = readCliIdleMeasurement(events)!;
++  expect(read.inputTokens).toBe(127999);
++  expect(planCliIdleCompaction(cfg, target, entry, read)).toBeUndefined();
++  expect(
++    readCliIdleMeasurement([
++      { id: "voice", type: "message", message: { role: "assistant", provider: "voice" } },
++      ...events,
++    ]),
++  ).toEqual(read);
++  expect(
++    readCliIdleMeasurement([
++      { ...events[0], message: { ...events[0]!.message, usage: { input: 200000 } } },
++    ]),
++  ).toBeUndefined();
++});
++
++it("validates a separate opt-in without changing embedded idle configuration", () => {
++  expect(
++    AgentEntryBaseSchema.safeParse({
++      id: "main",
++      cliIdleCompaction: cfg.agents!.entries!.main!.cliIdleCompaction,
++    }).success,
++  ).toBe(true);
++  expect(
++    AgentEntryBaseSchema.safeParse({
++      id: "main",
++      cliIdleCompaction: { afterMinutes: 0, minInputTokens: 128000, sessionKeys: [] },
++    }).success,
++  ).toBe(false);
++});
+diff --git a/src/agents/session-maintenance/cli-idle-policy.ts b/src/agents/session-maintenance/cli-idle-policy.ts
+new file mode 100644
+index 000000000..4fc87d0ae
+--- /dev/null
++++ b/src/agents/session-maintenance/cli-idle-policy.ts
+@@ -0,0 +1,120 @@
++import { createHash } from "node:crypto";
++import { getCliSessionBinding } from "../../config/sessions/cli-session-binding.js";
++import type { SessionEntry } from "../../config/sessions/types.js";
++import type { OpenClawConfig } from "../../config/types.openclaw.js";
++import { parseAgentSessionKey } from "../../routing/session-key.js";
++import { resolveSessionModelRef } from "../session-model-ref.js";
++import { resolveEffectiveAgentRuntime } from "../thinking-runtime.js";
++
++export type CliIdleTarget = { agentId: string; sessionKey: string; storePath: string };
++export type CliIdleMeasurement = { historyEntryId: string; inputTokens: number; model: string };
++export type CliIdlePlan = CliIdleMeasurement & {
++  source: string;
++  dueAt: number;
++  provider: string;
++  model: string;
++};
++
++export function cliIdlePolicy(
++  cfg: OpenClawConfig,
++  target: Pick<CliIdleTarget, "agentId" | "sessionKey">,
++) {
++  const parsed = parseAgentSessionKey(target.sessionKey);
++  const policy = cfg.agents?.entries?.[target.agentId]?.cliIdleCompaction;
++  return parsed?.agentId === target.agentId && policy?.sessionKeys.includes(target.sessionKey)
++    ? policy
++    : undefined;
++}
++
++export function planCliIdleCompaction(
++  cfg: OpenClawConfig,
++  target: CliIdleTarget,
++  entry: SessionEntry,
++  measurement: CliIdleMeasurement,
++  ownAttemptSource?: string,
++): CliIdlePlan | undefined {
++  const policy = cliIdlePolicy(cfg, target);
++  if (
++    !policy ||
++    cfg.agents?.defaults?.compaction?.enabled === false ||
++    entry.incognito ||
++    entry.archivedAt !== undefined ||
++    entry.status !== "done" ||
++    entry.pendingFinalDelivery ||
++    entry.totalTokensFresh !== true ||
++    (typeof entry.totalTokens === "number" && entry.totalTokens < policy.minInputTokens) ||
++    measurement.inputTokens < policy.minInputTokens
++  )
++    return undefined;
++  const route = resolveSessionModelRef(cfg, entry, target.agentId);
++  if (!route || route.model !== measurement.model) return undefined;
++  const runtime = resolveEffectiveAgentRuntime({
++    cfg,
++    provider: route.provider,
++    modelId: route.model,
++    agentId: target.agentId,
++    sessionKey: target.sessionKey,
++    sessionEntry: entry,
++  });
++  const binding = getCliSessionBinding(entry, "claude-cli");
++  if (runtime !== "claude-cli" || !binding || binding.forkNextResume) return undefined;
++  // Native compaction leaves canonical history intact. Its old usage is no longer
++  // the current prompt measurement. A subsequent native turn replaces this anchor.
++  if (
++    binding.compactionAnchor?.checkpointId === binding.resumeCheckpointId &&
++    binding.compactionAnchor
++  )
++    return undefined;
++  const activityAt = Math.max(entry.lastInteractionAt ?? 0, entry.lastActivityAt ?? 0);
++  if (!Number.isFinite(activityAt) || activityAt <= 0) return undefined;
++  const source = createHash("sha256")
++    .update(
++      JSON.stringify([
++        entry.sessionId,
++        entry.lifecycleRevision,
++        activityAt,
++        measurement.historyEntryId,
++        route,
++        runtime,
++        binding,
++        entry.authProfileOverride,
++        entry.compactionCount ?? 0,
++      ]),
++    )
++    .digest("hex");
++  const attempt = entry.cliIdleCompactionAttempt;
++  if (
++    attempt?.historyEntryId === measurement.historyEntryId &&
++    !(ownAttemptSource === source && attempt.source === source)
++  )
++    return undefined;
++  return { ...measurement, ...route, source, dueAt: activityAt + policy.afterMinutes * 60_000 };
++}
++
++/** Require a per-request native measurement; aggregate turn usage can count a prefix repeatedly. */
++export function readCliIdleMeasurement(events: readonly unknown[]): CliIdleMeasurement | undefined {
++  for (const event of events.toReversed()) {
++    if (!event || typeof event !== "object") continue;
++    const row = event as { id?: unknown; type?: unknown; message?: unknown };
++    if (row.type !== "message" || !row.message || typeof row.message !== "object") continue;
++    const message = row.message as {
++      role?: unknown;
++      provider?: unknown;
++      model?: unknown;
++      usage?: { contextUsage?: { state?: unknown; promptTokens?: unknown } };
++    };
++    if (message.role !== "assistant" || message.provider !== "claude-cli") continue;
++    const context = message.usage?.contextUsage;
++    if (
++      typeof row.id !== "string" ||
++      typeof message.model !== "string" ||
++      context?.state !== "available" ||
++      typeof context.promptTokens !== "number" ||
++      !Number.isSafeInteger(context.promptTokens) ||
++      context.promptTokens < 0
++    )
++      return undefined;
++    return { historyEntryId: row.id, model: message.model, inputTokens: context.promptTokens };
++  }
++  return undefined;
++}
+diff --git a/src/agents/session-maintenance/cli-idle-run.test.ts b/src/agents/session-maintenance/cli-idle-run.test.ts
+new file mode 100644
+index 000000000..6686061f1
+--- /dev/null
++++ b/src/agents/session-maintenance/cli-idle-run.test.ts
+@@ -0,0 +1,234 @@
++import { afterEach, expect, it, vi } from "vitest";
++import { setRuntimeConfigSnapshot } from "../../config/config.js";
++import { patchSessionEntryCore } from "../../config/sessions/session-accessor.sqlite-entry.js";
++import { readSessionEntryReadOnlyInWorker } from "../../config/sessions/session-entry-read-runtime.js";
++import { resolveSessionStorePathForScope } from "../../config/sessions/session-store-path.js";
++import type { OpenClawConfig } from "../../config/types.openclaw.js";
++import { createAbortError } from "../../infra/abort-signal.js";
++import { createEmptyPluginRegistry } from "../../plugins/registry-empty.js";
++import { withPluginRuntimeGatewayRequestScope } from "../../plugins/runtime/gateway-request-scope.js";
++import { createDeferredCore } from "../../shared/deferred.js";
++import { withOpenClawTestState } from "../../test-utils/openclaw-test-state.js";
++import { testing as cliBackends } from "../cli-backends.test-support.js";
++import { SessionManager } from "../sessions/session-manager.js";
++import { planCliIdleCompaction } from "./cli-idle-policy.js";
++import { readCliIdleFacts } from "./cli-idle-run.js";
++import { beginForegroundSessionMaintenance } from "./coordinator.js";
++import { scheduleSessionMaintenance } from "./run.js";
++import { setup } from "./run.test-support.js";
++
++type CliRun = Parameters<typeof import("../cli-runner.js").runCliAgent>[0];
++const { native } = vi.hoisted(() => ({ native: vi.fn() }));
++vi.mock("../cli-runner.js", () => ({
++  runCliAgent: async (params: CliRun) => {
++    const { runWithCliTurn } = await import("../cli-runner/turn-admission.js");
++    return runWithCliTurn(params, native);
++  },
++}));
++
++afterEach(() => {
++  cliBackends.resetDepsForTest();
++  native.mockReset();
++});
++
++async function fixture(
++  run: (value: {
++    schedule: () => Promise<void> | undefined;
++    read: () => ReturnType<typeof readSessionEntryReadOnlyInWorker>;
++    sessionKey: string;
++  }) => Promise<void>,
++) {
++  await withOpenClawTestState({ label: "cli-idle-native" }, async ({ env, workspaceDir }) => {
++    const state = await setup(env, "main");
++    const { scope } = state;
++    const model = "claude-opus-5-6";
++    const cfg: OpenClawConfig = {
++      agents: {
++        entries: {
++          main: {
++            workspace: workspaceDir,
++            model: { primary: `anthropic/${model}` },
++            models: { [`anthropic/${model}`]: { agentRuntime: { id: "claude-cli" } } },
++            cliIdleCompaction: {
++              afterMinutes: 30,
++              minInputTokens: 128000,
++              sessionKeys: [scope.sessionKey],
++            },
++          },
++        },
++      },
++    };
++    setRuntimeConfigSnapshot(cfg);
++    cliBackends.setDepsForTest({
++      resolveRuntimeCliBackends: () => [
++        {
++          id: "claude-cli",
++          modelProvider: "anthropic",
++          pluginId: "anthropic",
++          bundleMcp: false,
++          config: { command: "fixture-no-live-cli" },
++          ownsNativeCompaction: true,
++          manualCompaction: {
++            buildPrompt: () => "/compact",
++            input: "arg",
++            validateOutput: () => ({ ok: true }),
++          },
++        },
++      ],
++      resolvePluginSetupCliBackend: () => undefined,
++    });
++    const manager = await SessionManager.openAsync(scope);
++    await manager.appendMessageAsync({
++      role: "assistant",
++      provider: "claude-cli",
++      model,
++      api: "anthropic-messages",
++      content: [{ type: "text", text: "A synthetic pending decision remains retrievable." }],
++      timestamp: Date.now() - 31 * 60_000,
++      stopReason: "stop",
++      usage: {
++        input: 2,
++        output: 100,
++        cacheRead: 127998,
++        cacheWrite: 0,
++        totalTokens: 128100,
++        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
++        contextUsage: { state: "available", promptTokens: 128000, totalTokens: 128100 },
++      },
++    } as never);
++    await patchSessionEntryCore(
++      scope,
++      () => ({
++        status: "done",
++        lastInteractionAt: Date.now() - 31 * 60_000,
++        lastActivityAt: Date.now() - 31 * 60_000,
++        totalTokensFresh: true,
++        totalTokens: 128100,
++        totalTokensVersion: 2,
++        modelProvider: "anthropic",
++        model,
++        cliSessionBindings: { "claude-cli": { sessionId: "native-fixture" } },
++      }),
++      { skipMaintenance: true },
++    );
++    const facts = await readCliIdleFacts(scope);
++    expect(facts?.measurement.inputTokens).toBe(128000);
++    const plan = planCliIdleCompaction(cfg, scope, facts!.entry, facts!.measurement)!;
++    expect(plan).toBeDefined();
++    const { request } = await state.prepare();
++    // The existing native control resolves the configured logical store locator.
++    // Keep its controller admission identical while SQLite reads resolve the file.
++    const storePath = resolveSessionStorePathForScope(
++      { agentId: "main", sessionKey: scope.sessionKey, env },
++      cfg,
++    );
++    const schedule = () =>
++      withPluginRuntimeGatewayRequestScope(
++        {
++          pluginRegistry: createEmptyPluginRegistry(),
++          isWebchatConnect: () => false,
++        },
++        () =>
++          scheduleSessionMaintenance({
++            ...request,
++            prepared: { ...request.prepared, cfg, storePath },
++            sourceTarget: { ...request.sourceTarget, storePath },
++            startedAt: Date.now(),
++            cliIdle: { source: plan.source },
++          }),
++      );
++    await run({
++      schedule,
++      sessionKey: scope.sessionKey,
++      read: () => readSessionEntryReadOnlyInWorker(scope),
++    });
++  });
++}
++
++it("compacts the existing bound CLI session and commits native accounting once across a retry", async () => {
++  native.mockResolvedValue({
++    meta: {
++      durationMs: 1,
++      agentMeta: {
++        sessionId: "native-fixture",
++        provider: "claude-cli",
++        model: "claude-opus-5-6",
++        compactionCount: 1,
++        compactionTokensBefore: 128000,
++        compactionTokensAfter: 21000,
++        cliSessionBinding: {
++          sessionId: "native-fixture",
++          resumeCheckpointId: "summary-checkpoint",
++        },
++      },
++    },
++  });
++  await fixture(async ({ schedule, read }) => {
++    await schedule();
++    expect(native).toHaveBeenCalledOnce();
++    expect(native.mock.calls[0]![0]).toMatchObject({
++      prompt: "/compact",
++      controlOperation: "compact",
++      cliSessionId: "native-fixture",
++      provider: "claude-cli",
++      modelProvider: "anthropic",
++      disableCliLiveSession: true,
++    });
++    const after = await read();
++    expect(after).toMatchObject({
++      compactionCount: 1,
++      totalTokens: 21000,
++      totalTokensFresh: true,
++      cliIdleCompactionAttempt: { source: expect.any(String), historyEntryId: expect.any(String) },
++      cliSessionBindings: {
++        "claude-cli": { sessionId: "native-fixture", resumeCheckpointId: "summary-checkpoint" },
++      },
++    });
++    await schedule();
++    expect(native).toHaveBeenCalledOnce();
++    expect((await read())?.compactionCount).toBe(1);
++  });
++});
++
++it("yields admitted native idle work to foreground activity without replaying the uncertain attempt", async () => {
++  const started = createDeferredCore<CliRun>();
++  native.mockImplementation((params: CliRun) => {
++    started.resolve(params);
++    return new Promise((_resolve, reject) =>
++      params.abortSignal?.addEventListener(
++        "abort",
++        () => reject(createAbortError("foreground input")),
++        { once: true },
++      ),
++    );
++  });
++  await fixture(async ({ schedule, read, sessionKey }) => {
++    const running = schedule();
++    const params = await started.promise;
++    const release = await beginForegroundSessionMaintenance(sessionKey);
++    try {
++      await running;
++      expect(params.abortSignal?.aborted).toBe(true);
++    } finally {
++      release();
++    }
++    expect((await read())?.compactionCount).toBeUndefined();
++    expect((await read())?.cliIdleCompactionAttempt).toBeDefined();
++    await schedule();
++    expect(native).toHaveBeenCalledOnce();
++  });
++});
++
++it("keeps native failure visible and preserves its attempted-history fence", async () => {
++  native.mockRejectedValue(new Error("synthetic native compaction failure"));
++  await fixture(async ({ schedule, read }) => {
++    await schedule();
++    expect(native).toHaveBeenCalledOnce();
++    const after = await read();
++    expect(after?.cliIdleCompactionAttempt).toBeDefined();
++    expect(after?.compactionCount).toBeUndefined();
++    expect(after?.totalTokens).toBe(128100);
++    await schedule();
++    expect(native).toHaveBeenCalledOnce();
++  });
++});
+diff --git a/src/agents/session-maintenance/cli-idle-run.ts b/src/agents/session-maintenance/cli-idle-run.ts
+new file mode 100644
+index 000000000..9bbec7845
+--- /dev/null
++++ b/src/agents/session-maintenance/cli-idle-run.ts
+@@ -0,0 +1,159 @@
++import { hasPendingFollowupQueueWork } from "../../auto-reply/reply/queue/state.js";
++import { getRuntimeConfig } from "../../config/config.js";
++import { resolveCollapsedSessionAuthPinSource } from "../../config/sessions/auth-profile-override-provenance.js";
++import { patchSessionEntryCore } from "../../config/sessions/session-accessor.sqlite-entry.js";
++import { readSessionEntryReadOnlyInWorker } from "../../config/sessions/session-entry-read-runtime.js";
++import { prepareForeignLiveSessionPendingInputEntries } from "../../config/sessions/session-pending-input-live-read.js";
++import { prepareSessionTranscriptHydration } from "../../config/sessions/session-transcript-hydration.js";
++import type { SessionEntry } from "../../config/sessions/types.js";
++import { createAbortError } from "../../infra/abort-signal.js";
++import { createSubsystemLogger } from "../../logging/subsystem.js";
++import type { ReplyOperation } from "../../sessions/session-controller.contracts.js";
++import { resolveAgentDir, resolveAgentWorkspaceDir } from "../agent-scope-config.js";
++import { recordCliCompactionInStore } from "../command/session-store.js";
++import { enqueueCompactionInLanes } from "../embedded-agent-runner/compact.foreground-work.js";
++import { compactNativeCliSession } from "../embedded-agent-runner/compact.js";
++import { resolveManualCompactionRunTarget } from "../sessions/manual-compaction-run-target.js";
++import { listUnsettledRequesterChildren } from "../subagents/registry/subagent-registry.js";
++import {
++  planCliIdleCompaction,
++  readCliIdleMeasurement,
++  type CliIdleTarget,
++} from "./cli-idle-policy.js";
++
++const log = createSubsystemLogger("agents/cli-idle-compaction");
++
++export async function readCliIdleFacts(target: CliIdleTarget, signal?: AbortSignal) {
++  const entry = await readSessionEntryReadOnlyInWorker(
++    { ...target, readConsistency: "latest" },
++    () => signal?.throwIfAborted(),
++  );
++  if (!entry || entry.status !== "done" || entry.pendingFinalDelivery) return undefined;
++  const reader = prepareSessionTranscriptHydration(
++    { ...target, sessionId: entry.sessionId },
++    undefined,
++    signal,
++  );
++  const measurement = readCliIdleMeasurement(await reader.readRecentActiveEvents(32));
++  reader.assertCurrent();
++  return measurement ? { entry, measurement } : undefined;
++}
++
++export async function runCliIdleCompaction(params: {
++  target: CliIdleTarget;
++  source: string;
++  entry: SessionEntry;
++  operation: ReplyOperation;
++  signal: AbortSignal;
++  assertCurrent: () => void;
++}) {
++  const { target, signal, operation, assertCurrent } = params;
++  const assertEligible = async (ownAttempt?: string) => {
++    assertCurrent();
++    const cfg = getRuntimeConfig();
++    const facts = await readCliIdleFacts(target, signal);
++    const plan =
++      facts && planCliIdleCompaction(cfg, target, facts.entry, facts.measurement, ownAttempt);
++    if (!facts || !plan || plan.source !== params.source || plan.dueAt > Date.now())
++      throw createAbortError("CLI idle compaction source changed");
++    if (
++      hasPendingFollowupQueueWork([target.sessionKey, facts.entry.sessionId], {
++        storeScope: target.storePath,
++        agentId: target.agentId,
++      })
++    )
++      throw createAbortError("CLI idle compaction has queued input");
++    const readPending = await prepareForeignLiveSessionPendingInputEntries(
++      { ...target, sessionId: facts.entry.sessionId },
++      signal,
++    );
++    if ((await readPending()).size > 0)
++      throw createAbortError("CLI idle compaction has pending input");
++    if (
++      (
++        await listUnsettledRequesterChildren({
++          requesterSessionKey: target.sessionKey,
++          requesterAgentId: target.agentId,
++        })
++      ).length > 0
++    )
++      throw createAbortError("CLI idle compaction has unsettled children");
++    assertCurrent();
++    return { ...facts, cfg, plan };
++  };
++  await enqueueCompactionInLanes(
++    { ...target, sessionId: params.entry.sessionId, abortSignal: signal },
++    async () => {
++      let facts = await assertEligible();
++      const receipt = {
++        historyEntryId: facts.measurement.historyEntryId,
++        source: facts.plan.source,
++        attemptedAt: Date.now(),
++      };
++      const claimed = await patchSessionEntryCore(
++        target,
++        (current) => {
++          assertCurrent();
++          const currentPlan = planCliIdleCompaction(facts.cfg, target, current, facts.measurement);
++          return currentPlan?.source === params.source
++            ? { cliIdleCompactionAttempt: receipt }
++            : null;
++        },
++        { preserveActivity: true, skipMaintenance: true, assertCommitAllowed: assertCurrent },
++      );
++      if (claimed?.cliIdleCompactionAttempt?.source !== params.source)
++        throw createAbortError("CLI idle compaction attempt already claimed");
++      facts = await assertEligible(params.source);
++      const runTarget = resolveManualCompactionRunTarget({
++        ...target,
++        cfg: facts.cfg,
++        entry: facts.entry,
++        provider: facts.plan.provider,
++      });
++      const result = await compactNativeCliSession({
++        runtime: "claude-cli",
++        replyOperation: operation,
++        compactParams: {
++          ...target,
++          ...runTarget,
++          sessionId: facts.entry.sessionId,
++          sessionTarget: { ...target, sessionId: facts.entry.sessionId },
++          sessionFile: target.sessionKey,
++          sessionEntry: facts.entry,
++          workspaceDir: resolveAgentWorkspaceDir(facts.cfg, target.agentId),
++          agentDir: resolveAgentDir(facts.cfg, target.agentId),
++          config: facts.cfg,
++          provider: facts.plan.provider,
++          model: facts.plan.model,
++          skillsSnapshot: facts.entry.skillsSnapshot,
++          toolOverrides: facts.entry.toolOverrides,
++          authProfileId: facts.entry.authProfileOverride,
++          authProfileIdSource: resolveCollapsedSessionAuthPinSource(facts.entry),
++          abortSignal: signal,
++          trigger: "manual",
++        },
++        runControlOperation: async (run) => {
++          await assertEligible(params.source);
++          await run(facts.entry);
++        },
++      });
++      assertCurrent();
++      if (!result?.ok)
++        throw new Error(result?.reason ?? "Native CLI idle compaction did not return a result");
++      if (!result.compacted) return;
++      const updated = await recordCliCompactionInStore({
++        ...target,
++        compactionKind: "native-harness",
++        sessionStore: { [target.sessionKey]: facts.entry },
++        expectedSession: facts.entry,
++        tokensAfter: result.result?.tokensAfter,
++      });
++      if (!updated) throw new Error("CLI idle compaction completed but accounting source changed");
++      log.info("Native CLI idle compaction completed", {
++        agentId: target.agentId,
++        tokensBefore: result.result?.tokensBefore,
++        tokensAfter: result.result?.tokensAfter,
++      });
++    },
++  );
++}
+diff --git a/src/agents/session-maintenance/cli-idle.test.ts b/src/agents/session-maintenance/cli-idle.test.ts
+new file mode 100644
+index 000000000..794e20fb4
+--- /dev/null
++++ b/src/agents/session-maintenance/cli-idle.test.ts
+@@ -0,0 +1,153 @@
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++import type { OpenClawConfig } from "../../config/types.openclaw.js";
++import { createEmptyPluginRegistry } from "../../plugins/registry-empty.js";
++import { startCliIdleCompaction } from "./cli-idle.js";
++
++const { readFacts, prepare, dispatch } = vi.hoisted(() => ({
++  readFacts: vi.fn(),
++  prepare: vi.fn(async (value) => value),
++  dispatch: vi.fn(async (_request: { cliIdle: { source: string } }) => {}),
++}));
++vi.mock("./cli-idle-run.js", () => ({ readCliIdleFacts: readFacts }));
++vi.mock("./run.js", () => ({
++  createSessionMaintenanceFollowup: (value: unknown) => value,
++  prepareSessionMaintenanceRequest: prepare,
++  scheduleSessionMaintenance: dispatch,
++}));
++
++const startedAt = Date.UTC(2026, 0, 1);
++const controllers: AbortController[] = [];
++const services: ReturnType<typeof startCliIdleCompaction>[] = [];
++let facts: {
++  entry: Record<string, unknown>;
++  measurement: { historyEntryId: string; inputTokens: number; model: string };
++};
++let cfg: OpenClawConfig;
++beforeEach(() => {
++  vi.useFakeTimers();
++  vi.setSystemTime(startedAt);
++  const model = "claude-opus-5-6";
++  cfg = {
++    session: { store: "/fixture/session-store.json" },
++    agents: {
++      entries: {
++        main: {
++          model: { primary: `anthropic/${model}` },
++          models: { [`anthropic/${model}`]: { agentRuntime: { id: "claude-cli" } } },
++          cliIdleCompaction: {
++            afterMinutes: 30,
++            minInputTokens: 128000,
++            sessionKeys: ["agent:main:main"],
++          },
++        },
++      },
++    },
++  };
++  facts = {
++    entry: {
++      sessionId: "current",
++      lifecycleRevision: "initial",
++      updatedAt: startedAt,
++      status: "done",
++      lastInteractionAt: startedAt,
++      lastActivityAt: startedAt,
++      totalTokensFresh: true,
++      modelProvider: "anthropic",
++      model,
++      cliSessionBindings: { "claude-cli": { sessionId: "native" } },
++    },
++    measurement: { historyEntryId: "native-reply", inputTokens: 128000, model },
++  };
++  readFacts.mockImplementation(async () => facts);
++  prepare.mockClear();
++  dispatch.mockReset();
++  dispatch.mockImplementation(async (request) => {
++    facts.entry.cliIdleCompactionAttempt = {
++      source: request.cliIdle.source,
++      historyEntryId: facts.measurement.historyEntryId,
++      attemptedAt: Date.now(),
++    };
++  });
++});
++afterEach(async () => {
++  for (const controller of controllers.splice(0)) controller.abort();
++  await Promise.all(services.splice(0).map((service) => service.stop()));
++  vi.useRealTimers();
++});
++const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
++async function start() {
++  const controller = new AbortController();
++  controllers.push(controller);
++  const service = startCliIdleCompaction({
++    signal: controller.signal,
++    pluginRegistry: createEmptyPluginRegistry(),
++    getConfig: () => cfg,
++    resolveGatewayContext: () => ({}) as never,
++  });
++  services.push(service);
++  await advance(0);
++  return service;
++}
++
++it("does no maintenance before 30 quiet minutes, then admits one native action", async () => {
++  await start();
++  expect(prepare).not.toHaveBeenCalled();
++  await advance(30 * 60_000 - 1);
++  expect(dispatch).not.toHaveBeenCalled();
++  await advance(1);
++  expect(dispatch).toHaveBeenCalledOnce();
++  expect(prepare.mock.calls[0]![0]).toMatchObject({
++    prepared: { storePath: "/fixture/session-store.json" },
++    startedAt: startedAt + 30 * 60_000,
++    cliIdle: { source: expect.any(String) },
++    sessionId: "current",
++    lifecycleRevision: "initial",
++  });
++  await advance(60 * 60_000);
++  expect(dispatch).toHaveBeenCalledOnce();
++});
++
++it("re-arms the remaining delay after restart and preserves the attempted-history fence", async () => {
++  const first = await start();
++  await advance(29 * 60_000);
++  await first.stop();
++  await start();
++  await advance(59_999);
++  expect(dispatch).not.toHaveBeenCalled();
++  await advance(1);
++  expect(dispatch).toHaveBeenCalledOnce();
++  await services.at(-1)!.stop();
++  await start();
++  await advance(60 * 60_000);
++  expect(dispatch).toHaveBeenCalledOnce();
++});
++
++it("new activity restarts the full quiet interval and a running turn is not eligible", async () => {
++  const service = await start();
++  await advance(29 * 60_000);
++  facts.entry.status = "running";
++  facts.entry.lastInteractionAt = Date.now();
++  service.refresh();
++  await advance(0);
++  await advance(60_000);
++  expect(dispatch).not.toHaveBeenCalled();
++  facts.entry.status = "done";
++  facts.entry.lastActivityAt = Date.now();
++  facts.measurement.historyEntryId = "new-native-reply";
++  service.refresh();
++  await advance(0);
++  await advance(30 * 60_000 - 1);
++  expect(dispatch).not.toHaveBeenCalled();
++  await advance(1);
++  expect(dispatch).toHaveBeenCalledOnce();
++});
++
++it("policy removal cancels the pending native action", async () => {
++  const service = await start();
++  await advance(29 * 60_000);
++  delete cfg.agents!.entries!.main!.cliIdleCompaction;
++  service.refresh();
++  await advance(0);
++  await advance(60 * 60_000);
++  expect(dispatch).not.toHaveBeenCalled();
++});
+diff --git a/src/agents/session-maintenance/cli-idle.ts b/src/agents/session-maintenance/cli-idle.ts
+new file mode 100644
+index 000000000..1f38cb1ed
+--- /dev/null
++++ b/src/agents/session-maintenance/cli-idle.ts
+@@ -0,0 +1,179 @@
++import { getRuntimeConfig } from "../../config/config.js";
++import { resolveSessionStorePathForScope } from "../../config/sessions/session-store-path.js";
++import type { OpenClawConfig } from "../../config/types.openclaw.js";
++import type { GatewayContextResolver } from "../../gateway/server-methods/types.js";
++import { getAgentEventLifecycleGeneration } from "../../infra/agent-events.js";
++import { formatErrorMessage } from "../../infra/errors.js";
++import { GatewayScheduler } from "../../infra/gateway-scheduler.js";
++import { createSubsystemLogger } from "../../logging/subsystem.js";
++import type { PluginRegistry } from "../../plugins/registry.js";
++import { withPluginRuntimeGatewayRequestScope } from "../../plugins/runtime/gateway-request-scope.js";
++import { runWithGatewayDetachedWorkAdmission } from "../../process/gateway-work-admission.js";
++import { sessionChanges } from "../../sessions/session-row-changes.js";
++import { resolveAgentDir, resolveAgentWorkspaceDir } from "../agent-scope-config.js";
++import { resolveCompactionTimeoutMs } from "../embedded-agent-runner/compaction-safety-timeout.js";
++import { cliIdlePolicy, planCliIdleCompaction, type CliIdleTarget } from "./cli-idle-policy.js";
++import { readCliIdleFacts } from "./cli-idle-run.js";
++import {
++  createSessionMaintenanceFollowup,
++  prepareSessionMaintenanceRequest,
++  scheduleSessionMaintenance,
++} from "./run.js";
++
++const log = createSubsystemLogger("agents/cli-idle-compaction");
++
++/** Host lifecycle service. Timers hold no foreground owner or model-command budget. */
++export function startCliIdleCompaction(params: {
++  signal: AbortSignal;
++  pluginRegistry: PluginRegistry;
++  resolveGatewayContext: GatewayContextResolver;
++  getConfig?: () => OpenClawConfig;
++  scheduler?: GatewayScheduler;
++}) {
++  const scheduler = params.scheduler ?? new GatewayScheduler();
++  const signal = AbortSignal.any([params.signal, scheduler.signal]);
++  const getConfig = params.getConfig ?? getRuntimeConfig;
++  const pending = new Map<string, { cancel: () => void }>();
++  const busy = new Set<string>();
++  let closed = false;
++  const active = () => !closed && !signal.aborted && Boolean(params.resolveGatewayContext());
++  const keyOf = (target: Pick<CliIdleTarget, "agentId" | "sessionKey">) =>
++    `${target.agentId}\0${target.sessionKey}`;
++
++  const dispatch = async (target: CliIdleTarget, source: string) => {
++    const key = keyOf(target);
++    pending.delete(key);
++    if (!active() || busy.has(key)) return;
++    busy.add(key);
++    try {
++      await runWithGatewayDetachedWorkAdmission(
++        async () => {
++          const cfg = getConfig();
++          const facts = await readCliIdleFacts(target, signal);
++          const plan = facts && planCliIdleCompaction(cfg, target, facts.entry, facts.measurement);
++          if (!facts || !plan || plan.source !== source || plan.dueAt > scheduler.now()) return;
++          await withPluginRuntimeGatewayRequestScope(
++            {
++              pluginRegistry: params.pluginRegistry,
++              resolveGatewayContext: params.resolveGatewayContext,
++              isWebchatConnect: () => false,
++            },
++            async () => {
++              const request = await prepareSessionMaintenanceRequest({
++                prepared: { cfg, ...target, timeoutMs: resolveCompactionTimeoutMs(cfg) },
++                followupRun: createSessionMaintenanceFollowup({
++                  run: {
++                    agentId: target.agentId,
++                    agentDir: resolveAgentDir(cfg, target.agentId),
++                    workspaceDir: resolveAgentWorkspaceDir(cfg, target.agentId),
++                    timeoutMs: resolveCompactionTimeoutMs(cfg),
++                  },
++                  sessionEntry: facts.entry,
++                  cfg,
++                  sessionKey: target.sessionKey,
++                  provider: plan.provider,
++                  model: plan.model,
++                  auth: {},
++                }),
++                sessionId: facts.entry.sessionId,
++                lifecycleRevision: facts.entry.lifecycleRevision,
++                lifecycleGeneration: getAgentEventLifecycleGeneration(),
++                startedAt: Date.now(),
++                cliIdle: { source },
++                abortSignal: signal,
++              });
++              if (request && active()) await scheduleSessionMaintenance(request);
++            },
++          );
++        },
++        "cli-idle-compaction",
++        params.signal,
++      );
++    } catch (error) {
++      if (active()) log.warn(`CLI idle maintenance failed: ${formatErrorMessage(error)}`);
++    } finally {
++      busy.delete(key);
++      // Re-read after admission. Pending children or delivery can settle without another user turn.
++      requestRefresh(60_000);
++    }
++  };
++
++  const refresh = async () => {
++    if (!active()) return;
++    const cfg = getConfig();
++    const selected = new Set<string>();
++    for (const [agentId, agent] of Object.entries(cfg.agents?.entries ?? {})) {
++      for (const sessionKey of agent.cliIdleCompaction?.sessionKeys ?? []) {
++        if (!cliIdlePolicy(cfg, { agentId, sessionKey })) continue;
++        const key = keyOf({ agentId, sessionKey });
++        selected.add(key);
++        if (busy.has(key)) continue;
++        pending.get(key)?.cancel();
++        pending.delete(key);
++        try {
++          const target = {
++            agentId,
++            sessionKey,
++            storePath: resolveSessionStorePathForScope({ agentId, sessionKey }, cfg),
++          };
++          const facts = await runWithGatewayDetachedWorkAdmission(
++            () => readCliIdleFacts(target, signal),
++            "cli-idle-compaction-read",
++            signal,
++          );
++          const plan =
++            facts && planCliIdleCompaction(getConfig(), target, facts.entry, facts.measurement);
++          if (plan && active()) {
++            pending.set(
++              key,
++              scheduler.schedule({
++                id: `cli-idle:${key}`,
++                atMs: Math.max(scheduler.now(), plan.dueAt),
++                run: () => dispatch(target, plan.source),
++              }),
++            );
++          }
++        } catch (error) {
++          if (active()) log.warn(`CLI idle source unavailable: ${formatErrorMessage(error)}`);
++        }
++      }
++    }
++    for (const [key, job] of pending)
++      if (!selected.has(key)) {
++        job.cancel();
++        pending.delete(key);
++      }
++  };
++
++  const requestRefresh = (delayMs = 0) => {
++    if (active())
++      scheduler.schedule({ id: "cli-idle:refresh", delayMs, mode: "earliest", run: refresh });
++  };
++  const unsubscribe = sessionChanges.subscribeFacts((change) => {
++    const cfg = getConfig();
++    if (
++      "all" in change ||
++      Object.entries(cfg.agents?.entries ?? {}).some(([agentId]) =>
++        cliIdlePolicy(cfg, { agentId, sessionKey: change.sessionKey }),
++      )
++    )
++      requestRefresh();
++  });
++  let stopping: Promise<void> | undefined;
++  const stop = () =>
++    (stopping ??= (async () => {
++      closed = true;
++      unsubscribe();
++      params.signal.removeEventListener("abort", onAbort);
++      for (const job of pending.values()) job.cancel();
++      pending.clear();
++      await scheduler.stop();
++    })());
++  const onAbort = () => {
++    void stop();
++  };
++  params.signal.addEventListener("abort", onAbort, { once: true });
++  if (params.signal.aborted) void stop();
++  else requestRefresh();
++  return { stop, refresh: () => requestRefresh() };
++}
+diff --git a/src/agents/session-maintenance/run.ts b/src/agents/session-maintenance/run.ts
+index fdde6974d..99a184c48 100644
+--- a/src/agents/session-maintenance/run.ts
++++ b/src/agents/session-maintenance/run.ts
+@@ -65,6 +65,8 @@ export type SessionMaintenanceRequest = {
+   startedAt: number;
+   oneShotCliRun?: boolean;
+   compactionPending?: true;
++  cliIdle?: { source: string };
++  abortSignal?: AbortSignal;
+ };
+ 
+ export async function prepareSessionMaintenanceRequest(
+@@ -195,7 +197,7 @@ export function createSessionMaintenanceFollowup(params: {
+ export function scheduleSessionMaintenance(
+   request: SessionMaintenanceRequest,
+   afterOwnerSettles?: Promise<boolean>,
+-): void {
++): Promise<void> | undefined {
+   const { prepared, followupRun, sourceTarget, sourceIdentities } = request;
+   const sessionKey = sourceTarget.sessionKey;
+   const sessionReadScope = { ...sourceTarget, readConsistency: "latest" as const };
+@@ -212,7 +214,7 @@ export function scheduleSessionMaintenance(
+   const resolveGatewayContext = fenceScheduledGatewayContextResolver(
+     getPluginRuntimeGatewayRequestScope()?.resolveGatewayContext,
+   );
+-  const budget = createCommandBudget(request.startedAt, prepared.timeoutMs);
++  const budget = createCommandBudget(request.startedAt, prepared.timeoutMs, request.abortSignal);
+   if (budget.remainingMs() === 0) {
+     budget.dispose();
+     return;
+@@ -370,6 +372,18 @@ export function scheduleSessionMaintenance(
+                                   "Session maintenance has no admitted session",
+                                 );
+                               }
++                              if (request.cliIdle) {
++                                const { runCliIdleCompaction } = await import("./cli-idle-run.js");
++                                await runCliIdleCompaction({
++                                  target: sourceTarget,
++                                  source: request.cliIdle.source,
++                                  entry,
++                                  operation,
++                                  signal: operationSignal,
++                                  assertCurrent: assertTurnCurrent,
++                                });
++                                return;
++                              }
+                               const sessionStore = { [sessionKey]: entry };
+                               const memory = await loadAgentRunnerMemoryRuntime();
+                               followupRun.run.timeoutMs = budget.remainingMs();
+@@ -406,7 +420,7 @@ export function scheduleSessionMaintenance(
+       }),
+     ),
+   );
+-  void owner
++  return owner
+     .track(run)
+     .catch((error: unknown) => {
+       if (owner.signal.aborted || isAbortError(error)) {
+diff --git a/src/config/sessions/types.ts b/src/config/sessions/types.ts
+index 99df87f48..50976157b 100644
+--- a/src/config/sessions/types.ts
++++ b/src/config/sessions/types.ts
+@@ -432,6 +432,12 @@ type SessionEntryCore = SessionEntryProvenance &
+     contextTokensSource?: "runtime" | "runtime-configured" | "resolved" | "resolved-v1";
+     contextBudgetStatus?: SessionContextBudgetStatus;
+     compactionCount?: number;
++    /** Fences uncertain native idle control attempts across host restarts. */
++    cliIdleCompactionAttempt?: {
++      historyEntryId: string;
++      source: string;
++      attemptedAt: number;
++    };
+     compactionQualityDegraded?: true;
+     memoryFlush?: MemoryFlushState;
+     promptCacheKeepWarm?: {
+diff --git a/src/config/zod-schema.agent-entry-base.ts b/src/config/zod-schema.agent-entry-base.ts
+index a0bcd318e..b2901405b 100644
+--- a/src/config/zod-schema.agent-entry-base.ts
++++ b/src/config/zod-schema.agent-entry-base.ts
+@@ -129,5 +129,12 @@ export const AgentEntryBaseSchema = z.strictObject({
+     })
+     .optional(),
+   params: z.record(z.string(), z.unknown()).optional(),
++  cliIdleCompaction: z
++    .strictObject({
++      afterMinutes: z.number().int().min(1).max(10080),
++      minInputTokens: z.number().int().positive(),
++      sessionKeys: z.array(z.string().trim().min(1)).min(1).max(64),
++    })
++    .optional(),
+   runtime: AgentRuntimeSchema,
+ });
+diff --git a/src/gateway/server-startup-observers.ts b/src/gateway/server-startup-observers.ts
+index b2e22a66b..aa0d49de4 100644
+--- a/src/gateway/server-startup-observers.ts
++++ b/src/gateway/server-startup-observers.ts
+@@ -54,6 +54,12 @@ export async function runGatewayStartupObservers(params: {
+       if (!context || params.signal.aborted || params.isClosing?.()) {
+         return;
+       }
++      const { startCliIdleCompaction } = await import("../agents/session-maintenance/cli-idle.js");
++      startCliIdleCompaction({
++        signal: params.signal,
++        pluginRegistry: params.registry,
++        resolveGatewayContext: params.resolveGatewayContext,
++      });
+       if (params.startDurableProcesses) {
+         await measureStartup(
+           params.startupTrace,
+diff --git a/src/plugins/session-entry-slot-keys.ts b/src/plugins/session-entry-slot-keys.ts
+index c8e34fac4..c09ebab4c 100644
+--- a/src/plugins/session-entry-slot-keys.ts
++++ b/src/plugins/session-entry-slot-keys.ts
+@@ -178,6 +178,7 @@ const SESSION_ENTRY_RESERVED_SLOT_KEY_LIST = [
+   "transcriptByteCompactionLatch",
+   "memoryFlush",
+   "promptCacheKeepWarm",
++  "cliIdleCompactionAttempt",
+   "promptCacheExpiresAt",
+   "idleSummary",
+   "cliHistoryBoundary",
