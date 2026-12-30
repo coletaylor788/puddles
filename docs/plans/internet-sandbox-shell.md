@@ -50,15 +50,16 @@ The full application suite passed on OpenClaw 2026.12.22. DEV then failed an
 older browser qualification assertion that required shell access to be absent.
 The assertion now checks the complete approved native sandbox policy and permits
 only its OpenClaw bridge tools. Nineteen focused checks and all seven local
-browser qualification turns pass. Failed DEV cleanup is closed. A fresh candidate
-and deployed DEV/TEST/PROD acceptance remain required.
+browser qualification turns pass. Failed DEV cleanup is closed. The repaired submission closed before dispatch
+when Main idle compaction landed. Both branches now include that released
+baseline. Fresh build, installed checks and DEV/TEST/PROD acceptance are required.
 
 ## Agent section
 
 ### State
 
 Branch codex/internet-sandbox-shell in a fresh paired checkout under this chat's
-existing Work workspace. Public base 5c8536c after refreshing the closed stale submission. The companion owns private configuration. Prior released
+existing Work workspace. Public base 0dc7e5e after refreshing the closed stale submissions. The companion owns private configuration. Prior released
 source remains retained under its existing CI references.
 
 ### Scope and acceptance criteria
@@ -67,12 +68,14 @@ All three roles can execute the installed local PDF renderer, inspect generated
 page pixels and write only their own output. Tests must reject reads from Main,
 another Internet role and protected host state, and writes to downloaded inputs.
 Preserve existing search, browser, payment, model and delegation policies.
+Retain the released Main-only idle compaction settings and test inventory.
 
 ### Architecture and decisions
 
 Initially checked OpenClaw 2026.12.14 and latest stable 2026.12.23.
 Main and production subsequently advanced to 2026.12.22 in a separate release.
-This feature uses that released pin and patch stack unchanged. Supported
+This feature uses that released pin and current main patch stack unchanged,
+including the separately released Main idle compaction behavior. Supported
 tool allowlists and the existing macos-workspace backend suffice. Latest stable
 retains the stock PDF tool's text-threshold image extraction and model-analysis
 behavior. Shell access avoids that path for local parsing and page rendering.
