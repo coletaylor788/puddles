@@ -49,6 +49,8 @@ Register new patches and every applicable test in the cumulative manifest at
 
 The FaceTime plugin uses the upstream Homebrew companion. The application packages the plugin and leaves native call control to that companion.
 
+The optional [native CLI idle integration](claude-cli-idle-compaction.md) adds configurable idle scheduling through the existing native control operation. Its regressions are registered in the cumulative suite.
+
 ## Build and rehearse
 
 ```bash
