@@ -61,7 +61,7 @@ if (process.argv[3] !== "--child") {
     on(hookName, handler) { if (hookName === "session_end") close = handler;
       else hooks.push({ pluginId: "secure-gmail", hookName, handler, priority: 100 }); },
   });
-  const contract = spawnSync(process.env.GMAIL_MCP_PYTHON ?? "python3", ["-c", "import json; from gmail_mcp.send import SEND_SCHEMA; print(json.dumps(SEND_SCHEMA))"], {
+  const contract = spawnSync(process.env.GMAIL_MCP_PYTHON ?? "python3", ["-B", "-c", "import json; from gmail_mcp.send import SEND_SCHEMA; print(json.dumps(SEND_SCHEMA))"], {
     encoding: "utf8", timeout: 10000, env: { ...process.env, PYTHONPATH: process.env.OPENCLAW_CANDIDATE_DIR
       ? join(resolve(process.env.OPENCLAW_CANDIDATE_DIR), "plugins/secure-gmail/python/lib")
       : join(repo, "servers/gmail-mcp/src") },
