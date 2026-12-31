@@ -3,6 +3,10 @@
 import ipaddress
 import json
 import ssl
+import socket
+import subprocess
+from urllib.parse import urlsplit
+from urllib.request import ProxyHandler, build_opener
 import threading
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,7 +17,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 import pytest
-from playwright.sync_api import APIRequest, BrowserType
+from playwright.sync_api import APIRequest, APIRequestContext, BrowserType
 from puddles_browser_auth import BrowserAuth, Site
 from puddles_browser_auth.state import read_private
 
@@ -49,6 +53,12 @@ def test_browser_http_cookie_rotation_and_restart(tmp_path, monkeypatch, http_on
             pass
 
         def do_GET(self):
+            if self.path == "/download":
+                self.send_response(200)
+                self.send_header("Content-Disposition", 'attachment; filename="fixture.txt"')
+                self.end_headers()
+                self.wfile.write(b"synthetic download")
+                return
             if self.path != "/":
                 self.send_response(204)
                 self.end_headers()
@@ -76,39 +86,83 @@ def test_browser_http_cookie_rotation_and_restart(tmp_path, monkeypatch, http_on
     thread.start()
     base = f"https://127.0.0.1:{http.server_port}"
     site = Site(base, base + "/api", base, (base,))
-    original = BrowserType.launch_persistent_context
+    from puddles_browser_auth.chrome import HostChrome
+    original = HostChrome.arguments
     launches = []
 
-    def fixture_launch(self, path, **kwargs):
-        launches.append(kwargs.copy())
-        assert "--password-store=basic" in kwargs["ignore_default_args"]
-        assert "--use-mock-keychain" in kwargs["ignore_default_args"]
-        assert not any("remote-debugging-port" in x for x in kwargs["args"])
-        # Only this synthetic self-signed fixture opts out of certificate checking.
-        return original(self, path, **{**kwargs, "headless": True, "ignore_https_errors": True})
+    def fixture_arguments(self):
+        args = original(self)
+        launches.append(args)
+        assert "--password-store=basic" not in args
+        assert "--use-mock-keychain" not in args
+        assert "--enable-automation" not in args
+        assert f"--remote-debugging-port={self.port}" in args
+        # Only this self-signed synthetic HTTPS fixture ignores certificate errors.
+        return [*args, "--ignore-certificate-errors"]
 
-    monkeypatch.setattr(BrowserType, "launch_persistent_context", fixture_launch)
+    monkeypatch.setattr(HostChrome, "arguments", fixture_arguments)
+    original_attach = BrowserType.connect_over_cdp
+    flag_baselines = []
+
+    def fixture_attach(self, endpoint, **kwargs):
+        # Plain CDP observes the flag before Playwright initializes its controller.
+        opener = build_opener(ProxyHandler({}))
+        with opener.open(f"http://127.0.0.1:{urlsplit(endpoint).port}/json/list", timeout=1) as response:
+            pages = json.loads(response.read())
+        target = next(x["webSocketDebuggerUrl"] for x in pages if x["type"] == "page")
+        script = """
+const socket = new WebSocket(process.argv[1]);
+await new Promise((resolve, reject) => {
+  socket.onopen = () => socket.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression:'navigator.webdriver',returnByValue:true}}));
+  socket.onerror = reject;
+  socket.onmessage = event => {
+    const value = JSON.parse(event.data);
+    if (value.id === 1) { console.log(JSON.stringify(value.result.result.value)); socket.close(); resolve(); }
+  };
+});
+"""
+        result = subprocess.run(["node", "--input-type=module", "-e", script, target],
+                                check=True, capture_output=True, text=True, timeout=5)
+        flag_baselines.append(json.loads(result.stdout))
+        assert flag_baselines[-1] is False
+        return original_attach(self, endpoint, **kwargs)
+
+    monkeypatch.setattr(BrowserType, "connect_over_cdp", fixture_attach)
     original_request = APIRequest.new_context
     def fixture_request(self, **kwargs):
         return original_request(self, **{**kwargs, "ignore_https_errors": True})
     monkeypatch.setattr(APIRequest, "new_context", fixture_request)
+    original_post = APIRequestContext.post
+    def fixture_post(self, url, **kwargs):
+        return original_post(self, url, **{**kwargs, "ignore_https_errors": True})
+    monkeypatch.setattr(APIRequestContext, "post", fixture_post)
     user_chrome = Path.home() / "Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
     executable = str(user_chrome) if user_chrome.is_file() else None
-    auth = BrowserAuth(tmp_path / "auth", site, executable=executable)
+    with socket.socket() as port_probe:
+        port_probe.bind(("127.0.0.1", 0))
+        debug_port = port_probe.getsockname()[1]
+    auth = BrowserAuth(tmp_path / "auth", site, executable=executable, debug_port=debug_port)
     try:
         ctx = auth.start()
+        assert auth.webdriver is False
+        assert flag_baselines == [False]
         ctx.pages[0].goto(base)
         assert auth.post({"query": "fixture"}) == {"data": {"ok": True}}
         assert requests[-1] == "session=fixture-initial"
         # A browser's late favicon request must not reset the login cookie.
-        assert ctx.request.get(base + "/favicon.ico").status == 204
+        assert ctx.request.get(base + "/favicon.ico", ignore_https_errors=True).status == 204
         assert ctx.cookies(base)[0]["value"] == "fixture-rotated"
         assert ctx.cookies(base)[0]["httpOnly"] is True
+        page = ctx.pages[0]
+        page.set_content(f'<a href="{base}/download">Fixture download</a>')
+        with page.expect_download(timeout=5000) as pending:
+            page.get_by_text("Fixture download", exact=True).click()
+        assert pending.value.failure() == "canceled"
         auth.close()
         stored = read_private(tmp_path / "auth/session.json")
         assert stored["cookies"][0]["value"] == "fixture-rotated"
         assert (tmp_path / "auth/session.json").stat().st_mode & 0o077 == 0
-        auth = BrowserAuth(tmp_path / "auth", site, executable=executable)
+        auth = BrowserAuth(tmp_path / "auth", site, executable=executable, debug_port=debug_port)
         if http_only:
             auth.start_http()
         auth.post({"query": "fixture"})
