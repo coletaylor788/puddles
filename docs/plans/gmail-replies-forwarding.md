@@ -61,9 +61,11 @@ using the built in approval which shows the parameters already”. Scope covers
 the existing sender, replies, reply-all, recipient edits, forwarding, validation,
 landing, and deployment. No OpenClaw patch or upgrade is authorized or needed.
 
-Implementation, focused tests and native approval recordings pass. Independent
-review of the complete public and companion behavior diff is clear. The native
-application build and CI remain pending. Production remains unchanged.
+Implementation, focused tests, native approval recordings and full application
+qualification pass. DEV acceptance exposed a Python interpreter mismatch in the
+new installed test. The check now selects Python 3.11 explicitly and passes
+against the packaged application. Remediation review and fresh DEV CI are next.
+Production remains unchanged.
 
 ## Agent section
 
@@ -117,7 +119,11 @@ writes. It covers new mail, reply, reply-all with added Cc, forwarding, argument
 mutation during approval, denied reply, preparation failure, abort, and runtime
 stop. Schema parity includes the installed Python contract in candidate checks.
 
-Installed DEV and full qualification remain pending. Tests never send live mail.
+Full qualification passed on candidate `5bd6021d`. Its installed DEV check failed
+because macOS Python 3.9 was selected when no interpreter override was inherited.
+The scenario defaults to Python 3.11, and the companion control binds the reviewed
+host interpreter explicitly. The packaged scenario passes with the inherited
+override removed. Fresh DEV remains pending. Tests never send live mail.
 
 ### Rollout and rollback
 
