@@ -72,14 +72,14 @@ Use installed `puddles-ci` with a freshly registered development binding and nat
 
 ### Review log
 
-The retained independent reviewer accepted and cleared two material findings: orphaned Chrome after owner loss and lost download denial on CDP attachment. The supervisor now watches its owner lifetime pipe and joins Chrome after SIGTERM or SIGKILL; the download-denial session remains alive for the browser lifetime. The reviewer independently reran 16 focused tests successfully. Added packaged DEV/TEST acceptance is undergoing the same reviewer’s complete paired-diff recheck.
+The retained independent reviewer accepted and cleared two material findings: orphaned Chrome after owner loss and lost download denial on CDP attachment. The supervisor now watches its owner lifetime pipe and joins Chrome after SIGTERM or SIGKILL; the download-denial session remains alive for the browser lifetime. The reviewer independently reran 16 focused tests successfully. The reviewer cleared the complete paired behavior diff, including packaged DEV/TEST acceptance, and independently ran both companion control regressions. No material findings or architecture deviations remain.
 
 ### Checklist
 
 - [x] Recover source and approval; refresh paired branches.
 - [x] Implement host launch and preserve native credential settings.
 - [x] Pass focused synthetic checks and lint.
-- [ ] Complete retained independent review.
+- [x] Complete retained independent review.
 - [x] Resolve workspace ownership registration.
 - [ ] Build, qualify and pass deployed DEV.
 - [ ] Pass TEST, PROD and exact merge.
