@@ -1,6 +1,6 @@
 # Launch Rocket Money Chrome before the controller
 
-Status: Production approved. Implementation and focused validation in progress.
+Status: Production approved. Reviewed implementation passes; DEV retry pending.
 Issue: https://github.com/coletaylor788/puddles/issues/457
 Last updated: 2026-12-30
 
@@ -37,7 +37,7 @@ Synthetic checks prove startup ownership, collisions, failures, shutdown and coo
 
 **Approval:** Production approved. **Approval reference:** The requester approved this design on December 30, 2026 in the chat referenced by issue #457: “okay approved, can you update it to align with this but keep the chrome autofill for password that is working?” The current requester asks this chat to take over shipping. Scope includes implementation, review, CI, landing and deployment. No OpenClaw patch or upgrade is approved.
 
-The preserved paired workspace is refreshed from main on isolated feature branches. Implementation and focused regression checks pass. The existing source pair is relocated into this chat’s Work workspace and has a fresh registered DEV binding. Historical generated assets remain in their original workspace. Real authentication and session longevity remain unverified.
+The implementation, retained review, focused tests, exact-head CodeQL and native build pass. DEV qualification stops at the required provider connection check with HTTP 429 before transfer or deployment. The source queue is closed and cleanup is complete. Record the failed gate and prepare a refreshed candidate for the maintained retry path. Real Chrome still does not autofill in the preserved profile, and authentication and longevity remain unverified.
 
 ## Agent section
 
@@ -64,11 +64,15 @@ The shared `BrowserAuth` owns Chrome with `HostChrome` and uses supported Playwr
 
 ### Validation
 
-The complete Rocket Money Python suite passes 100 tests in 11.58 seconds. Changed Python source and test lint pass. The native HTTPS regression observes false before and after Playwright attachment, rejects a synthetic download, rotates cookies, and reopens the browser and HTTP-only client. The companion control tests pass 2 cases in 0.10 seconds, including refusal to run synthetic login in PROD. The deployed-check harness passes a source sanity run; it still needs to run against the packaged application. Synthetic tests never contact a real account. Real Chrome acceptance must record the actual flag before and after controller attachment, native autofill, prompt classification, pinned identity and saved-session reads without exposing credentials. The first native application build passed in 289 seconds. The installed-browser check passes against its packaged Python payload. CodeQL identified obsolete TLS versions in that synthetic fixture; it now requires TLS 1.2, and the retained reviewer cleared the correction. A refreshed candidate and CodeQL pass precede DEV. Full application qualification and deployed DEV, TEST and PROD are pending.
+The complete Rocket Money Python suite passes 100 tests in 11.58 seconds. Changed Python source and test lint pass. Native synthetic HTTPS checks observe a false automation flag before and after attachment, deny downloads, rotate cookies and reopen browser and HTTP-only clients. The companion control regressions pass both cases, including refusal to run synthetic login in PROD. The installed-browser check also passes against the packaged Python payload. All exact-head CodeQL checks pass after the synthetic fixture was restricted to TLS 1.2 or newer.
+
+Native builds pass in 289 seconds and 220 seconds. Candidate `a6ffdcb41e76432ce44a99f2c2afd4ce916dd22a9fdd50418c0ef9b21952b776` entered DEV run `gh-52900782545-1`. Qualification failed after 148 seconds at the required connection preflight: one request was forwarded and the upstream returned HTTP 429. The single-attempt provider receipt is retained. Full qualification did not pass. Transfer and deployment were skipped; the submission closed with `already-clean` transfer cleanup, no candidate operations and no test scratch. No production change occurred.
+
+Bounded real Chrome probes display one email field, one password field and the normal Sign in button. The automation flag is false. Neither page navigation after attachment nor the preserved twenty-second detached page load produces autofill. No Sign in was submitted, so there is no post-submit prompt or pinned-account proof from this takeover. Synthetic checks do not establish real session longevity.
 
 ### Rollout and rollback
 
-Use installed `puddles-ci` with a freshly registered development binding and native `macos-workspace` output. Preserve the current profile and manual launcher. CI owns deployment, backup, recovery and exact merge. A bounded desktop probe of the silent renewal route submitted nothing and did not verify authentication. A normal homepage login probe is in progress. Both emit only booleans and fixed outcomes; neither handles MFA or human verification.
+Use installed `puddles-ci` with the registered development binding and native `macos-workspace` output. Preserve the profile, native password store and manual launcher. Keep failed connection receipts intact; the maintained one-attempt gate rejects another request for that same candidate. Record the failed release state, refresh current source and controls, build a new candidate and submit a fresh DEV request. Do not manually rerun Actions or bypass the provider gate. CI owns deployment, backup, recovery and exact merge. All desktop probes have closed their owned Chrome processes; they never handle MFA or human verification.
 
 ### Review log
 
