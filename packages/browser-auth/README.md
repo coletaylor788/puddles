@@ -24,7 +24,12 @@ by the client timeout. Run the browser in the owner's desktop login session so
 Chrome can access its native saved-login store.
 
 Keep the state directory owner-only and outside all agent workspace mounts.
-Playwright uses a pipe to Chrome, with no debugging network port. A lifetime lock
+The host launches visible Chrome on a fixed nonzero loopback debugging port
+(default 9223, configurable by trusted callers). Playwright attaches only after
+the owned process announces its unique browser endpoint. A busy port fails
+startup. Native autofill remains enabled; the helper observes `navigator.webdriver`
+after attachment and requires false without modifying it. Shutdown joins only
+the owned Chrome child. A lifetime lock
 prevents concurrent browser owners. Session cookies survive restart in a private
 file; that file is a credential and belongs inside the same trusted boundary.
 

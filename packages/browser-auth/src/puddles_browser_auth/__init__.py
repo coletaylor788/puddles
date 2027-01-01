@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .chrome import HostChrome
 from .errors import AuthError
 from .state import account_lock, atomic_json, private_directory, read_private
 
@@ -24,13 +25,18 @@ class Site:
 
 
 class BrowserAuth:
-    def __init__(self, directory: Path, site: Site, executable: str | None = None):
+    def __init__(self, directory: Path, site: Site, executable: str | None = None, *, debug_port: int = 9223):
         self.directory = private_directory(directory)
         self.site = site
         for url in (site.home, site.api, site.renew):
             if urlsplit(url).scheme != "https":
                 raise AuthError("INVALID_AUTH_CONFIG")
         self.executable = executable
+        self.debug_port = debug_port
+        self.chrome = None
+        self.browser = None
+        self.webdriver = None
+        self.download_session = None
         self.context = None
         self.http_context = None
         self.driver = None
@@ -62,23 +68,22 @@ class BrowserAuth:
         try:
             from playwright.sync_api import sync_playwright
 
-            self.driver = sync_playwright().start()
-            # Keep Chrome's real credential store and password manager. Playwright's
-            # default basic/mock credential stores are inappropriate for this profile.
-            self.context = self.driver.chromium.launch_persistent_context(
-                str(private_directory(self.directory / "chrome")),
-                channel="chrome" if not self.executable else None,
-                executable_path=self.executable,
-                headless=False,
-                accept_downloads=False,
-                timeout=30000,
-                ignore_default_args=[
-                    "--password-store=basic",
-                    "--use-mock-keychain",
-                    "--enable-automation",
-                ],
-                args=["--no-first-run", "--no-default-browser-check"],
+            self.chrome = HostChrome(
+                private_directory(self.directory / "chrome"), self.executable, self.debug_port
             )
+            endpoint = self.chrome.start()
+            # Chrome runs before the controller, with its normal native autofill.
+            self.driver = sync_playwright().start()
+            self.browser = self.driver.chromium.connect_over_cdp(endpoint, timeout=30000)
+            if len(self.browser.contexts) != 1:
+                raise RuntimeError("Owned Chrome context is unavailable")
+            self.context = self.browser.contexts[0]
+            page = self.context.pages[0] if self.context.pages else self.context.new_page()
+            self.download_session = self.browser.new_browser_cdp_session()
+            self.download_session.send("Browser.setDownloadBehavior", {"behavior": "deny"})
+            self.webdriver = page.evaluate("navigator.webdriver")
+            if self.webdriver is not False:
+                raise RuntimeError("Chrome automation flag is unexpected")
             state = read_private(self.directory / "session.json")
             if state:
                 # APIRequestContext shares the browser cookie jar, so there is one
@@ -235,7 +240,10 @@ class BrowserAuth:
                 try:
                     self.persist()
                 finally:
-                    self.context.close()
+                    if self.browser:
+                        self.browser.close()
+                    else:
+                        self.context.close()
         except Exception:  # noqa: BLE001, S110 - closed handles need cleanup, not sensitive diagnostics
             pass
         finally:
@@ -248,6 +256,11 @@ class BrowserAuth:
                 pass
             finally:
                 self.driver = None
+                self.browser = None
+                self.download_session = None
+                if self.chrome:
+                    self.chrome.close()
+                    self.chrome = None
                 if self.lock:
                     self.lock.__exit__(None, None, None)
                     self.lock = None
