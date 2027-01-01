@@ -208,12 +208,27 @@ Gmail profile supplies the sender address. Native owner approval and content gua
 the plugin before it calls this MCP handler. Direct MCP callers do not acquire
 those protections and must not receive an enabled raw connection.
 
-The closed input is `to`, optional `cc` and `bcc` arrays of mailbox addresses,
-`subject`, and `body_text`. The server validates again, checks the actual mailbox,
-constructs plain-text MIME, and attempts `users.messages.send` once. It returns
+The closed input includes `mode` (`new`, `reply`, `reply_all`, or `forward`),
+`source_email_id` for replies and forwards, mailbox arrays `to`/`cc`/`bcc`,
+`subject`, `body_text`, and recipient edits `add_to`/`add_cc`/`add_bcc` and
+`remove_recipients`. New messages require To and subject. Replies derive their
+default recipients and retain the source subject. Forwards require explicit To
+and quote the source as plain text without Bcc or attachments.
+
+The trusted plugin first calls the opt-in, read-only `prepare_email` bridge
+operation. This operation is not exposed as an agent tool. It resolves recipients,
+source text and subject before built-in OpenClaw approval. To/Cc/Bcc replace
+defaults; additions and removals are resolved once, with duplicate removal and
+self exclusion for reply defaults. Alias discovery uses the existing Gmail scope.
+
+Dispatch accepts only resolved inputs with explicit To, subject and body. It
+validates again, checks the actual mailbox, constructs plain-text MIME and reply
+headers, and attempts `users.messages.send` once. It returns
 `sent` with message/thread IDs, `failed_before_send`, or `unknown`. Never retry
 an unknown outcome automatically. No message content or recipients enter send
-logs. No attachments, aliases, HTML, arbitrary headers, or reply threading.
+or preparation logs. No attachments, sender aliases, outgoing HTML or arbitrary
+headers. Reply context is fetched by fixed source message ID; recipients and the
+approved body are not recomputed after approval.
 
 ## Security
 

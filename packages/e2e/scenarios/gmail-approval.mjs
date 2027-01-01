@@ -61,8 +61,10 @@ if (process.argv[3] !== "--child") {
     on(hookName, handler) { if (hookName === "session_end") close = handler;
       else hooks.push({ pluginId: "secure-gmail", hookName, handler, priority: 100 }); },
   });
-  const contract = spawnSync(process.env.GMAIL_MCP_PYTHON ?? "python3", ["-c", "import json; from gmail_mcp.send import SEND_SCHEMA; print(json.dumps(SEND_SCHEMA))"], {
-    encoding: "utf8", timeout: 10000, env: { ...process.env, PYTHONPATH: join(repo, "servers/gmail-mcp/src") },
+  const contract = spawnSync(process.env.GMAIL_MCP_PYTHON ?? "python3.11", ["-B", "-c", "import json; from gmail_mcp.send import SEND_SCHEMA; print(json.dumps(SEND_SCHEMA))"], {
+    encoding: "utf8", timeout: 10000, env: { ...process.env, PYTHONPATH: process.env.OPENCLAW_CANDIDATE_DIR
+      ? join(resolve(process.env.OPENCLAW_CANDIDATE_DIR), "plugins/secure-gmail/python/lib")
+      : join(repo, "servers/gmail-mcp/src") },
   });
   assert.equal(contract.status, 0, contract.stderr);
   assert.deepEqual(send.parameters, JSON.parse(contract.stdout), "Gmail schemas must match across the bridge");
@@ -99,13 +101,42 @@ if (process.argv[3] !== "--child") {
     assert.equal((await approvedSensitive).details.status, "sent"); assert.equal(count(), 2);
     assert.deepEqual(JSON.parse(readFileSync(record, "utf8").trim().split("\n")[1]).arguments, sensitive);
     assert.equal(existsSync(classification), false, "approved sends must not call the classifier");
+    for (const mode of ["reply", "reply_all", "forward"]) {
+      const input = { mode, source_email_id: "source1", body_text: "My response",
+        ...(mode === "forward" ? { to: ["forward@example.net"] } : { add_cc: ["alex@example.net"] }) };
+      const before = count();
+      const runningReply = tool.execute(mode, input);
+      const review = await pending();
+      assert.equal(count(), before, "preparation must never send before approval");
+      assert.ok(review.request.description.includes(mode === "forward" ? "forward@example.net" : "alex@example.net"));
+      input.body_text = "Changed after approval was requested";
+      broker.resolve(review.id, "allow-once");
+      assert.equal((await runningReply).details.status, "sent");
+      const recorded = JSON.parse(readFileSync(record, "utf8").trim().split("\n").at(-1)).arguments;
+      assert.equal(recorded.mode, mode);
+      assert.equal(recorded.source_email_id, "source1");
+      assert.equal(recorded.add_cc, undefined);
+      assert.ok(recorded.body_text.startsWith("My response"));
+      assert.ok(!recorded.body_text.includes("Changed after approval"));
+      assert.deepEqual(recorded.to, mode === "forward" ? ["forward@example.net"] :
+        mode === "reply_all" ? ["reply@example.net", "other@example.net"] : ["reply@example.net"]);
+      assert.equal(count(), before + 1);
+    }
+    const failedPreparation = await tool.execute("missing-source", {
+      mode: "reply", source_email_id: "missing1", body_text: "My response" });
+    assert.ok(JSON.stringify(failedPreparation).includes("preparation failed"));
+    assert.equal(broker.listPending().length, 0); assert.equal(count(), 5);
+    const deniedReply = tool.execute("denied-reply", {
+      mode: "reply_all", source_email_id: "source1", add_cc: ["alex@example.net"], body_text: "Hi" });
+    broker.resolve((await pending()).id, "deny"); await deniedReply.catch(() => {});
+    assert.equal(count(), 5);
     const abort = new AbortController();
     const cancelled = tool.execute("cancel", args(), abort.signal).catch(() => {});
     const cancelledId = (await pending()).id; abort.abort(); await cancelled;
-    assert.equal(broker.resolve(cancelledId, "allow-once"), false); assert.equal(count(), 2);
+    assert.equal(broker.resolve(cancelledId, "allow-once"), false); assert.equal(count(), 5);
     const stopped = tool.execute("stop", args()).catch(() => {});
     const stoppedId = (await pending()).id; broker.stop(new Error("Fixture runtime stopped")); await stopped;
-    assert.equal(broker.resolve(stoppedId, "allow-once"), false); assert.equal(count(), 2);
-    console.log(JSON.stringify({ status: "passed", recordedSends: count(), externalWrites: 0, checks: ["native-wrapper", "approval-before-dispatch", "native-snapshot", "summary-matches-snapshot-after-earlier-hook", "later-hook-rewrite-blocked", "allow-once", "deny", "approved-sensitive-content-without-classification", "abort", "runtime-stop", "stdio-bridge", "schema-parity"] }));
+    assert.equal(broker.resolve(stoppedId, "allow-once"), false); assert.equal(count(), 5);
+    console.log(JSON.stringify({ status: "passed", recordedSends: count(), externalWrites: 0, checks: ["native-wrapper", "approval-before-dispatch", "native-snapshot", "summary-matches-snapshot-after-earlier-hook", "later-hook-rewrite-blocked", "reply", "reply-all-with-added-recipient", "forward", "failed-preparation", "denied-reply", "allow-once", "deny", "approved-sensitive-content-without-classification", "abort", "runtime-stop", "stdio-bridge", "schema-parity"] }));
   } finally { broker.stop(); setBroker(null); setMode(false); reset(); await close(); }
 }

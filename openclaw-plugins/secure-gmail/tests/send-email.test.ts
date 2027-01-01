@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { approvalSummary, createSendTool, validateEmail } from "../src/send-email.js";
+import { approvalParams, approvalSummary, createSendTool, validateEmail } from "../src/send-email.js";
 import { wrapMcpTool } from "../src/wrap-tool.js";
 
 const email = { to: ["new@example.net"], cc: ["copy@example.net"], bcc: ["hidden@example.net"], subject: "Café", body_text: "Hello 世界" };
@@ -46,6 +46,19 @@ describe("approved Gmail execution", () => {
     abort.abort();
     const { tool, bridge } = setup();
     expect((await tool.execute("call", email, abort.signal)).details).toMatchObject({ status: "cancelled" });
+    expect(bridge.callTool).not.toHaveBeenCalled();
+  });
+  it("clears consumed edits through native merge and strips them before dispatch", async () => {
+    const { tool, bridge } = setup();
+    const prepared = { ...email, mode: "reply_all", source_email_id: "source1" };
+    const nativeMerged = { ...prepared, add_cc: ["alex@example.net"], ...approvalParams(prepared) };
+    expect((await tool.execute("call", nativeMerged)).details).toMatchObject({ status: "sent" });
+    expect(bridge.callTool).toHaveBeenCalledExactlyOnceWith("send_email", prepared, undefined);
+  });
+  it("refuses an unresolved reply without dispatch", async () => {
+    const { tool, bridge } = setup();
+    const input = { ...email, mode: "reply_all", source_email_id: "source1", add_cc: ["alex@example.net"] };
+    expect((await tool.execute("call", input)).details).toMatchObject({ status: "blocked" });
     expect(bridge.callTool).not.toHaveBeenCalled();
   });
   it("returns unknown without retries or raw provider data after an ambiguous call", async () => {

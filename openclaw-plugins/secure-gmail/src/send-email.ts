@@ -7,13 +7,19 @@ export const SEND_SCHEMA = {
   type: "object",
   additionalProperties: false,
   properties: {
+    mode: { type: "string", enum: ["new", "reply", "reply_all", "forward"], description: "Message operation. Defaults to new." },
+    source_email_id: { type: "string", pattern: "^[A-Za-z0-9_-]{1,128}$", description: "Source message for reply, reply_all, or forward." },
     to: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 20 },
     cc: { type: "array", items: { type: "string" }, maxItems: 20 },
     bcc: { type: "array", items: { type: "string" }, maxItems: 20 },
     subject: { type: "string", maxLength: 200 },
     body_text: { type: "string", maxLength: 100000 },
+    add_to: { type: "array", items: { type: "string" }, maxItems: 20 },
+    add_cc: { type: "array", items: { type: "string" }, maxItems: 20 },
+    add_bcc: { type: "array", items: { type: "string" }, maxItems: 20 },
+    remove_recipients: { type: "array", items: { type: "string" }, maxItems: 60 },
   },
-  required: ["to", "subject", "body_text"],
+  required: ["body_text"],
 } as const;
 
 const ADDRESS = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/;
@@ -24,24 +30,50 @@ export function validMailbox(value: unknown): value is string {
   return local.length <= 64 && domain.split(".").every((label) => label.length <= 63);
 }
 
-export function validateEmail(value: unknown): Record<string, unknown> {
+const EDITS = ["add_to", "add_cc", "add_bcc", "remove_recipients"];
+
+export function validateEmail(value: unknown, resolved = true): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid email input.");
-  const args = value as Record<string, unknown>;
+  const args = Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined));
   if (Object.keys(args).some((key) => !Object.hasOwn(SEND_SCHEMA.properties, key))) throw new Error("Unsupported email field.");
-  for (const key of ["to", "cc", "bcc"]) {
+  const mode = args.mode ?? "new";
+  if (!["new", "reply", "reply_all", "forward"].includes(mode as string)) throw new Error("Invalid email mode.");
+  if (mode === "new" ? args.source_email_id !== undefined :
+    typeof args.source_email_id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(args.source_email_id)) throw new Error("Invalid source email.");
+  if (resolved && EDITS.some(key => Object.hasOwn(args, key))) throw new Error("Unresolved recipient edits.");
+  for (const key of ["to", "cc", "bcc", ...EDITS]) {
     const list = args[key];
-    if (key !== "to" && list === undefined) continue;
-    if (!Array.isArray(list) || list.length > 20 || (key === "to" && !list.length) || !list.every(validMailbox)) {
+    const required = key === "to" && (resolved || mode === "new" || mode === "forward");
+    if (!required && list === undefined) continue;
+    if (!Array.isArray(list) || list.length > (key === "remove_recipients" ? 60 : 20) || (key === "to" && !list.length) || !list.every(validMailbox)) {
       throw new Error("Recipients must be explicit mailbox addresses.");
     }
   }
-  if (typeof args.subject !== "string" || args.subject.length > 200 || (HEADER_CONTROL.test(args.subject) || /[\ud800-\udfff]/u.test(args.subject))) {
+  if ((args.subject !== undefined || resolved || mode === "new") &&
+    (typeof args.subject !== "string" || args.subject.length > 200 || (HEADER_CONTROL.test(args.subject) || /[\ud800-\udfff]/u.test(args.subject)))) {
     throw new Error("Invalid email subject.");
   }
   if (typeof args.body_text !== "string" || Buffer.byteLength(args.body_text, "utf8") > 100000 || (args.body_text.includes("\0") || /[\ud800-\udfff]/u.test(args.body_text))) {
     throw new Error("Invalid plain-text body.");
   }
   return args;
+}
+
+/** Host-only reads resolve the message before OpenClaw freezes its native approval. */
+export async function prepareEmail(input: unknown, bridge: McpCaller): Promise<Record<string, unknown>> {
+  const args = validateEmail(input, false);
+  const raw = await bridge.callTool("prepare_email", args);
+  const receipt = JSON.parse(extractText(raw));
+  if (raw.isError || receipt.status !== "prepared") throw new Error("Email preparation failed.");
+  const email = validateEmail(receipt.email);
+  if ((email.mode ?? "new") !== (args.mode ?? "new") || email.source_email_id !== args.source_email_id ||
+      (args.mode !== "forward" && email.body_text !== args.body_text)) throw new Error("Invalid prepared email.");
+  return email;
+}
+
+/** Native overrides merge with the original call. Clear consumed edits explicitly. */
+export function approvalParams(email: Record<string, unknown>): Record<string, unknown> {
+  return { ...email, ...Object.fromEntries(EDITS.map(key => [key, undefined])) };
 }
 
 /** Display only. Gmail validation happens after approval. */
@@ -80,7 +112,7 @@ export function createSendTool(options: {
   return {
     name: SEND_NAME,
     label: "Send email",
-    description: "Send a new plain-text email after native owner approval. Never automatically retry an unknown send outcome.",
+    description: "Send new plain-text mail, reply, reply_all, or forward after native owner approval. Replies and forwards require source_email_id. Reply defaults respect Reply-To and exclude self; Bcc is never inherited. To/Cc/Bcc replace defaults; add_to/add_cc/add_bcc and remove_recipients edit them. Replies retain the source subject. Forwards quote source text without attachments. Never automatically retry an unknown send outcome.",
     parameters: SEND_SCHEMA as never,
     async execute(_id, input, signal) {
       let args: Record<string, unknown>;
