@@ -49,7 +49,7 @@ try {
     const send = tools.find(tool => tool.name === "send_email");
     assert.equal(Boolean(send), enabled);
     if (send) {
-      assert.deepEqual(send.inputSchema.required, ["to", "subject", "body_text"]);
+      assert.deepEqual(send.inputSchema.required, ["body_text"]);
       assert.equal(send.inputSchema.additionalProperties, false);
       assert.equal(send.inputSchema.properties.from, undefined);
     }

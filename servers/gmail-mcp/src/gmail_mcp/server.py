@@ -27,6 +27,7 @@ from .auth import (
     is_authenticated,
     run_oauth_flow,
 )
+from .compose import prepare_email
 from .keychain import KeychainAccessError
 from .logging_setup import log
 from .readable import html_to_text
@@ -191,7 +192,12 @@ async def list_tools() -> list[Tool]:
     if send_enabled():
         tools.append(Tool(
             name="send_email",
-            description="Send a new plain-text email. Host-only; requires prior OpenClaw approval.",
+            description="Send prepared mail. Host-only; requires prior OpenClaw approval.",
+            inputSchema=SEND_SCHEMA,
+        ))
+        tools.append(Tool(
+            name="prepare_email",
+            description="Host-only composition before native approval. Not an agent tool.",
             inputSchema=SEND_SCHEMA,
         ))
     return tools
@@ -201,11 +207,15 @@ async def list_tools() -> list[Tool]:
 async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
     """Handle tool calls."""
     start = time.monotonic()
-    log("info", "tool_start", tool=name, args={} if name == "send_email" else arguments)
+    log("info", "tool_start", tool=name,
+        args={} if name in ("send_email", "prepare_email") else arguments)
     ok = False
     try:
         if name == "send_email":
             receipt = await send_email(arguments, _get_gmail_service_async)
+            result = [TextContent(type="text", text=json.dumps(receipt))]
+        elif name == "prepare_email":
+            receipt = await prepare_email(arguments, _get_gmail_service_async, _extract_body_parts)
             result = [TextContent(type="text", text=json.dumps(receipt))]
         elif name == "authenticate":
             result = await _authenticate()

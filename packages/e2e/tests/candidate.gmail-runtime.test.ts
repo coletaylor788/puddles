@@ -43,7 +43,7 @@ if ${reject ? "True" : "False"}:
 else:
     tools = [{"name": "list_emails", "inputSchema": {"type": "object"}}]
     if os.environ["GMAIL_MCP_ENABLE_SEND"] == "1":
-        tools.append({"name": "send_email", "inputSchema": {"type": "object", "required": ["to", "subject", "body_text"], "additionalProperties": False, "properties": {}}})
+        tools.append({"name": "send_email", "inputSchema": {"type": "object", "required": ["body_text"], "additionalProperties": False, "properties": {}}})
     reply(request, {"tools": tools})
 sys.stdin.read()
 `);

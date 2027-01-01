@@ -19,13 +19,20 @@ SEND_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
+        "mode": {"type": "string", "enum": ["new", "reply", "reply_all", "forward"],
+                 "description": "Message operation. Defaults to new."},
+        "source_email_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$",
+                            "description": "Source message for reply, reply_all, or forward."},
         "to": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 20},
         "cc": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
         "bcc": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
         "subject": {"type": "string", "maxLength": 200},
         "body_text": {"type": "string", "maxLength": 100000},
+        **{f"add_{key}": {"type": "array", "items": {"type": "string"}, "maxItems": 20}
+           for key in ("to", "cc", "bcc")},
+        "remove_recipients": {"type": "array", "items": {"type": "string"}, "maxItems": 60},
     },
-    "required": ["to", "subject", "body_text"],
+    "required": ["body_text"],
 }
 ADDRESS = re.compile(
     r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
@@ -46,22 +53,34 @@ def send_enabled() -> bool:
     return os.environ.get("GMAIL_MCP_ENABLE_SEND") == "1"
 
 
-def validate_email(args: dict[str, Any]) -> None:
+def validate_email(args: dict[str, Any], *, resolved: bool = True) -> None:
     if not isinstance(args, dict) or set(args) - SEND_SCHEMA["properties"].keys():
         raise ValueError("Invalid email input")
-    for key in ("to", "cc", "bcc"):
-        if key != "to" and key not in args:
+    mode = args.get("mode", "new")
+    if mode not in ("new", "reply", "reply_all", "forward"):
+        raise ValueError("Invalid mode")
+    source = args.get("source_email_id")
+    if ((mode == "new" and source is not None)
+            or (mode != "new" and (not isinstance(source, str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", source)))):
+        raise ValueError("Invalid source")
+    edits = ("add_to", "add_cc", "add_bcc", "remove_recipients")
+    if resolved and any(key in args for key in edits):
+        raise ValueError("Unresolved recipient edits")
+    for key in ("to", "cc", "bcc", *edits):
+        required = key == "to" and (resolved or mode in ("new", "forward"))
+        if not required and key not in args:
             continue
         values = args.get(key)
         if (
             not isinstance(values, list)
-            or len(values) > 20
+            or len(values) > (60 if key == "remove_recipients" else 20)
             or (key == "to" and not values)
             or not all(map(valid_mailbox, values))
         ):
             raise ValueError("Invalid recipients")
     subject, body = args.get("subject"), args.get("body_text")
-    if (
+    if (subject is not None or resolved or mode == "new") and (
         not isinstance(subject, str)
         or HEADER_CONTROL.search(subject)
         or len(subject.encode("utf-16-le")) // 2 > 200
@@ -108,15 +127,28 @@ async def send_email(args: dict[str, Any], get_service) -> dict[str, str]:
             mailbox = profile.get("emailAddress")
             if not valid_mailbox(mailbox):
                 return {"status": "failed_before_send"}
+            context = None
+            if args.get("mode") in ("reply", "reply_all"):
+                from .compose import reply_context
+
+                context = reply_context(service, args["source_email_id"])
+                if args["subject"] != context["subject"]:
+                    return {"status": "failed_before_send"}
             message = EmailMessage(policy=SMTP)
             message["From"] = mailbox
             for key, header in (("to", "To"), ("cc", "Cc"), ("bcc", "Bcc")):
                 if args.get(key):
                     message[header] = ", ".join(args[key])
             message["Subject"] = args["subject"]
+            if context:
+                message["In-Reply-To"] = context["message_id"]
+                message["References"] = context["references"]
             message.set_content(args["body_text"])
             raw = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
-            request = service.users().messages().send(userId="me", body={"raw": raw})
+            body = {"raw": raw}
+            if context:
+                body["threadId"] = context["thread_id"]
+            request = service.users().messages().send(userId="me", body=body)
             if cancellation.is_set():
                 return {"status": "failed_before_send"}
             log("info", "send_dispatch", request_id=request_id)
