@@ -28,6 +28,26 @@ SEND_SCHEMA = {
         "bcc": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
         "subject": {"type": "string", "maxLength": 200},
         "body_text": {"type": "string", "maxLength": 100000},
+        "include_attachments": {
+            "type": "boolean", "default": False,
+            "description": "Forward source attachments. Only for forward mode.",
+        },
+        "_attachments": {
+            "type": "array", "maxItems": 10, "readOnly": True,
+            "description": "Filled by trusted Gmail preparation. Do not supply this field.",
+            "items": {
+                "type": "object", "additionalProperties": False,
+                "required": ["part_id", "filename", "mime_type", "size", "sha256"],
+                "properties": {
+                    "part_id": {"type": "string", "pattern": r"^0(?:\.[0-9]+){0,30}$"},
+                    "filename": {"type": "string", "minLength": 1, "maxLength": 128},
+                    "mime_type": {"type": "string",
+                                  "pattern": r"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$"},
+                    "size": {"type": "integer", "minimum": 0, "maximum": 10485760},
+                    "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                },
+            },
+        },
         **{f"add_{key}": {"type": "array", "items": {"type": "string"}, "maxItems": 20}
            for key in ("to", "cc", "bcc")},
         "remove_recipients": {"type": "array", "items": {"type": "string"}, "maxItems": 60},
@@ -54,11 +74,21 @@ def send_enabled() -> bool:
 
 
 def validate_email(args: dict[str, Any], *, resolved: bool = True) -> None:
-    if not isinstance(args, dict) or set(args) - SEND_SCHEMA["properties"].keys():
+    allowed = SEND_SCHEMA["properties"].keys() | {"_attachments"}
+    if not isinstance(args, dict) or set(args) - allowed:
         raise ValueError("Invalid email input")
     mode = args.get("mode", "new")
     if mode not in ("new", "reply", "reply_all", "forward"):
         raise ValueError("Invalid mode")
+    include = args.get("include_attachments", False)
+    if type(include) is not bool or (include and mode != "forward"):
+        raise ValueError("Invalid attachment option")
+    if "_attachments" in args and (not resolved or not include):
+        raise ValueError("Unexpected attachment manifest")
+    if resolved and include:
+        from .forward_attachments import validate_manifest
+
+        validate_manifest(args.get("_attachments"))
     source = args.get("source_email_id")
     if ((mode == "new" and source is not None)
             or (mode != "new" and (not isinstance(source, str)
@@ -144,6 +174,18 @@ async def send_email(args: dict[str, Any], get_service) -> dict[str, str]:
                 message["In-Reply-To"] = context["message_id"]
                 message["References"] = context["references"]
             message.set_content(args["body_text"])
+            if args.get("include_attachments"):
+                from .compose import source_message
+                from .forward_attachments import source_files
+
+                source = source_message(service, args["source_email_id"], full=True)
+                files = source_files(service, source)
+                if [descriptor for descriptor, _ in files] != args["_attachments"]:
+                    return {"status": "failed_before_send"}
+                for descriptor, content in files:
+                    maintype, subtype = descriptor["mime_type"].split("/")
+                    message.add_attachment(content, maintype=maintype, subtype=subtype,
+                                           filename=descriptor["filename"])
             raw = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
             body = {"raw": raw}
             if context:

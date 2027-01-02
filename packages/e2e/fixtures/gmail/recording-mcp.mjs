@@ -23,6 +23,9 @@ for await (const line of createInterface({ input: process.stdin })) {
         delete email.remove_recipients;
         email.subject ??= args.mode === "forward" ? "Fwd: Plans" : "Plans";
         if (args.mode === "forward") email.body_text += "\n\nForwarded fixture content";
+        if (args.mode === "forward" && args.include_attachments === true) email._attachments = [{
+          part_id: "0.1", filename: "fixture.pdf", mime_type: "application/pdf", size: 16, sha256: "a".repeat(64),
+        }];
       }
     }
     result ??= { content: [{ type: "text", text: JSON.stringify({ status: "prepared", email }) }] };

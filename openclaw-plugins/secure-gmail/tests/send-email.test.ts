@@ -4,6 +4,8 @@ import { wrapMcpTool } from "../src/wrap-tool.js";
 
 const email = { to: ["new@example.net"], cc: ["copy@example.net"], bcc: ["hidden@example.net"], subject: "Café", body_text: "Hello 世界" };
 const receipt = { content: [{ type: "text", text: '{"status":"sent","id":"abc","threadId":"def"}' }] };
+const forward = { ...email, mode: "forward", source_email_id: "source1", include_attachments: true,
+  _attachments: [{ part_id: "0.1", filename: "report.pdf", mime_type: "application/pdf", size: 16, sha256: "a".repeat(64) }] };
 const setup = () => {
   const bridge = { callTool: vi.fn(async () => receipt) };
   const tool = createSendTool({ bridge });
@@ -12,6 +14,21 @@ const setup = () => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("approved Gmail execution", () => {
+  it("sends the exact approved source attachment descriptors", async () => {
+    const { tool, bridge } = setup();
+    expect((await tool.execute("files", forward)).details.status).toBe("sent");
+    expect(bridge.callTool).toHaveBeenCalledExactlyOnceWith("send_email", forward, undefined);
+  });
+  it.each([
+    { ...email, include_attachments: true }, { ...email, include_attachments: "true" },
+    { ...email, include_attachments: null }, { ...forward, _attachments: undefined },
+    { ...forward, include_attachments: false }, { ...forward, _attachments: [{ ...forward._attachments[0], filename: "x\ny" }] },
+    { ...forward, _attachments: [{ ...forward._attachments[0], size: 11 * 1024 * 1024 }] },
+  ])("rejects invalid attachment inputs without dispatch", async input => {
+    const { tool, bridge } = setup();
+    expect((await tool.execute("files", input)).details.status).toBe("blocked");
+    expect(bridge.callTool).not.toHaveBeenCalled();
+  });
   it("sends the exact approved arguments once without contact lookup", async () => {
     const { tool, bridge } = setup();
     const output = await tool.execute("call", email);
@@ -80,6 +97,14 @@ describe("approved Gmail execution", () => {
 });
 
 describe("approval summary", () => {
+  it("shows every approved file name and size", () => {
+    expect(approvalSummary(forward)).toContain("Attachments: report.pdf (16 bytes)");
+    expect(approvalSummary({ ...forward, _attachments: [] })).toContain("Attachments: none");
+  });
+  it("rejects a summary that would hide an attachment", () => {
+    expect(() => approvalSummary({ ...forward, _attachments: Array.from({ length: 10 }, (_, i) =>
+      ({ ...forward._attachments[0], part_id: `0.${i}`, filename: "x".repeat(100) })) })).toThrow();
+  });
   it("shows all destinations and bounds the body preview", () => {
     const summary = approvalSummary({ ...email, body_text: "x".repeat(1000) });
     for (const address of [...email.to, ...email.cc, ...email.bcc]) expect(summary).toContain(address);

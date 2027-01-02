@@ -67,4 +67,20 @@ describe("native send approval registration", () => {
     expect(JSON.stringify(result)).not.toContain("PRIVATE_PROVIDER_ECHO");
     expect(mocks.callTool).toHaveBeenCalledTimes(1);
   });
+  it("only trusts source attachments resolved by the host before native approval", async () => {
+    const { hook } = register({ sendEnabled: true });
+    const input = { mode: "forward", source_email_id: "source1", to: ["a@example.com"],
+      body_text: "Hi", include_attachments: true };
+    const final = { ...input, subject: "Fwd: Files", _attachments: [{ part_id: "0.1",
+      filename: "report.pdf", size: 16, mime_type: "application/pdf", sha256: "a".repeat(64) }] };
+    const ctx = { agentId: "main", requester: { senderIsOwner: true } };
+    expect((await hook({ toolName: "send_email", params: final }, ctx)).block).toBe(true);
+    expect(mocks.callTool).not.toHaveBeenCalled();
+    mocks.callTool.mockResolvedValue({ content: [{ type: "text", text: JSON.stringify({ status: "prepared", email: final }) }] });
+    const result = await hook({ toolName: "send_email", params: input }, ctx);
+    expect(result.params).toEqual(final);
+    expect(result.requireApproval.description).toContain("report.pdf (16 bytes)");
+    mocks.callTool.mockResolvedValue({ content: [{ type: "text", text: JSON.stringify({ status: "prepared", email: { ...final, include_attachments: false, _attachments: undefined } }) }] });
+    expect((await hook({ toolName: "send_email", params: input }, ctx)).block).toBe(true);
+  });
 });
