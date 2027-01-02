@@ -34,3 +34,12 @@ prevents concurrent browser owners. Session cookies survive restart in a private
 file; that file is a credential and belongs inside the same trusted boundary.
 
 The synthetic browser regression lives in the Rocket Money server test suite.
+
+The cached status includes `loginDiagnostic` for the latest automatic or desktop
+login attempt. It reports fixed failure reasons, the failed stage, timestamps,
+and boolean observations of startup, form readiness, autofill, verification,
+submission and account verification. It survives browser closure and service
+restart. The host keeps one owner-only record, without page contents, URLs,
+credentials, cookie values, account identifiers or raw exception messages.
+A failed automatic renewal still requires desktop login when the owner must
+complete MFA or unlock Chrome.

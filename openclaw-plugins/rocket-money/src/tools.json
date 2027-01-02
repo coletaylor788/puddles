@@ -1,7 +1,7 @@
 [
   {
     "name": "rocket_money_status",
-    "description": "Last observed login state; no login attempt. If needed, ask the owner to open Rocket Money Login on the trusted host desktop.",
+    "description": "Read cached authentication, keepalive and safe diagnostics for the latest login attempt. Does not launch Chrome. An authenticated read attempts bounded automatic renewal using Chrome autofill; MFA or OS unlock still requires desktop login.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,

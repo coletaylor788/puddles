@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .chrome import HostChrome
+from .diagnostics import LoginDiagnostic, read_diagnostic
 from .errors import AuthError
 from .state import account_lock, atomic_json, private_directory, read_private
 
@@ -41,6 +42,7 @@ class BrowserAuth:
         self.http_context = None
         self.driver = None
         self.lock = None
+        self.login_diagnostic = None
 
     def status(self):
         state = read_private(self.directory / "status.json", {})
@@ -48,6 +50,7 @@ class BrowserAuth:
             "status": "ok",
             "authentication": state.get("authentication", "unknown"),
             "observedAt": state.get("observedAt"),
+            "loginDiagnostic": read_diagnostic(self.directory),
             "guidance": "Open Rocket Money Login on the host desktop."
             if state.get("authentication") != "ready"
             else None,
@@ -71,20 +74,31 @@ class BrowserAuth:
             self.chrome = HostChrome(
                 private_directory(self.directory / "chrome"), self.executable, self.debug_port
             )
+            if self.login_diagnostic:
+                self.login_diagnostic.stage = "chrome_start"
             endpoint = self.chrome.start()
+            if self.login_diagnostic:
+                self.login_diagnostic.observe(chromeStarted=True)
+                self.login_diagnostic.stage = "controller_attach"
             # Chrome runs before the controller, with its normal native autofill.
             self.driver = sync_playwright().start()
             self.browser = self.driver.chromium.connect_over_cdp(endpoint, timeout=30000)
             if len(self.browser.contexts) != 1:
                 raise RuntimeError("Owned Chrome context is unavailable")
             self.context = self.browser.contexts[0]
+            if self.login_diagnostic:
+                self.login_diagnostic.observe(controllerAttached=True)
             page = self.context.pages[0] if self.context.pages else self.context.new_page()
             self.download_session = self.browser.new_browser_cdp_session()
             self.download_session.send("Browser.setDownloadBehavior", {"behavior": "deny"})
             self.webdriver = page.evaluate("navigator.webdriver")
+            if self.login_diagnostic:
+                self.login_diagnostic.observe(automationFlag=self.webdriver)
             if self.webdriver is not False:
                 raise RuntimeError("Chrome automation flag is unexpected")
             state = read_private(self.directory / "session.json")
+            if self.login_diagnostic:
+                self.login_diagnostic.stage = "restore_session"
             if state:
                 # APIRequestContext shares the browser cookie jar, so there is one
                 # owner for browser and HTTP updates. Restore session-only cookies too.
@@ -158,53 +172,81 @@ class BrowserAuth:
         if not interactive and verify is None:
             raise AuthError("INVALID_AUTH_CONFIG")
         self.mark("renewing")
-        ctx = self.start()
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        deadline = time.monotonic() + 60
+        diagnostic = LoginDiagnostic(self.directory, interactive)
+        self.login_diagnostic = diagnostic
         submitted = False
         next_check = 0.0
         try:
+            ctx = self.start()
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            deadline = time.monotonic() + 60
+            diagnostic.stage = "navigate"
             page.goto(
                 self.site.home if interactive else self.site.renew,
                 wait_until="domcontentloaded",
                 timeout=45000,
             )
+            diagnostic.observe(navigationCompleted=True)
             if interactive:
+                diagnostic.finish("operator_open")
                 return
             allowed = {*self.site.login_origins}
             for url in (self.site.home, self.site.renew):
                 parts = urlsplit(url)
                 allowed.add(f"{parts.scheme}://{parts.netloc}")
             while time.monotonic() < deadline:
+                diagnostic.stage = "wait_login"
                 parts = urlsplit(page.url)
                 origin = f"{parts.scheme}://{parts.netloc}"
+                diagnostic.observe(loginOrigin=origin in self.site.login_origins)
                 if origin not in allowed:
+                    diagnostic.finish("failed", "unexpected_origin")
                     raise AuthError("NEEDS_USER_LOGIN")
                 if time.monotonic() >= next_check:
+                    diagnostic.stage = "verify_identity"
                     try:
                         verify()
+                        diagnostic.observe(identityVerified=True)
+                        diagnostic.stage = "complete"
+                        diagnostic.finish("passed")
                         return
                     except AuthError as exc:
                         if exc.code != "NEEDS_USER_LOGIN":
                             raise
                     next_check = time.monotonic() + 1
+                diagnostic.stage = "wait_login"
                 # SPA redirects, Chrome autofill and the session callback can finish
                 # after DOMContentLoaded. Wait for verified identity, not a fixed sleep.
                 if not submitted and origin in self.site.login_origins:
                     filled = page.locator('input[type="password"]')
                     submit = page.locator('button[type="submit"]')
-                    if (filled.count() == 1 and filled.is_visible()
-                            and filled.evaluate("el => el.value.length > 0")
-                            and submit.count() == 1 and submit.is_visible()
-                            and submit.is_enabled()):
+                    present = filled.count() == 1 and filled.is_visible()
+                    password_filled = present and filled.evaluate("el => el.value.length > 0")
+                    submit_ready = submit.count() == 1 and submit.is_visible() and submit.is_enabled()
+                    diagnostic.observe(passwordFieldPresent=present, passwordFilled=password_filled,
+                                       submitReady=submit_ready)
+                    if password_filled and submit_ready:
                         # Site-specific readiness must not consume the single
                         # saved-login submission while verification is pending.
                         if before_submit is not None:
-                            if not before_submit(page, deadline):
+                            diagnostic.stage = "site_verification"
+                            diagnostic.observe(verificationChecked=True)
+                            try:
+                                ready = before_submit(page, deadline)
+                                diagnostic.observe(verificationReady=bool(ready))
+                            finally:
+                                observations = getattr(before_submit, "observations", {})
+                                if isinstance(observations, dict):
+                                    diagnostic.observe(**{key: observations[key] for key in
+                                        ["challengePresent", "checkboxPresent", "checkboxClickAttempted",
+                                         "checkboxClicked", "verificationResponsePresent"]
+                                        if key in observations})
+                            if not ready:
                                 page.wait_for_timeout(250)
                                 continue
                             parts = urlsplit(page.url)
                             if f"{parts.scheme}://{parts.netloc}" not in self.site.login_origins:
+                                diagnostic.finish("failed", "unexpected_origin")
                                 raise AuthError("NEEDS_USER_LOGIN")
                             # The callback can navigate or replace the form.
                             if not (filled.count() == 1 and filled.is_visible()
@@ -216,18 +258,28 @@ class BrowserAuth:
                         # Use only Chrome's already-filled credential, at most once.
                         # Never extract values, select accounts or dismiss OS/MFA prompts.
                         submitted = True
+                        diagnostic.stage = "submit"
                         remaining = int((deadline - time.monotonic()) * 1000)
                         if remaining <= 0:
                             break
+                        diagnostic.observe(submissionAttempted=True)
                         submit.click(timeout=min(10000, remaining))
+                        diagnostic.observe(submitted=True)
                 page.wait_for_timeout(250)
             raise AuthError("NEEDS_USER_LOGIN")
-        except AuthError:
+        except AuthError as error:
+            if diagnostic.value["outcome"] == "running":
+                reason = {"ACCOUNT_MISMATCH": "account_mismatch", "PROVIDER_ERROR": "provider_error",
+                          "AUTH_UNAVAILABLE": "startup_failed", "BUSY": "startup_failed"}.get(error.code)
+                diagnostic.finish("failed", reason or diagnostic.unresolved_reason())
             self.mark("needs_user_login")
             raise
         except Exception:  # noqa: BLE001 - sanitize host/provider failures
+            diagnostic.finish("failed", "navigation_failed" if diagnostic.stage == "navigate" else "browser_error")
             self.mark("needs_user_login")
             raise AuthError("NEEDS_USER_LOGIN") from None
+        finally:
+            self.login_diagnostic = None
 
     def close(self):
         try:
