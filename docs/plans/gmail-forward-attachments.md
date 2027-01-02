@@ -1,6 +1,6 @@
 # Optional attachments on email forwards
 
-**Status:** Reviewed; native CI preparation
+**Status:** Reviewed; refreshing native CI inputs
 **Issue:** [#460](https://github.com/coletaylor788/puddles/issues/460)
 **Last updated:** 2027-01-01
 
@@ -41,13 +41,13 @@ Support up to 10 files and 10 MiB of decoded file bytes in total. Reject an over
 **Scope:** Optional source attachments on forwards, unchanged default and native approval.
 **Limits:** No local uploads, arbitrary attachment input, automatic retries, new tools or upstream patches.
 
-Implementation, focused tests and independent review are complete. Native build and CI delivery are next. All automated delivery uses synthetic recording adapters.
+Implementation, focused tests and independent review are complete. Full qualification and deployed DEV passed. Production admission requires a refreshed build because main advanced; repeat DEV on that exact candidate before production. All automated delivery uses synthetic recording adapters.
 
 ## Agent section
 
 ### State
 
-Paired branches are `codex/gmail-forward-attachments`. Public base is `43fabb81dc6d5e90f7e1f622bddb401cabfc2e2a`; companion base and machine bindings remain private. Prepared OpenClaw stays at `4c846a0888237bb5d255af8c4f21b62acf30b82e`, version 2026.12.22. Its source fingerprint matches all 17 current public/private patches, so refresh needs no source edits or new patch.
+Paired branches are `codex/gmail-forward-attachments`. Public base is `14d5561c843d451bceb5e101fcd96d2f3f342f9d`; companion base and machine bindings remain private. Prepared OpenClaw stays at `4c846a0888237bb5d255af8c4f21b62acf30b82e`, version 2026.12.22. Its source fingerprint matches all 17 current public/private patches, so refresh needs no source edits or new patch.
 
 ### Scope and acceptance criteria
 
@@ -69,7 +69,7 @@ The recording scenario covers an approved and a denied file forward plus a forge
 
 Complete offline Python suite: 310 passed, one skipped. Plugin suite: 107 passed. Plugin lint/build and Ruff pass. Native ToolSearchRuntime validation, native approval snapshot and recording MCP scenario pass with six sends and zero external writes. Companion controls: seven passed. Retained reviewer independently passed 73 compose/send/attachment tests, 107 plugin tests and seven companion controls. Diff checks pass.
 
-These are focused proofs. Full application qualification and deployed DEV, TEST and PROD checks remain required through CI. No live email has been sent by development tests.
+The first native candidate passed full application qualification and deployed DEV with cleanup closed. Production stopped before dispatch because public main advanced with an unrelated diagnostics change. Refresh and rebuild, then repeat DEV; TEST and PROD remain pending. No live email has been sent by development tests.
 
 ### Rollout and rollback
 
@@ -85,6 +85,7 @@ The retained reviewer found malformed attached-email MIME and the old public sen
 - [x] Implement the flag and preserve default exclusion.
 - [x] Add durable MIME, validation and approval regressions.
 - [x] Complete focused validation and retained review.
-- [ ] Publish paired PRs and build the exact native candidate.
+- [x] Publish paired PRs and build the first exact native candidate.
+- [ ] Refresh and rebuild after main advances.
 - [ ] Complete full qualification and deployed DEV, TEST and PROD.
 - [ ] Verify exact merges and eligible cleanup.
