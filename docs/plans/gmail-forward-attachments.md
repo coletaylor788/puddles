@@ -41,7 +41,7 @@ Support up to 10 files and 10 MiB of decoded file bytes in total. Reject an over
 **Scope:** Optional source attachments on forwards, unchanged default and native approval.
 **Limits:** No local uploads, arbitrary attachment input, automatic retries, new tools or upstream patches.
 
-Implementation, focused tests and independent review are complete. Full qualification and deployed DEV passed. Production admission requires a refreshed build because main advanced; repeat DEV on that exact candidate before production. All automated delivery uses synthetic recording adapters.
+Implementation, focused tests and independent review are complete. Full qualification and deployed DEV passed. Production admission requires refreshed paired bases and a new build after main advanced; repeat DEV on that exact candidate before production. All automated delivery uses synthetic recording adapters.
 
 ## Agent section
 
@@ -69,7 +69,7 @@ The recording scenario covers an approved and a denied file forward plus a forge
 
 Complete offline Python suite: 310 passed, one skipped. Plugin suite: 107 passed. Plugin lint/build and Ruff pass. Native ToolSearchRuntime validation, native approval snapshot and recording MCP scenario pass with six sends and zero external writes. Companion controls: seven passed. Retained reviewer independently passed 73 compose/send/attachment tests, 107 plugin tests and seven companion controls. Diff checks pass.
 
-The first native candidate passed full application qualification and deployed DEV with cleanup closed. Production stopped before dispatch because public main advanced with an unrelated diagnostics change. Refresh and rebuild, then repeat DEV; TEST and PROD remain pending. No live email has been sent by development tests.
+Native candidates passed full application qualification and deployed DEV with cleanup closed. Production admission stopped before dispatch as paired main branches advanced with other runtime changes. Refresh and rebuild on the latest paired bases, then repeat DEV; TEST and PROD remain pending. No live email has been sent by development tests.
 
 ### Rollout and rollback
 
