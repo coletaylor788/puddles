@@ -213,7 +213,10 @@ The closed input includes `mode` (`new`, `reply`, `reply_all`, or `forward`),
 `subject`, `body_text`, and recipient edits `add_to`/`add_cc`/`add_bcc` and
 `remove_recipients`. New messages require To and subject. Replies derive their
 default recipients and retain the source subject. Forwards require explicit To
-and quote the source as plain text without Bcc or attachments.
+and quote the source as plain text without Bcc. Attachments are excluded unless
+`include_attachments: true` is set for a forward. This includes all source files,
+up to 10 files and 10 MiB total, with names and sizes in native approval.
+The host verifies the approved file bytes again before dispatch.
 
 The trusted plugin first calls the opt-in, read-only `prepare_email` bridge
 operation. This operation is not exposed as an agent tool. It resolves recipients,
@@ -226,7 +229,7 @@ validates again, checks the actual mailbox, constructs plain-text MIME and reply
 headers, and attempts `users.messages.send` once. It returns
 `sent` with message/thread IDs, `failed_before_send`, or `unknown`. Never retry
 an unknown outcome automatically. No message content or recipients enter send
-or preparation logs. No attachments, sender aliases, outgoing HTML or arbitrary
+or preparation logs. No local file uploads, sender aliases, outgoing HTML or arbitrary
 headers. Reply context is fetched by fixed source message ID; recipients and the
 approved body are not recomputed after approval.
 

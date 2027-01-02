@@ -201,6 +201,11 @@ async def prepare_email(args: dict, get_service, extract_body_parts) -> dict:
         final.update(edit_recipients(args, defaults))
         final["subject"] = subject
         if mode == "forward":
+            if args.get("include_attachments"):
+                from .forward_attachments import source_files
+
+                files = await read(lambda: source_files(service, source), op="compose.attachments")
+                final["_attachments"] = [descriptor for descriptor, _ in files]
             text, html, _attachments = extract_body_parts(
                 body_without_attachments(source["payload"])
             )

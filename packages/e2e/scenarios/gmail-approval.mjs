@@ -74,6 +74,14 @@ if (process.argv[3] !== "--child") {
   initialize({ plugins: ["secure-gmail", "earlier", "later"].map(id => ({ id, status: "loaded" })), hooks: [], typedHooks: hooks });
   const broker = new Broker(); setMode(true); setBroker(broker);
   const tool = wrap(send, { agentId: "main", sessionKey: "agent:main:fixture", runId: "fixture-run", config: {}, requester: { senderIsOwner: true } }, { emitDiagnostics: false });
+  const Runtime = await native("ToolSearchRuntime");
+  const createCatalog = await native("createToolSearchCatalogRef");
+  const registerCatalog = await native("registerHeadlessToolSearchCatalog");
+  const resolveSearch = await native("resolveToolSearchConfig");
+  const catalogRef = createCatalog();
+  registerCatalog({ catalogRef, tools: [tool] });
+  const validatedRuntime = new Runtime({ catalogRef }, resolveSearch({ tools: { toolSearch: { enabled: true, mode: "tools" } } }), { validateInput: true });
+  const sendId = catalogRef.current.entries.find(entry => entry.name === "send_email").id;
   const args = () => ({ to: ["new@example.net"], cc: ["copy@example.net"], bcc: ["hidden@example.net"], subject: "Fixture", body_text: "Hello" });
   async function pending() {
     for (let i = 0; i < 100; i++) { const request = broker.listPending()[0]; if (request) return request; await new Promise(r => setTimeout(r, 10)); }
@@ -122,21 +130,41 @@ if (process.argv[3] !== "--child") {
         mode === "reply_all" ? ["reply@example.net", "other@example.net"] : ["reply@example.net"]);
       assert.equal(count(), before + 1);
     }
+    const attachmentInput = { mode: "forward", source_email_id: "source1", to: ["forward@example.net"],
+      body_text: "Forward files", include_attachments: true };
+    const attachmentSend = validatedRuntime.callExactId(sendId, attachmentInput).then(value => value.result);
+    const attachmentReview = await pending();
+    assert.equal(count(), 5);
+    assert.ok(attachmentReview.request.description.includes("fixture.pdf (16 bytes)"));
+    attachmentInput.include_attachments = false;
+    broker.resolve(attachmentReview.id, "allow-once");
+    assert.equal((await attachmentSend).details.status, "sent");
+    const attached = JSON.parse(readFileSync(record, "utf8").trim().split("\n").at(-1)).arguments;
+    assert.equal(attached.include_attachments, true);
+    assert.equal(attached._attachments[0].sha256, "a".repeat(64));
+    const forged = await validatedRuntime.callExactId(sendId, { ...attachmentInput,
+      include_attachments: true, _attachments: attached._attachments });
+    assert.ok(JSON.stringify(forged).includes("preparation failed"));
+    assert.equal(broker.listPending().length, 0);
+    assert.equal(count(), 6);
+    const deniedFiles = tool.execute("denied-files", { ...attachmentInput, include_attachments: true });
+    broker.resolve((await pending()).id, "deny"); await deniedFiles.catch(() => {});
+    assert.equal(count(), 6);
     const failedPreparation = await tool.execute("missing-source", {
       mode: "reply", source_email_id: "missing1", body_text: "My response" });
     assert.ok(JSON.stringify(failedPreparation).includes("preparation failed"));
-    assert.equal(broker.listPending().length, 0); assert.equal(count(), 5);
+    assert.equal(broker.listPending().length, 0); assert.equal(count(), 6);
     const deniedReply = tool.execute("denied-reply", {
       mode: "reply_all", source_email_id: "source1", add_cc: ["alex@example.net"], body_text: "Hi" });
     broker.resolve((await pending()).id, "deny"); await deniedReply.catch(() => {});
-    assert.equal(count(), 5);
+    assert.equal(count(), 6);
     const abort = new AbortController();
     const cancelled = tool.execute("cancel", args(), abort.signal).catch(() => {});
     const cancelledId = (await pending()).id; abort.abort(); await cancelled;
-    assert.equal(broker.resolve(cancelledId, "allow-once"), false); assert.equal(count(), 5);
+    assert.equal(broker.resolve(cancelledId, "allow-once"), false); assert.equal(count(), 6);
     const stopped = tool.execute("stop", args()).catch(() => {});
     const stoppedId = (await pending()).id; broker.stop(new Error("Fixture runtime stopped")); await stopped;
-    assert.equal(broker.resolve(stoppedId, "allow-once"), false); assert.equal(count(), 5);
+    assert.equal(broker.resolve(stoppedId, "allow-once"), false); assert.equal(count(), 6);
     console.log(JSON.stringify({ status: "passed", recordedSends: count(), externalWrites: 0, checks: ["native-wrapper", "approval-before-dispatch", "native-snapshot", "summary-matches-snapshot-after-earlier-hook", "later-hook-rewrite-blocked", "reply", "reply-all-with-added-recipient", "forward", "failed-preparation", "denied-reply", "allow-once", "deny", "approved-sensitive-content-without-classification", "abort", "runtime-stop", "stdio-bridge", "schema-parity"] }));
   } finally { broker.stop(); setBroker(null); setMode(false); reset(); await close(); }
 }

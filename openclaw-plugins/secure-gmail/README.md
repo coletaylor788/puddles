@@ -73,9 +73,13 @@ recipient is required after edits. Explicit edits can include our own address.
 The existing native approval receives the final recipient, subject, and body
 parameters. The approved recipient list is never recalculated at dispatch.
 Forwards include a plain-text copy of the source before approval, without its
-Bcc header or attachments. Saving drafts and sending files are unsupported.
+Bcc header. Attachments are excluded by default. Set `include_attachments: true`
+for a forward to include all source files, up to 10 files and 10 MiB total.
+Native approval shows every filename and byte size. If the files change or cannot
+be read, the send fails before dispatch. Files are attached normally, including
+named inline images. Saving drafts and uploading local files are unsupported.
 
-Use plain mailbox addresses and plain text. Unsupported headers, attachments,
+Use plain mailbox addresses and plain text. Unsupported headers, local attachments,
 sender aliases, and outgoing HTML are rejected. All destinations and the subject must
 fit the native summary. Gmail success returns only provider IDs; an uncertain
 response returns `unknown` and must never be retried automatically.
