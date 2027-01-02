@@ -25,6 +25,9 @@ class LoginVerification:
 
     def __init__(self):
         self.clicked = False
+        self.observations = {"challengePresent": False, "checkboxPresent": False,
+                             "checkboxClickAttempted": False, "checkboxClicked": False,
+                             "verificationResponsePresent": False}
 
     def __call__(self, page, deadline):
         if not login_origin(page.url):
@@ -38,6 +41,7 @@ class LoginVerification:
         if response.count() == 1 and response.evaluate(
             "el => el.value.length > 0", timeout=min(1000, remaining)
         ):
+            self.observations["verificationResponsePresent"] = True
             # Observe only completion, never extract or synthesize a token.
             return True
         if self.clicked:
@@ -47,10 +51,12 @@ class LoginVerification:
         for frame in page.frames:
             if not challenge_frame(frame, page):
                 continue
+            self.observations["challengePresent"] = True
             checkbox = frame.get_by_role("checkbox", name="Verify you are human", exact=True)
             if checkbox.count() > 1:
                 raise GatewayError("NEEDS_USER_LOGIN")
             if checkbox.count() == 1 and checkbox.is_visible():
+                self.observations["checkboxPresent"] = True
                 remaining = int((deadline - time.monotonic()) * 1000)
                 if remaining <= 0:
                     return False
@@ -73,5 +79,7 @@ class LoginVerification:
             remaining = int((deadline - time.monotonic()) * 1000)
             if remaining <= 0:
                 return False
+            self.observations["checkboxClickAttempted"] = True
             checkbox.click(timeout=min(3000, remaining))
+            self.observations["checkboxClicked"] = True
         return False

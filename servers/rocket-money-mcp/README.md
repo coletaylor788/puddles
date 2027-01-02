@@ -70,3 +70,18 @@ on the next interval. `rocket_money_status.keepalive` reports `checkedAt`,
 `lastSuccessAt`, `intervalSeconds` and the fixed `outcome`. Status itself remains
 a cached read. Activity may extend an idle session but cannot guarantee that the
 provider will keep a session valid indefinitely.
+
+## Login diagnostics
+
+`rocket_money_status.loginDiagnostic` reports the latest login attempt without
+starting Chrome. `rocket_money_read` already attempts bounded automatic renewal
+when identity verification reports an expired session. Inspect the diagnostic
+after a failed read to distinguish startup or navigation failure, a missing
+form, an unfilled saved password, pending verification, a submission failure,
+and an unverified account after submission. `submissionAttempted` records the
+one allowed click attempt; `submitted` means that click completed.
+
+The record contains fixed labels, boolean observations and timing only. It never
+contains form values, cookies, URLs, page text, account identifiers or exception
+messages. Only the latest attempt is retained in the private auth directory.
+Desktop login remains the owner path for MFA, passkeys and OS unlock prompts.

@@ -75,9 +75,13 @@ def main():
         APIRequest.new_context = lambda self, **kw: new_context(self, **{**kw, "ignore_https_errors": True})
         auth = BrowserAuth(root / "auth", site, debug_port=port)
         try:
-            context = auth.start()
+            auth.open_login(verify=lambda: None)
+            diagnostic = auth.status()["loginDiagnostic"]
+            assert diagnostic["outcome"] == "passed"
+            assert diagnostic["identityVerified"] is True
+            assert diagnostic["chromeStarted"] is True
+            assert diagnostic["controllerAttached"] is True
             assert auth.webdriver is False
-            context.pages[0].goto(base)
             assert auth.post({"query": "fixture"}) == {"data": {"ok": True}}
             assert requests[-1] == "session=fixture-initial"
             auth.close()

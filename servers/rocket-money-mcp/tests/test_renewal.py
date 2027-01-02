@@ -77,6 +77,12 @@ def test_late_redirect_autofill_and_callback_are_verified(renewal):
     auth.open_login(verify=verify)
     assert page.submissions == 1
     assert page.elapsed >= 9
+    diagnostic = auth.status()["loginDiagnostic"]
+    assert diagnostic["outcome"] == "passed"
+    assert diagnostic["submitted"] is True
+    assert diagnostic["identityVerified"] is True
+    # The cached safe observation survives a new host client.
+    assert BrowserAuth(auth.directory, auth.site).status()["loginDiagnostic"] == diagnostic
 
 
 def test_silent_renewal_needs_no_form_submission(renewal):
@@ -107,6 +113,10 @@ def test_unresolved_login_is_bounded_and_never_resubmitted(renewal, case):
     assert page.elapsed == 60
     assert page.submissions == (1 if case == "mfa" else 0)
     assert auth.status()["authentication"] == "needs_user_login"
+    diagnostic = auth.status()["loginDiagnostic"]
+    assert diagnostic["outcome"] == "failed"
+    assert diagnostic["reason"] == {"empty": "password_not_filled", "mfa": "identity_unverified",
+                                     "ambiguous": "login_form_missing"}[case]
 
 
 @pytest.mark.parametrize("code", ["ACCOUNT_MISMATCH", "PROVIDER_ERROR"])
@@ -159,6 +169,7 @@ def test_pending_site_verification_preserves_single_submission(renewal):
     assert len(checks) > 1
     assert page.submissions == 1
     assert page.elapsed >= 14
+    assert auth.status()["loginDiagnostic"]["verificationReady"] is True
 
 
 @pytest.mark.parametrize("change", ["origin", "form", "error", "deadline"])
@@ -182,3 +193,64 @@ def test_callback_changes_cannot_submit_stale_form(renewal, change):
     with pytest.raises(AuthError, match="NEEDS_USER_LOGIN"):
         auth.open_login(verify=verify, before_submit=prepare)
     assert page.submissions == 0
+
+
+def test_pending_verification_diagnostic_distinguishes_autofill(renewal):
+    auth, page = renewal
+
+    def prepare(_page, _deadline):
+        return False
+
+    prepare.observations = {"challengePresent": True, "checkboxPresent": True,
+                            "checkboxClicked": True, "verificationResponsePresent": False,
+                            "credential": "must never escape"}
+    with pytest.raises(AuthError):
+        auth.open_login(verify=lambda: (_ for _ in ()).throw(AuthError("NEEDS_USER_LOGIN")),
+                        before_submit=prepare)
+    diagnostic = auth.status()["loginDiagnostic"]
+    assert diagnostic["passwordFilled"] is True
+    assert diagnostic["reason"] == "verification_pending"
+    assert diagnostic["checkboxClicked"] is True
+    assert diagnostic["verificationResponsePresent"] is False
+    assert "credential" not in diagnostic
+    assert page.submissions == 0
+
+
+@pytest.mark.parametrize("operation", ["start", "goto", "click"])
+def test_diagnostic_retains_failure_stage_without_exception_text(renewal, monkeypatch, operation):
+    auth, page = renewal
+    secret = "password cookie URL containing secret"
+
+    def failed(*_args, **_kwargs):
+        raise RuntimeError(secret)
+
+    if operation == "start":
+        monkeypatch.setattr(auth, "start", failed)
+    elif operation == "goto":
+        monkeypatch.setattr(page, "goto", failed)
+    else:
+        monkeypatch.setattr(Element, "click", failed)
+    with pytest.raises(AuthError):
+        auth.open_login(verify=lambda: (_ for _ in ()).throw(AuthError("NEEDS_USER_LOGIN")))
+    diagnostic = auth.status()["loginDiagnostic"]
+    assert diagnostic["stage"] == {"start": "account_lock", "goto": "navigate", "click": "submit"}[operation]
+    assert diagnostic["reason"] == ("navigation_failed" if operation == "goto" else "browser_error")
+    assert secret not in (auth.directory / "login-diagnostic.json").read_text()
+    assert diagnostic["submitted"] is False
+    if operation == "click":
+        assert diagnostic["submissionAttempted"] is True
+
+
+def test_status_redacts_unrecognized_persisted_diagnostics(renewal):
+    from puddles_browser_auth.state import atomic_json
+
+    auth, _page = renewal
+    atomic_json(auth.directory / "login-diagnostic.json", {
+        "version": 1, "stage": "https://secret.invalid/?password=value", "outcome": "failed",
+        "reason": "password_not_filled", "passwordFilled": "secret", "cookie": "secret",
+        "startedAt": "2027-01-02T00:00:00+00:00", "elapsedMs": 100000000000,
+    })
+    assert auth.status()["loginDiagnostic"] == {
+        "version": 1, "outcome": "failed", "reason": "password_not_filled",
+        "startedAt": "2027-01-02T00:00:00+00:00",
+    }
