@@ -1,6 +1,6 @@
 # Optional attachments on email forwards
 
-**Status:** Reviewed; refreshing native CI inputs
+**Status:** Deployed; workspace retirement held
 **Issue:** [#460](https://github.com/coletaylor788/puddles/issues/460)
 **Last updated:** 2027-01-01
 
@@ -41,7 +41,7 @@ Support up to 10 files and 10 MiB of decoded file bytes in total. Reject an over
 **Scope:** Optional source attachments on forwards, unchanged default and native approval.
 **Limits:** No local uploads, arbitrary attachment input, automatic retries, new tools or upstream patches.
 
-Implementation, focused tests and independent review are complete. Full qualification and deployed DEV passed. Production admission requires refreshed paired bases and a new build after main advanced; repeat DEV on that exact candidate before production. All automated delivery uses synthetic recording adapters.
+The enhancement is merged and deployed. Full qualification and deployed DEV, TEST and production acceptance passed. Transaction and transfer cleanup are complete. Workspace retirement is held because retained CI candidates still reference the build. All automated email delivery used synthetic recording adapters.
 
 ## Agent section
 
@@ -69,9 +69,11 @@ The recording scenario covers an approved and a denied file forward plus a forge
 
 Complete offline Python suite: 310 passed, one skipped. Plugin suite: 107 passed. Plugin lint/build and Ruff pass. Native ToolSearchRuntime validation, native approval snapshot and recording MCP scenario pass with six sends and zero external writes. Companion controls: seven passed. Retained reviewer independently passed 73 compose/send/attachment tests, 107 plugin tests and seven companion controls. Diff checks pass.
 
-Native candidates passed full application qualification and deployed DEV with cleanup closed. Production admission stopped before dispatch as paired main branches advanced with other runtime changes. Refresh and rebuild on the latest paired bases, then repeat DEV; TEST and PROD remain pending. No live email has been sent by development tests.
+Final candidate `1b459164531271abab01ea55510744faf0bd6608f0e4b75ccb668a2cee6fd7dd` passed full qualification and deployed DEV in `gh-53254889206-1`. Production run `gh-53260535192-1` passed TEST, production acceptance and exact paired merge. Its terminal transaction is passed/complete with no child. Source queue and transfer cleanup are closed. The current controller receipt is released with artifact `7b2d624a9159fd87f46ad389ef9aca388408590808b02c400739c8225e9b2f95`. No live email has been sent by development tests.
 
 ### Rollout and rollback
+
+[Public PR461](https://github.com/coletaylor788/puddles/pull/461) is merged at tested head `35e7088a482c8c0636411ad1121fbdc77e03eff5`. Native production acceptance and paired source merge are complete. The maintained retirement command reports `Retained candidate references build`; preserve referenced source, controls and warm output. This hold is separate from closed deployment teardown.
 
 Reuse this chat’s registered Work workspace and one incremental output. Refresh paired source authority, freeze current target/configuration controls and build with the installed native entrypoint. Submit DEV, then production after required repository checks. CI owns full-suite qualification, TEST, the existing backup replacement, production acceptance, exact paired merge and cleanup. Rollback follows the same maintained transaction. Do not edit active inputs or delete retained candidate/recovery references.
 
@@ -86,6 +88,7 @@ The retained reviewer found malformed attached-email MIME and the old public sen
 - [x] Add durable MIME, validation and approval regressions.
 - [x] Complete focused validation and retained review.
 - [x] Publish paired PRs and build the first exact native candidate.
-- [ ] Refresh and rebuild after main advances.
-- [ ] Complete full qualification and deployed DEV, TEST and PROD.
-- [ ] Verify exact merges and eligible cleanup.
+- [x] Refresh and rebuild after main advances.
+- [x] Complete full qualification and deployed DEV, TEST and PROD.
+- [x] Verify exact merges and terminal deployment cleanup.
+- [ ] Retire workspace after retained CI references close.
